@@ -20,6 +20,13 @@ test('uploaded wins over legacy with same key', () => {
   assert.equal(out.find((v) => v.source === 'legacy').key[0], 'x.mp4');
 });
 
+test('uploaded carries filmedFromSessionId; legacy has null', () => {
+  const out = mergeVideos([{ name: 'x.mp4', t: 5 }], [up({ filmedFromSessionId: 's_safe' })]);
+  assert.equal(out.find((v) => v.source === 'uploaded').filmedFromSessionId, 's_safe');
+  assert.equal(out.find((v) => v.source === 'legacy').filmedFromSessionId, null);
+  assert.equal(mergeVideos([], [up()])[0].filmedFromSessionId, null);
+});
+
 test('legacy without target is none', () => {
   const [v] = mergeVideos([{ name: 'a.mp4', t: 10, durationMs: null }], []);
   assert.deepEqual(v.target, { sessionId: null, confidence: 'none', alsoInShot: [], source: 'auto' });

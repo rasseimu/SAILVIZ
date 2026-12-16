@@ -9,7 +9,7 @@ import { positionOnTracksAt } from './interpolate.js';
 import { parseMp4TimesFromFile, embeddedStartMs } from './videometa.js';
 import { scanFolderVideos, findPracticeDayFolders, planFolderImport, fileSignature } from './folderimport.js';
 import { videoKey, normalizeVideoEntry, mergeUnknownRemote, nextVideoSeq, mergeVideos } from './videolink.js';
-import { placeVideoIcon, chooserCandidates } from './videoplace.js';
+import { placeVideoIcon, chooserCandidates, candidateLabel, videoSpan } from './videoplace.js';
 import {
   videoRootSupported, loadVideoRoot, chooseVideoRoot, queryVideoRootPermission, requestVideoRootPermission,
   videoRootButtonState,
@@ -708,11 +708,8 @@ function draw() {
   const refTrack = state.tracks.find((t) => t.visible) || null;
   const base = currentBase();
   const axisEvents = remapEventsToAxis(state.events, state.mode, base);
-  // 動画を [開始, 開始+長さ] の区間としてタイムライン軸に変換(長さ不明なら点)
-  const axisVideos = remapEventsToAxis(
-    displayVideos().map(({ v }) => ({ id: v.id, t: v.t, tEnd: v.durationMs != null ? v.t + v.durationMs : null })),
-    state.mode, base,
-  );
+  // 動画を [開始, 開始+長さ](ずれ offsetMs 込み)の区間としてタイムライン軸に変換(長さ不明なら点)
+  const axisVideos = remapEventsToAxis(displayVideos().map(({ v }) => videoSpan(v)), state.mode, base);
   // ピンを軸時刻へ変換(タグ/動画と同様、絶対時刻で保持)
   const axisPins = remapEventsToAxis(state.pins.map((t) => ({ t })), state.mode, base).map((e) => e.t);
 
@@ -858,10 +855,9 @@ function displayVideos() {
 function videoPlacements() {
   const bySession = {};
   for (const tr of state.sessionTracks) bySession[tr.sessionId] = tr;
-  const safety = state.sessionTracks.find((tr) => tr.role === 'safety')?.sessionId ?? null;
   const out = [];
   for (const { m, v } of displayVideos()) {
-    const pos = placeVideoIcon(m, bySession, safety);
+    const pos = placeVideoIcon(m, bySession);
     if (pos) out.push({ m, v, pos });
   }
   return out;
@@ -2138,7 +2134,7 @@ function openTargetChooser(hit) {
     b.addEventListener('click', () => { closeTargetChooser(); setVideoTarget(hit, sessionId); });
     el.appendChild(b);
   };
-  for (const se of cands) add(`${se.boatNo || se.id}${se.crew?.length ? `(${se.crew.join('・')})` : ''}`, se.id);
+  for (const se of cands) add(candidateLabel(se), se.id);
   if (!cands.length) { const n = document.createElement('div'); n.textContent = '候補の艇がありません'; n.style.padding = '2px 6px'; el.appendChild(n); }
   add('閉じる', undefined);
   el.lastChild.addEventListener('click', closeTargetChooser);

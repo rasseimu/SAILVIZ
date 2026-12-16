@@ -60,7 +60,7 @@ export function mergeVideos(legacy, uploaded) {
     out.push({
       key: [u.originalName, Math.round(u.recordedAt)], source: 'uploaded', id: u.id,
       name: u.originalName, t: u.recordedAt, durationMs: u.durationS != null ? u.durationS * 1000 : null,
-      offsetMs: u.offsetMs ?? 0, status: u.status,
+      offsetMs: u.offsetMs ?? 0, status: u.status, filmedFromSessionId: u.filmedFromSessionId ?? null,
       target: {
         sessionId: u.targetSessionId ?? null, confidence: u.targetConfidence ?? 'none',
         alsoInShot: Array.isArray(u.alsoInShot) ? u.alsoInShot : [], source: u.targetSource ?? 'auto',
@@ -73,7 +73,7 @@ export function mergeVideos(legacy, uploaded) {
     const sid = typeof l.target?.sessionId === 'string' ? l.target.sessionId : null;
     legacyOut.push({
       key: [l.name, Math.round(l.t)], source: 'legacy', id: l.id,
-      name: l.name, t: l.t, durationMs: l.durationMs ?? null, offsetMs: 0,
+      name: l.name, t: l.t, durationMs: l.durationMs ?? null, offsetMs: 0, filmedFromSessionId: null,
       target: sid
         ? { sessionId: sid, confidence: 'high', alsoInShot: [], source: 'manual' }
         : { sessionId: null, confidence: 'none', alsoInShot: [], source: 'auto' },
