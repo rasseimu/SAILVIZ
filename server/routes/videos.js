@@ -7,14 +7,21 @@
 //   GET  /api/videos/:id/parts    → { done:[partNumber], parts:[{partNumber,url}] }(不足分のみ。アップロードした本人だけ)
 //   POST /api/videos/:id/complete → { video }(R2 の parts 一覧から確定 → ready → 撮影対象の判定。本人だけ)
 //   R2 未設定は 503 video_storage_unavailable。
+//   GET  /api/videos/:id/stream   → ready/archiving は { url: 署名付き GET, expiresAt }、archived は { url: '/api/videos/:id/media', expiresAt: null }、他は 409
+//   GET  /api/videos/:id/media    → archived の動画を Drive から Range 付きで中継(206/200)。Drive 未設定は 503
+//   PATCH /api/videos/:id { offsetMs }  → { video }(整数・|offsetMs| ≤ 600000。組織のメンバーなら誰でも。撮影対象を判定し直す)
 // エラーは { error: { code, message } }。処理したら true、対象外なら false。
 import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { send } from './http.js';
 import { err, readJson } from './jsonApi.js';
 import { isMemberOfOrg } from '../domain/policy.js';
 
 const TARGET_RE = /^\/api\/videos\/([^/]+)\/target$/;
 const UPLOAD_RE = /^\/api\/videos\/([^/]+)\/(parts|complete)$/;
+const STREAM_RE = /^\/api\/videos\/([^/]+)\/(stream|media)$/;
+const ITEM_RE = /^\/api\/videos\/([^/]+)$/;
+const MAX_OFFSET_MS = 600_000;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const PART_SIZE = 8 * 1024 * 1024;
 const MAX_PARTS = 10_000; // S3 互換の上限
@@ -28,7 +35,7 @@ const videoJson = (v) => ({
   targetSessionId: v.targetSessionId, targetConfidence: v.targetConfidence, targetSource: v.targetSource, alsoInShot: v.alsoInShot,
 });
 
-export function createVideosRoute({ videos, sessions, r2, putExpiresS = 43_200, onVideoReady = () => {}, log = console.error }) {
+export function createVideosRoute({ videos, sessions, r2, drive = null, getExpiresS = 7200, now = Date.now, putExpiresS = 43_200, onVideoReady = () => {}, onOffsetChanged = () => {}, log = console.error }) {
   const urlsFor = (v, uploadId, numbers) => numbers.map((n) => ({ partNumber: n, url: r2.presignPart(keyOf(v), uploadId, n, putExpiresS) }));
   const missingOf = async (v) => {
     const done = new Set((await r2.listParts(keyOf(v), v.r2UploadId)).map((p) => p.partNumber));
@@ -97,18 +104,60 @@ export function createVideosRoute({ videos, sessions, r2, putExpiresS = 43_200, 
     send(res, 200, { video: videoJson(videos.get(v.id)) });
   }
 
+  // GET /api/videos/:id/stream → 再生用の URL。fresh は R2 の署名付き GET、archived はサーバ経由(/media)。
+  function stream(res, v) {
+    if (v.status === 'ready' || v.status === 'archiving') {
+      if (!r2) { err(res, 503, 'video_storage_unavailable', '動画の保存先が設定されていません'); return; }
+      send(res, 200, { url: r2.presignGet(keyOf(v), getExpiresS), expiresAt: now() + getExpiresS * 1000 });
+      return;
+    }
+    if (v.status === 'archived') { send(res, 200, { url: `/api/videos/${v.id}/media`, expiresAt: null }); return; }
+    err(res, 409, 'not_playable', '再生できる状態ではありません');
+  }
+
+  // GET /api/videos/:id/media → Drive の動画を Range 付きで中継(本文は溜めずに流す)。
+  async function media(req, res, v) {
+    if (v.status !== 'archived' || !v.driveFileId) { err(res, 409, 'not_playable', '再生できる状態ではありません'); return; }
+    if (!drive) { err(res, 503, 'video_storage_unavailable', '動画の保存先が設定されていません'); return; }
+    const up = await drive.getRange(v.driveFileId, req.headers.range ?? null);
+    if (up.status !== 200 && up.status !== 206) {
+      if (up.body) up.body.cancel?.().catch(() => {});
+      err(res, up.status === 416 ? 416 : 502, up.status === 416 ? 'range_not_satisfiable' : 'bad_gateway', '動画を取得できません'); return;
+    }
+    const h = { 'accept-ranges': up.headers.get('accept-ranges') ?? 'bytes' };
+    for (const k of ['content-type', 'content-length', 'content-range']) { const x = up.headers.get(k); if (x) h[k] = x; }
+    res.writeHead(up.status, h);
+    if (!up.body) { res.end(); return; }
+    const src = Readable.fromWeb(up.body);
+    src.on('error', (e) => { log(`[videos] media stream failed for ${v.id}: ${e?.name ?? 'Error'}`); res.destroy(); });
+    res.on('close', () => src.destroy());
+    src.pipe(res);
+  }
+
+  // PATCH /api/videos/:id { offsetMs } → { video }。ずれが変わると窓が動くので撮影対象を判定し直す。
+  async function patchOffset(req, res, v) {
+    let b;
+    try { b = await readJson(req); } catch { err(res, 422, 'invalid_input', 'JSON を読めません'); return; }
+    if (!Number.isInteger(b.offsetMs) || Math.abs(b.offsetMs) > MAX_OFFSET_MS) { err(res, 422, 'invalid_input', 'offsetMs が正しくありません'); return; }
+    videos.setOffset(v.id, b.offsetMs);
+    try { await onOffsetChanged(v.id); } catch (e) { log(`[videos] onOffsetChanged failed for ${v.id}: ${e?.name ?? 'Error'}`); }
+    send(res, 200, { video: videoJson(videos.get(v.id)) });
+  }
+
   return async function videosRoute(req, res, ctx) {
     const isCreate = ctx.path === '/api/videos' && ctx.method === 'POST';
     const up = UPLOAD_RE.exec(ctx.path);
     const tm = TARGET_RE.exec(ctx.path);
+    const sm = ctx.method === 'GET' ? STREAM_RE.exec(ctx.path) : null;
+    const im = ctx.method === 'PATCH' ? ITEM_RE.exec(ctx.path) : null;
     if (!isCreate && !(up && ((up[2] === 'parts' && ctx.method === 'GET') || (up[2] === 'complete' && ctx.method === 'POST')))
-      && !(tm && ctx.method === 'PATCH')) return false;
+      && !(tm && ctx.method === 'PATCH') && !sm && !im) return false;
     if (!videos || (tm && !sessions)) { err(res, 503, 'unavailable', 'このサーバでは使えません'); return true; }
     const subject = ctx.getSubject();
     if (subject?.kind !== 'user') { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; }
     if (isCreate) { await create(req, res, ctx, subject); return true; }
     let id;
-    try { id = decodeURIComponent((up || tm)[1]); } catch { err(res, 404, 'not_found', '動画が見つかりません'); return true; }
+    try { id = decodeURIComponent((up || tm || sm || im)[1]); } catch { err(res, 404, 'not_found', '動画が見つかりません'); return true; }
     const v = videos.get(id);
     if (!v || !isMemberOfOrg(subject, v.orgId)) { err(res, 404, 'not_found', '動画が見つかりません'); return true; }
     if (up) {
@@ -116,6 +165,8 @@ export function createVideosRoute({ videos, sessions, r2, putExpiresS = 43_200, 
       await upload(res, up[2], v);
       return true;
     }
+    if (sm) { if (sm[2] === 'stream') stream(res, v); else await media(req, res, v); return true; }
+    if (im) { await patchOffset(req, res, v); return true; }
     let b;
     try { b = await readJson(req); } catch { err(res, 422, 'invalid_input', 'JSON を読めません'); return true; }
     const sid = b.targetSessionId;
