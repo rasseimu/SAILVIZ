@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeVideos, canDeleteUploaded, normalizeVideoEntry, setVideoTarget, validateVideoTarget, keepManualTargets } from '../src/videolink.js';
+import { mergeVideos, canDeleteUploaded, deleteSucceeded, withoutDeleted, normalizeVideoEntry, setVideoTarget, validateVideoTarget, keepManualTargets } from '../src/videolink.js';
 
 const up = (over = {}) => ({
   id: 'v1', originalName: 'IMG_1.MOV', recordedAt: 1000, endAt: 7000, durationS: 6, offsetMs: 500,
@@ -105,4 +105,17 @@ test('canDeleteUploaded: uploaded with canDelete only', () => {
   assert.equal(canDeleteUploaded(b), false);
   assert.equal(canDeleteUploaded(l), false);
   assert.equal(canDeleteUploaded(null), false);
+});
+
+test('M7: a 404 on delete counts as success (already gone); other errors do not', () => {
+  assert.equal(deleteSucceeded(null), true);
+  assert.equal(deleteSucceeded(Object.assign(new Error('x'), { status: 404 })), true);
+  assert.equal(deleteSucceeded(Object.assign(new Error('x'), { status: 403 })), false);
+  assert.equal(deleteSucceeded(new Error('network')), false);
+});
+
+test('M8: withoutDeleted drops ids deleted while a load was in flight', () => {
+  const list = [{ id: 'a' }, { id: 'b' }];
+  assert.deepEqual(withoutDeleted(list, new Set(['a'])), [{ id: 'b' }]);
+  assert.deepEqual(withoutDeleted(null, new Set(['a'])), []);
 });

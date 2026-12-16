@@ -103,6 +103,12 @@ export function mergeVideos(legacy, uploaded) {
 // 「動画を削除」を出してよい動画か。アップロード済みで、サーバーが canDelete と返したものだけ(旧の [name, t] は出さない)。
 export const canDeleteUploaded = (m) => m?.source === 'uploaded' && m.canDelete === true;
 
+// 削除 API の結果。成功、またはもう無い(404)なら画面から消してよい。
+export const deleteSucceeded = (err) => !err || err.status === 404;
+
+// 読み込み中に消された動画(ids)を、後から届いた一覧へ戻さない。
+export const withoutDeleted = (list, ids) => (Array.isArray(list) ? list : []).filter((u) => !ids.has(u?.id));
+
 const isValidEntry = (v) => v && typeof v === 'object'
   && typeof v.name === 'string' && v.name.length >= 1 && v.name.length <= MAX_NAME
   && typeof v.t === 'number' && Number.isFinite(v.t);

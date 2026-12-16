@@ -8,7 +8,7 @@ import { globalRange, remapEventsToAxis } from './timeaxis.js';
 import { positionOnTracksAt } from './interpolate.js';
 import { parseMp4TimesFromFile, embeddedStartMs } from './videometa.js';
 import { scanFolderVideos, findPracticeDayFolders, planFolderImport, fileSignature } from './folderimport.js';
-import { videoKey, normalizeVideoEntry, mergeUnknownRemote, nextVideoSeq, mergeVideos, canDeleteUploaded } from './videolink.js';
+import { videoKey, normalizeVideoEntry, mergeUnknownRemote, nextVideoSeq, mergeVideos, canDeleteUploaded, deleteSucceeded, withoutDeleted } from './videolink.js';
 import { placeVideoIcon, chooserCandidates, candidateLabel, videoSpan } from './videoplace.js';
 import {
   videoRootSupported, loadVideoRoot, chooseVideoRoot, queryVideoRootPermission, requestVideoRootPermission,
@@ -797,6 +797,7 @@ function mergeRemoteVideos(remote) {
 let uploadedApi = [];      // GET /api/orgs/:orgId/practice/:date/videos
 let daySessions = [];      // GET /api/orgs/:orgId/practice/:date/sessions
 let dayMediaGen = 0;
+const deletedUploadIds = new Set();  // この画面で消した動画(読み込み中の一覧が後から届いても戻さない)
 const uploadedPlayables = new Map(); // uploadId → 再生用の項目(url は開くたびに取り直す)
 
 function clearDayMedia() {
@@ -831,7 +832,7 @@ async function loadPracticeDayMedia() {
       } catch { return null; }
     }));
     if (gen !== dayMediaGen) return;
-    uploadedApi = Array.isArray(vids) ? vids : [];
+    uploadedApi = withoutDeleted(vids, deletedUploadIds);
     daySessions = Array.isArray(sessions) ? sessions : [];
     state.sessionTracks = loaded.filter(Boolean);
   } catch {
@@ -1743,9 +1744,10 @@ async function deleteUploadedVideo(id) {
   try {
     await apiDeleteVideo(id);
   } catch (e) {
-    statusEl.textContent = `動画を削除できませんでした: ${e.message}`;
-    return;
+    if (!deleteSucceeded(e)) { statusEl.textContent = `動画を削除できませんでした: ${e.message}`; return; }
+    // 404 = もう無い(誰かが先に消した)。画面からは消す。
   }
+  deletedUploadIds.add(id);
   if (x.v === currentVideo) closeVideoPanel(); // 再生を止めてパネルを閉じる
   closeTargetChooser();
   uploadedApi = uploadedApi.filter((u) => u.id !== id);
