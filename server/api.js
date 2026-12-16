@@ -43,7 +43,9 @@ export function createApi({
     ? createAuthRoute({
       accounts, mailer: mailer || createMailer({ redactToken: process.env.NODE_ENV === 'production' }), baseUrl: baseUrl || 'http://localhost:8000', writeToken: token,
       secureCookie: process.env.NODE_ENV === 'production' ? '; Secure' : '', migrationOrgId,
-      videos, onVideosReleased: () => { runPurge({ ...purgeDeps, log: purgeLog }).catch(() => {}); }, ...authOptions,
+      videos, onVideosReleased: () => { runPurge({ ...purgeDeps, log: purgeLog }).catch(() => {}); },
+      // 退会で記録が消えた練習日は、動画の撮影対象を残りの記録で判定し直す。
+      onSessionsErased: (days) => { for (const d of days) videoTarget?.retargetDay(d.orgId, d.date); }, ...authOptions,
     })
     : unavailableRoute;
   const orgsRoute = accounts

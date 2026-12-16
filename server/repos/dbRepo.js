@@ -318,6 +318,9 @@ export function createDbRepo({ db, dataDir }) {
             // ③ 点列は書き換えず view(表示設定)だけ反映。position は配列順。
             db.prepare('UPDATE tracks SET view = ? WHERE session_id = ?').run(decomp.tracks[i].view, matchId);
             db.prepare('UPDATE rec_sessions SET position = ? WHERE id = ?').run(i, matchId);
+          } else if (typeof t.source?.sessionId === 'string'
+            && !db.prepare('SELECT 1 FROM rec_sessions WHERE id = ?').get(t.source.sessionId)) {
+            // アプリの記録だったが、もう無い(本人が消した・退会した)。古い画面からの保存で戻さない。
           } else {
             // 新規トラック: 既存 ID と衝突しない一意 ID で点列込み挿入。
             const newId = `${pdId}_t_${randomBytes(4).toString('hex')}`;
@@ -424,7 +427,9 @@ export function createDbRepo({ db, dataDir }) {
       db.exec('BEGIN');
       try {
         const sessIds = db.prepare('SELECT id FROM rec_sessions WHERE practice_day_id = ?').all(pd.id).map((r) => r.id);
-        for (const sid of sessIds) db.prepare('DELETE FROM tracks WHERE session_id = ?').run(sid);
+        for (const sid of sessIds) {
+          for (const t of ['tracks', 'chunks', 'session_crew']) db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid);
+        }
         db.prepare('DELETE FROM rec_sessions WHERE practice_day_id = ?').run(pd.id);
         db.prepare('DELETE FROM reflections WHERE practice_day_id = ?').run(pd.id);
         db.prepare('DELETE FROM practice_days WHERE id = ?').run(pd.id);

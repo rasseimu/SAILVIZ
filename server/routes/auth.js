@@ -14,6 +14,7 @@ import { createRateLimiter } from '../domain/rateLimit.js';
 import { validateOrgName, MAX_ORGS_PER_USER } from '../domain/orgCreate.js';
 import { buildLink } from '../mail.js';
 import { linkVerifiedUser } from '../rosterLink.js';
+import { ownWebNames } from '../orgMembers.js';
 import { autoLinkLegacy } from '../legacyAutoLink.js';
 import { displayNameFor, visibilityFor } from '../domain/displayName.js';
 
@@ -59,7 +60,7 @@ export const publicUser = (u) => ({
 // 設定を束ねた状態を作る。テストでは now・hashParams・mailer を差し替える。
 export function createAuthRoute({
   accounts, mailer, baseUrl, writeToken, now = () => Date.now(), hashParams = SCRYPT_PARAMS, secureCookie = '', migrationOrgId = '',
-  logger = console.error, videos = null, onVideosReleased = () => {}, hash = hashPassword, // hash: テストでハッシュ計算中の競合を再現するための差し替え口
+  logger = console.error, videos = null, onVideosReleased = () => {}, onSessionsErased = () => {}, hash = hashPassword, // hash: テストでハッシュ計算中の競合を再現するための差し替え口
 }) {
   const limiters = Object.fromEntries(Object.entries(LIMITS).map(([k, v]) => [k, createRateLimiter(v)]));
   // ユーザー不在・パスワード未設定のログインでも同じ時間をかけるためのダミー(メールの登録有無を漏らさない)。
@@ -335,7 +336,9 @@ export function createAuthRoute({
           return err(res, 422, 'invalid_input', '後任はその組織の本人以外のメンバーから選んでください');
         }
       }
+      let erasedDays = [];
       accounts.withTx(() => {
+        const names = ownWebNames(accounts, uid); // 所属と名前を消す前に求める
         for (const orgId of adminOrgIds) {
           if (!accounts.listOrgAdmins(orgId).every((a) => a === uid)) continue;
           const next = picked[orgId]
@@ -350,13 +353,13 @@ export function createAuthRoute({
           email: `deleted-${uid}@deleted.invalid`, name: null, affiliationText: null, passwordHash: null,
         });
         accounts.markUserDeleted(uid, now());
+        // §4.3: 本人の記録・反省・ロードマップを消し、他人の乗員欄の名前を外す(戻せない)。
+        erasedDays = accounts.eraseUserData({ userId: uid, names, now: now() });
         // 練習動画: 送信中・失敗は削除待ちへ、残りは組織の記録として残して投稿者を外す(同じトランザクション。投げたら全部戻る)。
         videos?.releaseUploader(uid, now());
       });
       try { onVideosReleased(); } catch (e) { logger(`[auth] onVideosReleased failed: ${e?.name ?? 'Error'}`); }
-      // TODO(S2.7 以降): §4.3 の「本人のセッション・反省・ロードマップ・声の反省の削除」「他人の乗員欄を（退会済み）に置換」
-      //   「議事録の本人の一言の削除」。それらを書き込む API(Phase 3〜5)ができた時点で、ここから呼ぶ(S3.1・S4.1・S4.2・S5.1・S5.5 で扱う)。
-      //   org_admins の行は上で削除済み(唯一の管理者の組織は H25 に従い後任へ引き継ぎ済み)。
+      try { onSessionsErased(erasedDays); } catch (e) { logger(`[auth] onSessionsErased failed: ${e?.name ?? 'Error'}`); }
       send(res, 200, { ok: true }, clearCookie());
     },
 

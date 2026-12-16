@@ -327,7 +327,7 @@ function createOrgForm(after) {
 function deleteCard() {
   const card = h('section', { id: 'ac-delete-card', class: 'ac-card' }, h('h2', {}, '退会'));
   const open = h('button', { id: 'ac-delete-open', class: 'ac-btn ac-btn-ghost', type: 'button' }, '退会する…');
-  card.append(h('p', { class: 'ac-note' }, 'アカウントを削除します。取り消せません。個人情報は消え、同じメールアドレスで新しく登録し直せます。'), open);
+  card.append(h('p', { class: 'ac-note' }, 'アカウントを削除します。取り消せません。あなたの記録（軌跡）・反省・ロードマップも消えます。アップロードした練習の動画と、他の人の反省や動画に書いたコメントは、名前を外して組織に残ります。同じメールアドレスで新しく登録し直せます。'), open);
   open.addEventListener('click', () => submitting(open, async () => {
     open.hidden = true;
     const area = h('div', { id: 'ac-delete-area' }, h('p', { class: 'ac-note' }, '読み込み中…'));
