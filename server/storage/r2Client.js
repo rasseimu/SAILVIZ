@@ -64,6 +64,13 @@ export function createR2Client({ accountId, bucket, accessKeyId, secretAccessKey
       return parts;
     },
 
+    // 進行中のマルチパートを捨てる。もう無い(NoSuchUpload)のは成功扱い。
+    async abortMultipart(key, uploadId) {
+      try { await ok(await send('DELETE', key, `?uploadId=${encodeURIComponent(uploadId)}`), 'abortMultipart'); } catch (e) {
+        if (e?.code !== 'NoSuchUpload') throw e;
+      }
+    },
+
     async complete(key, uploadId, parts) {
       const xml = '<CompleteMultipartUpload>'
         + [...parts].sort((a, b) => a.partNumber - b.partNumber)

@@ -49,6 +49,7 @@ export function createVideosRepo({ db }) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     setTarget: db.prepare(`UPDATE videos SET target_session_id = ?, target_confidence = ?, also_in_shot = ?,
       target_source = ?, filmed_from_session_id = ? WHERE id = ?`),
+    restart: db.prepare("UPDATE videos SET r2_upload_id = ?, size_bytes = ?, duration_s = ? WHERE id = ? AND status = 'uploading'"),
     setOffset: db.prepare('UPDATE videos SET offset_ms = ? WHERE id = ?'),
   };
 
@@ -95,6 +96,11 @@ export function createVideosRepo({ db }) {
     setTarget(id, { targetSessionId, confidence, alsoInShot, source, filmedFromSessionId }) {
       q.setTarget.run(targetSessionId ?? null, confidence, JSON.stringify(alsoInShot ?? []), source, filmedFromSessionId ?? null, id);
       return this.get(id);
+    },
+
+    // uploading のまま、アップロードをやり直す(新しい upload id・大きさ・長さを同時に)。uploading でなければ何もせず false。
+    restartUpload(id, { r2UploadId, sizeBytes, durationS }) {
+      return Number(q.restart.run(r2UploadId, sizeBytes, durationS, id).changes) > 0;
     },
 
     setOffset(id, offsetMs) {

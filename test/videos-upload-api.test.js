@@ -8,7 +8,7 @@ const R2 = { accountId: 'acc', bucket: 'bkt', accessKeyId: 'AK', secretAccessKey
 
 // 最小の R2 もどき: multipart の開始・parts 一覧・完了だけ。
 const fakeR2 = () => {
-  const st = { parts: new Map(), sizes: new Map(), completed: null, calls: [], gone: false, objectSize: null };
+  const st = { parts: new Map(), sizes: new Map(), completed: null, calls: [], gone: false, objectSize: null, n: 0, abortFail: false };
   const fetch = async (url, init = {}) => {
     const u = new URL(url);
     st.calls.push(`${init.method} ${u.pathname}${u.search}`);
@@ -20,7 +20,13 @@ const fakeR2 = () => {
       return new Response('<?xml version="1.0"?><Error><Code>NoSuchUpload</Code></Error>', { status: 404 });
     }
     if (init.method === 'POST' && u.searchParams.has('uploads')) {
-      return new Response('<InitiateMultipartUploadResult><UploadId>UP-1</UploadId></InitiateMultipartUploadResult>');
+      st.n += 1;
+      return new Response(`<InitiateMultipartUploadResult><UploadId>UP-${st.n}</UploadId></InitiateMultipartUploadResult>`);
+    }
+    if (init.method === 'DELETE' && u.searchParams.has('uploadId')) {
+      if (st.abortFail) return new Response('<Error><Code>InternalError</Code></Error>', { status: 500 });
+      st.parts.clear();
+      return new Response(null, { status: 204 });
     }
     if (init.method === 'GET' && u.searchParams.has('uploadId')) {
       const ps = [...st.parts].sort((a, b) => a[0] - b[0]).map(([n, e]) => `<Part><PartNumber>${n}</PartNumber><ETag>"${e}"</ETag><Size>${st.sizes.get(n) ?? (n === 3 ? 4 * MiB : 8 * MiB)}</Size></Part>`);
@@ -224,5 +230,137 @@ test('complete after NoSuchUpload with a missing or short object is 409 and stay
     r = await t.call('POST', `/api/videos/${video.id}/complete`, a.tok);
     assert.equal(r.status, 409);
     assert.equal(t.videos.get(video.id).status, 'uploading');
+  } finally { await t.close(); }
+});
+
+const parts3 = (f) => { for (const n of [1, 2, 3]) f.st.parts.set(n, `e${n}`); };
+
+test('dup create with lost multipart -> 409 upload_lost', { skip }, async () => {
+  const { t, f, a, body } = await setup();
+  try {
+    assert.equal((await t.call('POST', '/api/videos', a.tok, body())).status, 200);
+    f.st.gone = true;
+    const r = await t.call('POST', '/api/videos', a.tok, body());
+    assert.equal(r.status, 409);
+    assert.equal((await r.json()).error.code, 'upload_lost');
+  } finally { await t.close(); }
+});
+
+test('parts with lost multipart -> 409 upload_lost', { skip }, async () => {
+  const { t, f, a, body } = await setup();
+  try {
+    const { video } = await (await t.call('POST', '/api/videos', a.tok, body())).json();
+    f.st.gone = true;
+    const r = await t.call('GET', `/api/videos/${video.id}/parts`, a.tok);
+    assert.equal(r.status, 409);
+    assert.equal((await r.json()).error.code, 'upload_lost');
+  } finally { await t.close(); }
+});
+
+test('restart returns all part urls with new uploadId and updates sizeBytes', { skip }, async () => {
+  const { t, f, a, body } = await setup();
+  try {
+    const { video } = await (await t.call('POST', '/api/videos', a.tok, body())).json();
+    parts3(f);
+    const before = t.videos.get(video.id);
+    const r = await t.call('POST', `/api/videos/${video.id}/restart`, a.tok, { sizeBytes: 9 * MiB, durationS: 7.5 });
+    assert.equal(r.status, 200);
+    const j = await r.json();
+    assert.equal(j.uploadId, 'UP-2');
+    assert.equal(j.partSize, 8388608);
+    assert.deepEqual(j.parts.map((p) => p.partNumber), [1, 2]);
+    assert.equal(new URL(j.parts[0].url).searchParams.get('uploadId'), 'UP-2');
+    assert.equal(j.video.sizeBytes, 9 * MiB);
+    assert.equal(j.video.durationS, 7.5);
+    assert.equal(j.video.status, 'uploading');
+    assert.equal('r2Key' in j.video, false);
+    const row = t.videos.get(video.id);
+    assert.equal(row.r2UploadId, 'UP-2');
+    assert.equal(row.sizeBytes, 9 * MiB);
+    assert.equal(row.r2Key, before.r2Key);
+    assert.ok(f.st.calls.some((c) => c.startsWith('DELETE ') && c.endsWith('uploadId=UP-1')));
+  } finally { await t.close(); }
+});
+
+test('restart on ready video -> 409 not_uploading', { skip }, async () => {
+  const { t, a, body } = await setup();
+  try {
+    const { video } = await (await t.call('POST', '/api/videos', a.tok, body())).json();
+    t.videos.setStatus(video.id, 'uploading', 'ready', { r2UploadId: null });
+    const r = await t.call('POST', `/api/videos/${video.id}/restart`, a.tok, { sizeBytes: MiB, durationS: 1 });
+    assert.equal(r.status, 409);
+    assert.equal((await r.json()).error.code, 'not_uploading');
+  } finally { await t.close(); }
+});
+
+test('restart by non-uploader -> 404', { skip }, async () => {
+  const { t, a, b, out, body } = await setup();
+  try {
+    const { video } = await (await t.call('POST', '/api/videos', a.tok, body())).json();
+    for (const who of [b, out]) {
+      assert.equal((await t.call('POST', `/api/videos/${video.id}/restart`, who.tok, { sizeBytes: MiB, durationS: 1 })).status, 404);
+    }
+    assert.equal(t.videos.get(video.id).r2UploadId, 'UP-1');
+  } finally { await t.close(); }
+});
+
+test('restart validates the body and r2 config; abort failure -> 502 with row unchanged', { skip }, async () => {
+  const { t, f, a, body } = await setup();
+  try {
+    const { video } = await (await t.call('POST', '/api/videos', a.tok, body())).json();
+    for (const bad of [{ sizeBytes: 0, durationS: 1 }, { sizeBytes: 1.5, durationS: 1 }, { sizeBytes: MiB, durationS: -1 },
+      { sizeBytes: MiB }, { sizeBytes: 8 * MiB * 10_001, durationS: 1 }]) {
+      assert.equal((await t.call('POST', `/api/videos/${video.id}/restart`, a.tok, bad)).status, 422, JSON.stringify(bad));
+    }
+    f.st.abortFail = true;
+    assert.equal((await t.call('POST', `/api/videos/${video.id}/restart`, a.tok, { sizeBytes: MiB, durationS: 1 })).status, 502);
+    const row = t.videos.get(video.id);
+    assert.equal(row.r2UploadId, 'UP-1');
+    assert.equal(row.sizeBytes, 20 * MiB);
+  } finally { await t.close(); }
+});
+
+test('restart with r2 unconfigured -> 503', { skip }, async () => {
+  const { t, a, org, body } = await setup({ r2cfg: null });
+  try {
+    const v = t.videos.create({
+      id: 'v-x', orgId: org.id, practiceDate: '2026-10-26', uploaderUserId: a.user.id, originalName: 'x.MOV', recordedAt: T0,
+      durationS: 1, sizeBytes: MiB, storage: 'r2', r2Key: 'videos/x.mp4', r2UploadId: 'UP-1', status: 'uploading', createdAt: T0,
+    });
+    const r = await t.call('POST', `/api/videos/${v.id}/restart`, a.tok, { sizeBytes: MiB, durationS: 1 });
+    assert.equal(r.status, 503);
+    assert.equal((await r.json()).error.code, 'video_storage_unavailable');
+  } finally { await t.close(); }
+});
+
+test('after restart, complete checks parts against the NEW sizeBytes', { skip }, async () => {
+  const { t, f, a, body } = await setup();
+  try {
+    const { video } = await (await t.call('POST', '/api/videos', a.tok, body())).json();
+    await t.call('POST', `/api/videos/${video.id}/restart`, a.tok, { sizeBytes: 9 * MiB, durationS: 3 });
+    // 旧サイズ(3 パート)のまま全部載っている → 新サイズ(2 パート)とは合わない
+    parts3(f);
+    let r = await t.call('POST', `/api/videos/${video.id}/complete`, a.tok);
+    assert.equal(r.status, 409);
+    assert.equal((await r.json()).error.code, 'upload_incomplete');
+    // 新サイズどおり(8 MiB + 1 MiB)
+    f.st.parts.clear(); f.st.parts.set(1, 'x1'); f.st.parts.set(2, 'x2'); f.st.sizes.set(1, 8 * MiB); f.st.sizes.set(2, MiB);
+    r = await t.call('POST', `/api/videos/${video.id}/complete`, a.tok);
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).video.status, 'ready');
+  } finally { await t.close(); }
+});
+
+test('restart after upload_lost returns all parts', { skip }, async () => {
+  const { t, f, a, body } = await setup();
+  try {
+    const { video } = await (await t.call('POST', '/api/videos', a.tok, body())).json();
+    f.st.gone = true;
+    assert.equal((await t.call('GET', `/api/videos/${video.id}/parts`, a.tok)).status, 409);
+    const r = await t.call('POST', `/api/videos/${video.id}/restart`, a.tok, { sizeBytes: 20 * MiB, durationS: 12.5 });
+    assert.equal(r.status, 200);
+    const j = await r.json();
+    assert.deepEqual(j.parts.map((p) => p.partNumber), [1, 2, 3]);
+    assert.equal(t.videos.get(video.id).r2UploadId, 'UP-2');
   } finally { await t.close(); }
 });

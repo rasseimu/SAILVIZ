@@ -87,3 +87,15 @@ test('presignGet asks R2 to answer with Content-Type video/mp4', () => {
   assert.equal(g.searchParams.get('response-content-type'), 'video/mp4');
   assert.equal(g.pathname, '/bkt/videos/o/2026-10-26/v1.mp4');
 });
+
+test('abortMultipart sends DELETE with uploadId and treats 404 NoSuchUpload as ok', async () => {
+  const { r2, calls } = mk(() => new Response(null, { status: 204 }));
+  await r2.abortMultipart('videos/o/v1.mp4', 'UP-1');
+  assert.equal(calls[0].method, 'DELETE');
+  assert.match(calls[0].url, /^https:\/\/acc\.r2\.cloudflarestorage\.com\/bkt\/videos\/o\/v1\.mp4\?uploadId=UP-1$/);
+  assert.match(calls[0].headers.Authorization, /Credential=AK\/20260101\/auto\/s3\/aws4_request/);
+  const lost = mk(() => xml('<?xml version="1.0"?><Error><Code>NoSuchUpload</Code></Error>', 404));
+  await lost.r2.abortMultipart('k', 'UP-1');
+  const bad = mk(() => xml('<Error><Code>InternalError</Code></Error>', 500));
+  await assert.rejects(bad.r2.abortMultipart('k', 'UP-1'), { code: 'InternalError' });
+});
