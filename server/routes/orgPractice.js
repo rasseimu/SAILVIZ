@@ -3,15 +3,17 @@
 //   GET /api/orgs/:orgId/practice/:date/sessions → [{ id, role, boatNo, crew:[{userId,name}], startedMs, endedMs, visibility }]
 //   GET /api/orgs/:orgId/practice/:date/videos   → [{ id, originalName, recordedAt, endAt, durationS, offsetMs, status, ... }](recordedAt 順)
 //   GET /api/orgs/:orgId/practice/:date/window   → { startMs, endMs }(その日の finalized 全セッションの最小開始・最大終了。無ければ null)
+//   GET /api/orgs/:orgId/practice/:date/ranking  → [{ sessionId, boatNo, topSpeedKn, topAtMs, topEndMs, avgSailingKn, distanceM }](最高速の降順。公開範囲が通る sailing のみ)
 // :date は YYYY-MM-DD(違えば 422)。組織のメンバーでなければ 404。未ログインは 401。
 // sessions は canRead が通るものだけ。window は時刻だけなので公開範囲を見ない。
 // videos は uploading・failed を出さず、archiving は ready として返す。エラーは { error: { code, message } }。
 import { send } from './http.js';
 import { err } from './jsonApi.js';
 import { sessionTarget } from './sessions.js';
+import { rankDay } from '../domain/speedRanking.js';
 import { canRead, isMemberOfOrg } from '../domain/policy.js';
 
-const RE = /^\/api\/orgs\/([^/]+)\/practice\/([^/]+)\/(sessions|videos|window)$/;
+const RE = /^\/api\/orgs\/([^/]+)\/practice\/([^/]+)\/(sessions|videos|window|ranking)$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function createOrgPracticeRoute({ sessions, videos }) {
@@ -35,6 +37,13 @@ export function createOrgPracticeRoute({ sessions, videos }) {
         startMs: starts.length ? Math.min(...starts) : null,
         endMs: ends.length ? Math.max(...ends) : null,
       });
+      return true;
+    }
+    if (m[3] === 'ranking') {
+      const boats = rows
+        .filter((s) => (s.role ?? 'sailing') !== 'safety' && canRead(subject, sessionTarget(sessions, s)))
+        .map((s) => ({ sessionId: s.id, boatNo: s.boat_no ?? '', points: sessions.track(s.id)?.points ?? [] }));
+      send(res, 200, rankDay(boats));
       return true;
     }
     if (m[3] === 'sessions') {
