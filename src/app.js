@@ -8,7 +8,7 @@ import { globalRange, remapEventsToAxis } from './timeaxis.js';
 import { positionOnTracksAt } from './interpolate.js';
 import { parseMp4TimesFromFile, embeddedStartMs } from './videometa.js';
 import { scanFolderVideos, findPracticeDayFolders, planFolderImport, fileSignature } from './folderimport.js';
-import { videoKey, normalizeVideoEntry, mergeUnknownRemote, nextVideoSeq, mergeVideos } from './videolink.js';
+import { videoKey, normalizeVideoEntry, mergeUnknownRemote, nextVideoSeq, mergeVideos, canDeleteUploaded } from './videolink.js';
 import { placeVideoIcon, chooserCandidates, candidateLabel, videoSpan } from './videoplace.js';
 import {
   videoRootSupported, loadVideoRoot, chooseVideoRoot, queryVideoRootPermission, requestVideoRootPermission,
@@ -44,7 +44,7 @@ import { pathFor, routeFromLocation } from './routes.js';
 import {
   lockActiveOrg, apiListVideoComments, apiCreateVideoComment, apiUpdateVideoComment, apiDeleteVideoComment,
   apiVideoCommentsAvailable,
-  apiListDayVideos, apiListDaySessions, apiGetSessionTrack, apiGetVideoStream, apiSetVideoTarget, apiSetLegacyVideoTarget,
+  apiListDayVideos, apiListDaySessions, apiGetSessionTrack, apiGetVideoStream, apiSetVideoTarget, apiDeleteVideo, apiSetLegacyVideoTarget,
 } from './api.js';
 import { createVideoComments } from './videocomments.js';
 import { createStudyView } from './studyview.js';
@@ -847,7 +847,7 @@ function displayVideos() {
     if (m.source === 'legacy') return { m, v: state.videos.find((x) => x.id === m.id) };
     let v = uploadedPlayables.get(m.id);
     if (!v) { v = { id: `up:${m.id}`, uploadId: m.id, url: null }; uploadedPlayables.set(m.id, v); }
-    Object.assign(v, { name: m.name, t: m.t, durationMs: m.durationMs, offsetMs: m.offsetMs });
+    Object.assign(v, { name: m.name, t: m.t, durationMs: m.durationMs, offsetMs: m.offsetMs, canDelete: canDeleteUploaded(m) });
     return { m, v };
   }).filter((x) => x.v);
 }
@@ -1681,10 +1681,11 @@ function renderSidebar() {
   shown.forEach(({ m, v }, i) => {
     const row = document.createElement('div');
     row.className = v === currentVideo ? 'track-row active' : 'track-row'; // 再生中はオレンジ
-    // アップロード済みは消せない(旧の動画だけ ×)。delvid は state.videos の番号。
+    // 旧の動画は ×(delvid は state.videos の番号)。アップロード済みは canDelete のときだけ「動画を削除」(サーバーから消す)。
     row.innerHTML =
       `${icon('play')}<span class="vid-name" data-play="${i}">${escapeHtml(v.name)}</span>` +
-      (m.source === 'legacy' ? `<button data-delvid="${state.videos.indexOf(v)}">×</button>` : '');
+      (m.source === 'legacy' ? `<button data-delvid="${state.videos.indexOf(v)}">×</button>` : '') +
+      (canDeleteUploaded(m) ? `<button data-deluploaded="${escapeHtml(m.id)}">動画を削除</button>` : '');
     vl.appendChild(row);
   });
   vl.querySelectorAll('span[data-play]').forEach((s) =>
@@ -1695,6 +1696,8 @@ function renderSidebar() {
     }));
   vl.querySelectorAll('button[data-delvid]').forEach((b) =>
     b.addEventListener('click', (e) => deleteVideo(+e.target.dataset.delvid)));
+  vl.querySelectorAll('button[data-deluploaded]').forEach((b) =>
+    b.addEventListener('click', (e) => deleteUploadedVideo(e.target.dataset.deluploaded)));
 
   renderReflectionList();
 }
@@ -1729,6 +1732,25 @@ function deleteVideo(index) {
   knownVideoKeys.add(videoKey(v)); // 消した動画は既知のまま(保存の直前にサーバーから戻さない)
   URL.revokeObjectURL(v.url);
   statusEl.textContent = `動画「${v.name}」を削除しました`;
+  draw(); renderSidebar();
+}
+
+// アップロード済みの動画をサーバーから消す(本人・組織の管理者)。プロジェクトの保存・マージの経路(state.videos)には書き戻さない。
+async function deleteUploadedVideo(id) {
+  const x = displayVideos().find((d) => d.m.id === id);
+  if (!x || !canDeleteUploaded(x.m)) return;
+  if (!window.confirm('この動画を削除しますか？ 組織の全員が見られなくなり、元に戻せません。')) return;
+  try {
+    await apiDeleteVideo(id);
+  } catch (e) {
+    statusEl.textContent = `動画を削除できませんでした: ${e.message}`;
+    return;
+  }
+  if (x.v === currentVideo) closeVideoPanel(); // 再生を止めてパネルを閉じる
+  closeTargetChooser();
+  uploadedApi = uploadedApi.filter((u) => u.id !== id);
+  uploadedPlayables.delete(id);
+  statusEl.textContent = `動画「${x.m.name}」を削除しました`;
   draw(); renderSidebar();
 }
 
@@ -2258,6 +2280,7 @@ async function openVideoPanel(v) {
   }
   const vid = $('video-el');
   $('video-name').textContent = v.name;
+  $('video-delete').classList.toggle('hidden', !!v.uploadId && !v.canDelete); // アップロード済みは canDelete のときだけ
   vid.src = v.url;
   $('video-panel').classList.remove('hidden');
   // 動画をmasterにするので app のクロックは止める
@@ -2430,7 +2453,11 @@ window.addEventListener('pointerdown', (e) => {
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { hideMenu(); hideColorMenu(); cancelPending(); closeVideoPanel(); closeDaySummary(); } });
 $('video-close').addEventListener('click', closeVideoPanel);
 $('video-rotate').addEventListener('click', () => { videoRotation = nextRotation(videoRotation); applyVideoRotation(); });
-$('video-delete').addEventListener('click', () => { if (currentVideo) deleteVideo(state.videos.indexOf(currentVideo)); });
+$('video-delete').addEventListener('click', () => {
+  if (!currentVideo) return;
+  if (currentVideo.uploadId) deleteUploadedVideo(currentVideo.uploadId);
+  else deleteVideo(state.videos.indexOf(currentVideo));
+});
 // 再生中はrAFで毎フレーム同期(滑らか)。停止/スクラブ時はtimeupdate/seekedで追従。
 function videoTickLoop() {
   const vid = $('video-el');

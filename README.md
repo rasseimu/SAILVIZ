@@ -137,3 +137,6 @@ DB ファイルが無い・未適用のマイグレーションがあるとき�
 ## Phase 6 secrets（練習動画。名前のみ・値は書かない）
 - Fly（`fly secrets set`）：`JOB_TOKEN`、`R2_ACCOUNT_ID`、`R2_BUCKET`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`GDRIVE_CLIENT_ID`、`GDRIVE_CLIENT_SECRET`、`GDRIVE_REFRESH_TOKEN`
 - GitHub（Actions の secret）：`JOB_TOKEN`（Fly と同じ値。`.github/workflows/archive-nightly.yml` が夜間アーカイブを呼ぶ）
+
+## 動画の削除
+- 練習動画は、アップロードした本人と組織の管理者が `DELETE /api/videos/:id` で削除できる。削除と同じトランザクションで `video_purges`（削除待ち）に 1 行入れ、R2・Drive の実体は応答のあとに消す。失敗・未設定のときは行が残り、夜間の `/api/jobs/archive` が最初に処理して（summary の `purged=` `purgeFailed=`）から、アーカイブする。退会しても ready/archived の動画は組織に残り、投稿者だけ外す（uploading/failed は消す）。
