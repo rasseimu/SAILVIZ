@@ -87,23 +87,67 @@ test('退会: 反省・進捗・その反省へのコメント・ロードマッ
   } finally { await h.close(); }
 });
 
-test('退会: Web で書かれた本人名の反省・議事録の一言・ロードマップも消える。同名のメンバーがいれば名前では消さない', { skip }, async () => {
-  for (const dup of [false, true]) {
-    const { h, a, b, org, n, leave } = await setup();
-    try {
-      if (dup) h.accounts.updateUser(b.user.id, { name: a.user.name });
-      const day = (name, o) => h.repo.createProject({ practiceDate: T0, tracks: [], reflections: [
-        { id: `w1-${name}`, text: 'x', people: [a.user.name] }, { id: `w2-${name}`, text: 'y', people: ['別の人', a.user.name] }] }, { name, orgId: o });
-      const here = day('p1', org.id); const elsewhere = day('p2', 'o_other');
-      h.repo.writeOverlay('roadmap', { [a.user.name]: { goal: 'a' }, 別の人: { goal: 'z' }, __team__: { goal: 't' } }, { orgId: org.id });
-      await leave(a);
-      const ids = (pd) => h.db.prepare("SELECT json_extract(body,'$.id') AS id FROM reflections WHERE practice_day_id = ? ORDER BY id").all(pd).map((r) => r.id);
-      assert.deepEqual(ids(here.id), dup ? ['w1-p1', 'w2-p1'] : ['w2-p1']);
-      assert.deepEqual(ids(elsewhere.id), ['w1-p2', 'w2-p2'], 'ほかの組織の同姓同名は触らない');
-      assert.equal(n('roadmaps WHERE legacy_name = ?', a.user.name), dup ? 1 : 0);
-      assert.equal(n("roadmaps WHERE legacy_name IN ('別の人','__team__')"), 2);
-    } finally { await h.close(); }
-  }
+test('退会: 名前の一致だけでは消さない。他人の名前に変えて退会しても、その名前の反省・ロードマップは残る', { skip }, async () => {
+  const { h, a, org, n, leave } = await setup();
+  try {
+    const victim = '部員でない人';
+    const day = h.repo.createProject({ practiceDate: T0, tracks: [], reflections: [{ id: 'w1', text: 'x', people: [victim] }] }, { name: 'p1', orgId: org.id });
+    h.repo.writeOverlay('roadmap', { [victim]: { goal: 'z' } }, { orgId: org.id });
+    assert.equal((await h.call('PATCH', '/api/me', a.tok, { name: victim })).status, 200);
+    await h.call('PUT', '/api/me/reflections/refl_own', a.tok, refl({ people: [victim] }), orgH(org)); // 自分の反省で名前を騙っても同じ
+    await leave(a);
+    assert.equal(n('reflections WHERE practice_day_id = ?', day.id), 1);
+    assert.equal(n("reflections WHERE json_extract(body,'$.id') = 'refl_own'"), 0);
+    assert.equal(n('roadmaps WHERE legacy_name = ?', victim), 1);
+  } finally { await h.close(); }
+});
+
+test('退会: 旧名簿の名前で結び付いた部の旧データは、消さずに結び付ける前へ戻す。本人がアプリで書いたものは消える', { skip }, async () => {
+  const { h, a, org, n, leave } = await setup();
+  try {
+    const pd = h.repo.createProject({ practiceDate: T0, tracks: [{ id: 't', name: '1', points: [{ t: 1, lat: 1, lon: 1 }] }], reflections: [{ id: 'old', text: 'x', people: ['旧一郎'] }] }, { name: 'p1', orgId: org.id });
+    h.db.prepare("UPDATE rec_sessions SET legacy_owner_name = '旧一郎'").run();
+    h.repo.writeOverlay('roadmap', { 旧一郎: { goal: 'z' } }, { orgId: org.id });
+    h.repo.writeOverlay('progress', { old: { issueStage: 1 } });
+    assert.deepEqual(h.accounts.reattachLegacy({ orgId: org.id, userId: a.user.id, legacyName: '旧一郎' }), { reflections: 1, sessions: 1, roadmaps: 1 });
+    await h.call('PUT', '/api/me/reflections/refl_new', a.tok, refl(), orgH(org));
+    await leave(a);
+    assert.equal(n('reflections WHERE practice_day_id = ? AND author_user_id IS NULL', pd.id), 1);
+    assert.equal(n('tracks'), 1); assert.equal(n('rec_sessions WHERE owner_user_id IS NULL'), 1);
+    assert.equal(n('roadmaps WHERE user_id IS NULL'), 1); assert.equal(n('reflection_progress'), 1);
+    assert.equal(n("reflections WHERE json_extract(body,'$.id') = 'refl_new'"), 0);
+  } finally { await h.close(); }
+});
+
+test('退会の前に読んだ進捗・ロードマップを Web から保存しても、消えたものと名前は戻らない', { skip }, async () => {
+  const { h, a, b, org, n, leave } = await setup();
+  try {
+    for (const [u, id] of [[a, 'refl_a'], [b, 'refl_b']]) {
+      await h.call('PUT', `/api/me/reflections/${id}`, u.tok, refl(), orgH(org));
+      await h.call('PUT', `/api/reflections/${id}/progress`, u.tok, { text: '進捗' }, orgH(org));
+    }
+    await h.call('POST', '/api/reflections/refl_b/comments', a.tok, { field: 'issue', text: 'c' }, orgH(org));
+    await h.call('PUT', '/api/me/roadmap', a.tok, { goal: 'g', milestones: [] }, orgH(org));
+    const progress = await (await h.call('GET', '/api/overlays/progress', b.tok, undefined, orgH(org))).json();
+    const roadmap = await (await h.call('GET', '/api/overlays/roadmap', b.tok, undefined, orgH(org))).json();
+    assert.ok(progress.refl_a && JSON.stringify(progress.refl_b).includes(a.user.name) && roadmap[a.user.name]);
+    await leave(a);
+    h.db.prepare('UPDATE erased_keys SET erased_at = ?').run(Date.now()); // repo は実時計(API の時計は固定)
+    assert.equal((await h.call('PUT', '/api/overlays/progress', b.tok, progress, orgH(org))).status, 200);
+    assert.equal((await h.call('PUT', '/api/overlays/roadmap', b.tok, { ...roadmap, 新しい人: { goal: 'n' } }, orgH(org))).status, 200);
+    h.repo.writeOverlay('progress', progress); // 共有ログインの経路(絞り込みなし)
+    assert.equal(n("reflection_progress WHERE reflection_id = 'refl_a'"), 0);
+    assert.equal(n("reflection_progress WHERE reflection_id = 'refl_b'"), 1);
+    const c = h.db.prepare("SELECT extra FROM reflection_comments WHERE reflection_id = 'refl_b'").get();
+    assert.equal(JSON.parse(c.extra).author, GONE);
+    assert.equal(n('roadmaps WHERE legacy_name = ?', a.user.name), 0);
+    assert.equal(n("roadmaps WHERE legacy_name = '新しい人'"), 1);
+    // 7 日を過ぎたら、同じ名前のロードマップを Web で作れる。
+    h.db.prepare('UPDATE erased_keys SET erased_at = ?').run(Date.now() - 8 * 86400000);
+    h.repo.writeOverlay('roadmap', { [a.user.name]: { goal: '別の人' } }, { orgId: org.id, scopeOrgId: org.id });
+    assert.equal(n('roadmaps WHERE legacy_name = ?', a.user.name), 1);
+    assert.ok(!JSON.stringify(h.db.prepare('SELECT * FROM erased_keys').all()).includes(a.user.name));
+  } finally { await h.close(); }
 });
 
 test('退会: 消えた記録を指す動画の撮影対象は外れ、保存済みのサマリも消える', { skip }, async () => {
@@ -182,6 +226,15 @@ test('退会の途中で失敗したら、本人のデータも全部戻る', { 
   } finally { console.error = ce; await h.close(); }
 });
 
+test('他人の反省へのコメントの送信中に退会したら 401 で残らない', { skip }, async () => {
+  const { h, a, b, org, n, leave } = await setup();
+  try {
+    await h.call('PUT', '/api/me/reflections/refl_b', b.tok, refl(), orgH(org));
+    const st = await slow(h, 'POST', '/api/reflections/refl_b/comments', a.tok, JSON.stringify({ field: 'issue', text: 'c' }), () => leave(a), orgH(org));
+    assert.equal(st, 401); assert.equal(n('reflection_comments'), 0);
+  } finally { await h.close(); }
+});
+
 // 本文を半分だけ送って止め、その間に退会させてから残りを送る。
 const slow = (h, method, path, tok, body, mid, headers = {}) => new Promise((resolve, reject) => {
   const r = request(`${h.base}${path}`, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${tok}`, ...headers } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
@@ -197,13 +250,14 @@ test('送信の途中で退会したら、その書き込みは 401 で何も残
     ['PATCH', '/api/sessions/sess_open_1', JSON.stringify({ boatNo: '9' })],
     ['PUT', '/api/me/reflections/refl_race', JSON.stringify(refl())],
     ['PUT', '/api/me/roadmap', JSON.stringify({ goal: 'g', milestones: [] })],
+    ['POST', '/api/study-comments', JSON.stringify({ videoName: 'v', videoSize: 1, positionMs: 0, text: 't' })],
   ];
   for (const [method, path, body] of cases) {
     const { h, a, n, leave } = await setup();
     try {
       await h.call('POST', '/api/sessions', a.tok, { id: 'sess_open_1', kind: 'practice', boatNo: '1', crew: [{ name: 'x' }], startedMs: T0 });
       assert.equal(await slow(h, method, path, a.tok, body, () => leave(a)), 401, `${method} ${path}`);
-      for (const t of ['rec_sessions', 'chunks', 'reflections', 'roadmaps', 'practice_days']) assert.equal(n(t), 0, `${path} ${t}`);
+      for (const t of ['rec_sessions', 'chunks', 'reflections', 'roadmaps', 'practice_days', 'video_comments']) assert.equal(n(t), 0, `${path} ${t}`);
     } finally { await h.close(); }
   }
 });

@@ -23,22 +23,6 @@ export function orgMemberEntries(accounts, orgId) {
   });
 }
 
-// Web の記録(反省・議事録・ロードマップ)で、その人だけを指す名前 [{ orgId, name }](退会の削除用)。
-// Web は作者を名前でしか持たない。旧氏名か表示名が同じメンバーがほかにいる組織・名前の無い人は、人違いを避けて含めない。
-export function ownWebNames(accounts, userId) {
-  if (!accounts.getUser(userId)?.name?.trim()) return [];
-  const out = [];
-  for (const { org_id: orgId } of accounts.listMembershipsOfUser(userId)) {
-    const entries = orgMemberEntries(accounts, orgId);
-    const me = entries.find((e) => e.userId === userId);
-    const name = (me?.legacyName || me?.name || '').trim();
-    if (!name || name === '__team__') continue; // __team__ は部のロードマップのキー
-    if (entries.some((e) => e.userId !== userId && [e.legacyName, e.name].some((x) => x?.trim() === name))) continue;
-    out.push({ orgId, name });
-  }
-  return out;
-}
-
 // 主体(compatPrincipal.js の resolveSubject。読み書きされるデータの組織を決めるのと同じ判定)の名簿(src/members.js の形)。
 // 個人アカウントの主体で表示中の組織があればその組織のメンバー、それ以外(共有ログイン・閲覧ゲートの Cookie がある Web・
 // ファイル版)は従来の名簿。画面の候補と取込の検証をこの1つの判定にそろえる。

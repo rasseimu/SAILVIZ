@@ -19,6 +19,7 @@ import {
   decomposeProgress, assembleProgress, decomposeRoadmap, assembleRoadmap,
 } from '../domain/overlayRows.js';
 import { syncRoadmaps } from '../db/roadmapSync.js';
+import { erasedKey, DELETED_NAME } from '../db/eraseUserData.js';
 import { projectLabel } from '../../src/projectfs.js';
 import { jstMidnightMs } from '../sensorimport.js';
 import { appendVideos, setVideoTarget, keepManualTargets } from '../../src/videolink.js';
@@ -65,7 +66,12 @@ function trackFingerprint(points) {
   return `${a.length}|${f.t},${f.lat},${f.lon}|${l.t},${l.lat},${l.lon}`;
 }
 
+// 退会で消したロードマップと同じ名前の行を、Web の保存で作り直させない期間(開いたままの古い画面の対策)。
+// 過ぎたら、同じ名前の別の人のロードマップを Web で作れる。
+const ERASED_ROADMAP_MS = 7 * 24 * 60 * 60 * 1000;
+
 export function createDbRepo({ db, dataDir }) {
+  const erasedAt = (...parts) => db.prepare('SELECT erased_at FROM erased_keys WHERE key_hash = ?').get(erasedKey(...parts))?.erased_at ?? null;
   // 練習は ID(practice_days.id)で引く。名前(legacy_name)は表示用で重複してよい(設計書 §5.5.1)。
   const getPd = db.prepare('SELECT * FROM practice_days WHERE id = ?');
   const item = (r) => ({ id: r.id, name: r.name, label: projectLabel(r.name) });
@@ -463,15 +469,27 @@ export function createDbRepo({ db, dataDir }) {
         if (name === 'progress') {
           db.exec('DELETE FROM reflection_comments; DELETE FROM reflection_progress;');
           const { progress, comments } = decomposeProgress(obj, { now });
-          for (const r of progress) insertRow(db, 'reflection_progress', r);
-          for (const c of comments) insertRow(db, 'reflection_comments', c);
+          // 退会した人の反省の進捗・コメントと、退会した人の名前は、古い画面から戻さない。
+          const erased = new Set(progress.map((r) => r.reflection_id).filter((id) => erasedAt('reflection', id) != null));
+          const isDeleted = db.prepare('SELECT 1 FROM users WHERE id = ? AND deleted_at IS NOT NULL');
+          for (const r of progress) if (!erased.has(r.reflection_id)) insertRow(db, 'reflection_progress', r);
+          for (const c of comments) {
+            if (erased.has(c.reflection_id)) continue;
+            const gone = c.author_user_id != null && isDeleted.get(c.author_user_id);
+            insertRow(db, 'reflection_comments', gone ? { ...c, extra: JSON.stringify({ ...JSON.parse(c.extra ?? '{}'), author: DELETED_NAME }) } : c);
+          }
         } else if (name === 'roadmap') {
           // 全消しにしない: 名簿照合で付け替え済みの user_id・org_id を保つ(S2.6-P5)。
-          const { roadmaps } = decomposeRoadmap(obj, { now });
+          const decomposed = decomposeRoadmap(obj, { now }).roadmaps;
           // 新しい行だけ opts.orgId を入れる。既存行は現在の org_id を渡して、COALESCE で組織が
           // 付け替わらないようにする(他組織・組織なしの行を取り込まない)。
           // 範囲(scopeOrgId)があれば、突き合わせは (組織, 名前) で行う。
           const orgOf = new Map(selectRoadmaps('legacy_name, org_id', opts.scopeOrgId).map((r) => [r.legacy_name, r.org_id ?? null]));
+          const roadmaps = decomposed.filter((r) => {
+            if (orgOf.has(r.legacy_name)) return true;
+            const at = erasedAt('roadmap', opts.orgId ?? opts.scopeOrgId ?? null, r.legacy_name);
+            return at == null || now - at > ERASED_ROADMAP_MS;
+          });
           for (const r of roadmaps) r.org_id = orgOf.has(r.legacy_name) ? orgOf.get(r.legacy_name) : (opts.orgId ?? null);
           syncRoadmaps(db, roadmaps, opts.scopeOrgId === undefined ? {} : { scopeOrgId: opts.scopeOrgId });
         }

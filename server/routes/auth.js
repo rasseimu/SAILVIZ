@@ -14,7 +14,6 @@ import { createRateLimiter } from '../domain/rateLimit.js';
 import { validateOrgName, MAX_ORGS_PER_USER } from '../domain/orgCreate.js';
 import { buildLink } from '../mail.js';
 import { linkVerifiedUser } from '../rosterLink.js';
-import { ownWebNames } from '../orgMembers.js';
 import { autoLinkLegacy } from '../legacyAutoLink.js';
 import { displayNameFor, visibilityFor } from '../domain/displayName.js';
 
@@ -338,7 +337,6 @@ export function createAuthRoute({
       }
       let erasedDays = [];
       accounts.withTx(() => {
-        const names = ownWebNames(accounts, uid); // 所属と名前を消す前に求める
         for (const orgId of adminOrgIds) {
           if (!accounts.listOrgAdmins(orgId).every((a) => a === uid)) continue;
           const next = picked[orgId]
@@ -354,7 +352,7 @@ export function createAuthRoute({
         });
         accounts.markUserDeleted(uid, now());
         // §4.3: 本人の記録・反省・ロードマップを消し、他人の乗員欄の名前を外す(戻せない)。
-        erasedDays = accounts.eraseUserData({ userId: uid, names, now: now() });
+        erasedDays = accounts.eraseUserData({ userId: uid, now: now() });
         // 練習動画: 送信中・失敗は削除待ちへ、残りは組織の記録として残して投稿者を外す(同じトランザクション。投げたら全部戻る)。
         videos?.releaseUploader(uid, now());
       });

@@ -2,15 +2,32 @@
 // 退会した人のデータを DB から消す(設計書 v2 §4.3・プライバシーポリシー §4)。戻せない。
 // トランザクションは張らない(呼び出し側 deleteMe の中で、アカウントの匿名化と一緒に確定・巻き戻しする)。
 //  消す:   本人の記録(点列・チャンク・乗員)・レース記録・個人の練習日・反省(進捗とコメントも)・ロードマップ
-//          Web で書かれた本人名の反省(議事録の一言を含む)・ロードマップ(作者の列が空なので、組織での名前で探す)
+//  戻す:   旧名簿の名前で本人に結び付いた部の旧データ(結び付ける前の持ち主なしへ)。名前の一致は本人の証明にならず、
+//          他人の名前に変えて退会すればその人の記録を消せてしまうので、名前だけを根拠には消さない。
 //  名前を外す: 他人の記録の乗員欄、他人の反省に書いた本人のコメント
 //  残す:   練習動画(videosRepo.releaseUploader が投稿者を外す)・瞬間コメント(名前は users から引くので匿名で出る)
+import { createHash } from 'node:crypto';
+
 export const DELETED_NAME = '（退会済み）';
 
-// names: [{ orgId, name }] その組織で本人だけを指す名前(呼び出し側が同姓同名を除く)。
+// 消したものの印(erased_keys。013)。名前・ID をそのまま残さないようハッシュにする。
+export const erasedKey = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+
 // 戻り値: 記録が消えた組織の練習日 [{ orgId, date }](動画の撮影対象の判定し直し用)。
-export function eraseUserData(db, { userId, names = [], now }) {
+export function eraseUserData(db, { userId, now }) {
   const days = new Set(); // 中身が変わった練習日(rev を上げる)
+
+  const mark = db.prepare('INSERT INTO erased_keys (key_hash, erased_at) VALUES (?, ?) ON CONFLICT(key_hash) DO UPDATE SET erased_at = excluded.erased_at');
+
+  // ---- 旧名簿の名前で結び付いた部の旧データを持ち主なしに戻す ----
+  // 見分け方: 記録は legacy_owner_name がある。反省は本文に authorUserId が無い(アプリ・API の反省には必ず付く)。
+  // ロードマップはアプリが作った行(appRepo.putMyRoadmap)だけ id が rm_ + 16 進 12 桁。
+  db.prepare('UPDATE rec_sessions SET owner_user_id = NULL WHERE owner_user_id = ? AND legacy_owner_name IS NOT NULL').run(userId);
+  db.prepare(`UPDATE reflections SET author_user_id = NULL WHERE author_user_id = ? AND json_valid(body)
+    AND json_extract(body, '$.authorUserId') IS NULL AND practice_day_id IN (SELECT id FROM practice_days WHERE org_id IS NOT NULL)`).run(userId);
+  for (const r of db.prepare('SELECT id FROM roadmaps WHERE user_id = ?').all(userId)) {
+    if (!/^rm_[0-9a-f]{12}$/.test(r.id)) db.prepare('UPDATE roadmaps SET user_id = NULL WHERE id = ?').run(r.id);
+  }
 
   // ---- 記録 ----
   const sessions = db.prepare('SELECT id, practice_day_id, org_id FROM rec_sessions WHERE owner_user_id = ?').all(userId);
@@ -63,10 +80,6 @@ export function eraseUserData(db, { userId, names = [], now }) {
 
   // ---- 反省 ----
   const refl = db.prepare('SELECT id, practice_day_id, body FROM reflections WHERE author_user_id = ?').all(userId);
-  for (const { orgId, name } of names) {
-    refl.push(...db.prepare(`SELECT id, practice_day_id, body FROM reflections WHERE author_user_id IS NULL AND legacy_author_name = ?
-      AND practice_day_id IN (SELECT id FROM practice_days WHERE org_id = ?)`).all(name, orgId));
-  }
   for (const pd of personalDays) refl.push(...db.prepare('SELECT id, practice_day_id, body FROM reflections WHERE practice_day_id = ?').all(pd));
   const bodyIds = new Set();
   for (const r of refl) {
@@ -77,6 +90,7 @@ export function eraseUserData(db, { userId, names = [], now }) {
   // 進捗・コメントは反省 ID がキー。同じ ID の別の行(旧データの重複)が残るなら消さない。
   for (const id of bodyIds) {
     if (db.prepare("SELECT 1 FROM reflections WHERE json_valid(body) AND json_extract(body, '$.id') = ?").get(id)) continue;
+    mark.run(erasedKey('reflection', id), now);
     db.prepare('DELETE FROM reflection_progress WHERE reflection_id = ?').run(id);
     db.prepare('DELETE FROM reflection_comments WHERE reflection_id = ?').run(id);
   }
@@ -89,8 +103,10 @@ export function eraseUserData(db, { userId, names = [], now }) {
   }
 
   // ---- ロードマップ ----
+  for (const r of db.prepare('SELECT org_id, legacy_name FROM roadmaps WHERE user_id = ?').all(userId)) {
+    mark.run(erasedKey('roadmap', r.org_id ?? null, r.legacy_name ?? null), now);
+  }
   db.prepare('DELETE FROM roadmaps WHERE user_id = ?').run(userId);
-  for (const { orgId, name } of names) db.prepare('DELETE FROM roadmaps WHERE user_id IS NULL AND org_id = ? AND legacy_name = ?').run(orgId, name);
 
   for (const pd of personalDays) { db.prepare('DELETE FROM practice_days WHERE id = ?').run(pd); days.delete(pd); }
   for (const pd of days) db.prepare('UPDATE practice_days SET rev = rev + 1, updated_at = ? WHERE id = ?').run(now, pd);

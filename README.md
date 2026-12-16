@@ -139,5 +139,5 @@ DB ファイルが無い・未適用のマイグレーションがあるとき�
 - GitHub（Actions の secret）：`JOB_TOKEN`（Fly と同じ値。`.github/workflows/archive-nightly.yml` が夜間アーカイブを呼ぶ）
 
 ## 動画の削除
-- 退会（`DELETE /api/me`）は、本人の記録・反省・ロードマップを同じトランザクションで消し、他人の乗員欄を「（退会済み）」にする（`server/db/eraseUserData.js`）。Web で本人名で書かれた反省・ロードマップも消す（同じ名前のメンバーがいる組織では消さない）。旧名簿から本人に結び付いた部の記録も消える。
+- 退会（`DELETE /api/me`）は、本人の記録・反省・ロードマップを同じトランザクションで消し、他人の乗員欄を「（退会済み）」にする（`server/db/eraseUserData.js`）。名前の一致だけを根拠には消さない（他人の名前に変えて退会すると、その人の記録を消せてしまうため）。旧名簿の名前で結び付いた部の旧データは、持ち主なしに戻す。消したものの印は `erased_keys` にハッシュで残し、古い Web 画面の保存で戻るのを防ぐ。
 - 練習動画は、アップロードした本人と組織の管理者が `DELETE /api/videos/:id` で削除できる。削除と同じトランザクションで `video_purges`（削除待ち）に 1 行入れ、R2・Drive の実体は応答のあとに消す。失敗・未設定のときは行が残り、夜間の `/api/jobs/archive` が最初に処理して（summary の `purged=` `purgeFailed=`）から、アーカイブする。退会しても ready/archived の動画は組織に残り、投稿者だけ外す（uploading/failed は消す）。
