@@ -165,7 +165,9 @@ export function createAppRepo({ db }) {
       const json = JSON.stringify(milestones);
       const row = db.prepare('SELECT id FROM roadmaps WHERE user_id = ?').get(userId);
       if (row) {
-        db.prepare('UPDATE roadmaps SET goal = ?, milestones = ?, updated_at = ? WHERE id = ?').run(goal, json, now, row.id);
+        // 旧データから結び付いた行も、本人が書き換えたら本人のもの(退会で消す)。id をアプリの形にして見分ける(db/eraseUserData.js)。
+        const id = /^rm_[0-9a-f]{12}$/.test(row.id) ? row.id : `rm_${randomBytes(6).toString('hex')}`;
+        db.prepare('UPDATE roadmaps SET id = ?, goal = ?, milestones = ?, updated_at = ? WHERE id = ?').run(id, goal, json, now, row.id);
       } else {
         db.prepare('INSERT INTO roadmaps (id, user_id, org_id, legacy_name, goal, milestones, extra, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)')
           .run(`rm_${randomBytes(6).toString('hex')}`, userId, orgId ?? null, legacyName, goal, json, now);

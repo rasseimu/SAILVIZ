@@ -50,7 +50,7 @@ test('PUT: 旧データを付け替え済みの行は legacy_name・org_id を�
   const r = await h.call('PUT', '/api/me/roadmap', u.tok, { goal: '新目標', milestones: [ms()] });
   assert.equal(r.status, 200);
   const row = h.db.prepare('SELECT * FROM roadmaps WHERE user_id = ?').get(u.user.id);
-  assert.equal(row.id, 'rm_old');
+  assert.match(row.id, /^rm_[0-9a-f]{12}$/); // 本人が書き換えた印(退会で消す)。ほかに id を参照する表は無い
   assert.equal(row.legacy_name, '旧氏名');
   assert.equal(row.org_id, org.id);
   assert.equal(row.goal, '新目標');

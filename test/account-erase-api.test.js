@@ -119,6 +119,19 @@ test('退会: 旧名簿の名前で結び付いた部の旧データは、消さ
   } finally { await h.close(); }
 });
 
+test('退会: 結び付いた旧ロードマップも、本人がアプリで書き換えていれば消える', { skip }, async () => {
+  const { h, a, org, n, leave } = await setup();
+  try {
+    h.repo.writeOverlay('roadmap', { 旧一郎: { goal: 'z' } }, { orgId: org.id });
+    h.accounts.reattachLegacy({ orgId: org.id, userId: a.user.id, legacyName: '旧一郎' });
+    for (const goal of ['1回目', '2回目']) await h.call('PUT', '/api/me/roadmap', a.tok, { goal, milestones: [] }, orgH(org));
+    assert.equal(n('roadmaps'), 1);
+    assert.equal((await (await h.call('GET', '/api/me/roadmap', a.tok)).json()).goal, '2回目');
+    await leave(a);
+    assert.equal(n('roadmaps'), 0);
+  } finally { await h.close(); }
+});
+
 test('退会の前に読んだ進捗・ロードマップを Web から保存しても、消えたものと名前は戻らない', { skip }, async () => {
   const { h, a, b, org, n, leave } = await setup();
   try {
