@@ -123,10 +123,7 @@ export function canEditVideoComment(subject, comment) {
   return knownScope(comment) && isUser(subject) && comment.authorUserId === subject.userId;
 }
 
-// 削除は書いた本人、またはそのコメントの組織の管理者(isOrgAdmin)で、その組織に所属している人。
-// 共有ログインは消せない。
-export function canDeleteVideoComment(subject, comment, { isOrgAdmin = false } = {}) {
-  if (!knownScope(comment) || !isUser(subject)) return false;
-  if (comment.authorUserId === subject.userId) return true;
-  return !!isOrgAdmin && (subject.orgIds || []).includes(comment.orgId);
+// 削除は書いた本人だけ(2026-12-16 利用者決定。組織の管理者もほかの人のコメントは消せない)。
+export function canDeleteVideoComment(subject, comment) {
+  return canEditVideoComment(subject, comment);
 }

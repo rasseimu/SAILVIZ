@@ -58,6 +58,13 @@ export function hasAiComment(obj, reflId, field, url) {
   return list.some((c) => c.ai && c.url === url);
 }
 
+// そのコメントを消せるか(サーバの compatAccess.js protectProgress と同じ規則)。viewer が null(判定しないサーバ)なら従来どおり。
+// 印(byUserId・authorUserId)はサーバが付けるので、この画面で足したばかりのもの(added)は自分のものとして扱う。
+export const commentKey = (reflId, field, c) => JSON.stringify([reflId, field, c.ts, c.text]);
+export function canRemoveComment(c, viewer, added = false) {
+  return viewer == null || added || (viewer !== '-' && (c.byUserId === viewer || c.authorUserId === viewer));
+}
+
 export function removeComment(obj, reflId, field, idx) {
   const prev = obj[reflId];
   if (!prev?.comments?.[field]) return obj;

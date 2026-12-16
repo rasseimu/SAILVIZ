@@ -214,11 +214,11 @@ test('(3) PUT で既存の反省の公開範囲・作者が初期化されない
   db.prepare("UPDATE reflections SET visibility = 'org', author_user_id = NULL WHERE id = ?").run(r0.id);
 });
 
-test('(3) PUT で反省を送らなかった(消した)場合、見える反省だけが消える', { skip }, async () => {
+test('(3) 共有ログインの PUT で反省を送らなくても、何も消えない', { skip }, async () => {
   const body = proj({ tracks: [trk('a', 1000)], reflections: [refl('rOrg', 'もう一度')] });
   await call(baseA, 'PUT', `/api/projects/${pid(D1)}`, { ck: cookie, body });
   const own = (await call(baseA, 'GET', `/api/projects/${pid(D1)}`, { auth: ownerTok })).json.reflections;
-  assert.deepEqual(own.map((r) => r.id).sort(), ['rOrg', 'rPriv'], 'rNew は消え、見えない rPriv は残る');
+  assert.deepEqual(own.map((r) => r.id).sort(), ['rNew', 'rOrg', 'rPriv']);
 });
 
 test('(3) 互換 PUT は他組織の器・見えない private の器の軌跡も壊さない: 他組織の器への PUT は 403', { skip }, async () => {
@@ -251,14 +251,17 @@ test('(3) 閲覧ゲート無効でもアカウント機能がある版は、未�
   } finally { await new Promise((r) => s.close(r)); }
 });
 
-test('(3) DELETE: 見えない中身がある器は 403、全部見える器は消せる', { skip }, async () => {
+test('(3) DELETE: 見えない中身がある器は 403、全部見える器も共有ログインでは消せない', { skip }, async () => {
   assert.equal((await call(baseA, 'DELETE', `/api/projects/${pid(D1)}`, { ck: cookie })).status, 403);
   assert.equal((await call(baseA, 'DELETE', `/api/projects/${pid(D3)}`, { ck: cookie })).status, 403);
   assert.equal(rows('SELECT 1 FROM practice_days WHERE legacy_name = ?', D1).length, 1);
   const c = await call(baseA, 'POST', '/api/projects', { ck: cookie, body: { name: 'sailviz-20260110-0900.sailviz.json', project: proj({ reflections: [refl('rDel', 'x')] }) } });
   assert.equal(c.status, 201);
-  assert.equal((await call(baseA, 'DELETE', `/api/projects/${c.json.id}`, { ck: cookie })).status, 200);
-  assert.equal(rows("SELECT 1 FROM practice_days WHERE legacy_name = 'sailviz-20260110-0900.sailviz.json'").length, 0);
+  assert.equal((await call(baseA, 'DELETE', `/api/projects/${c.json.id}`, { ck: cookie })).status, 403);
+  assert.equal((await call(baseA, 'DELETE', `/api/projects/${c.json.id}`, { auth: ownerTok })).status, 403, '作った人の分からないものは、だれも消せない');
+  assert.equal(rows("SELECT 1 FROM practice_days WHERE legacy_name = 'sailviz-20260110-0900.sailviz.json'").length, 1);
+  db.prepare('DELETE FROM reflections WHERE practice_day_id = ?').run(c.json.id);
+  db.prepare('DELETE FROM practice_days WHERE id = ?').run(c.json.id);
 });
 
 // ---- (4) オーバーレイ ----
@@ -364,11 +367,11 @@ test('P1: 閲覧 Cookie とアカウントの sailviz_session Cookie が両方�
   assert.equal((await call(baseA, 'PUT', `/api/projects/${pid(D4)}`, { ck: both, body: proj({ reflections: [refl('rAll', '全部見える')] }) })).status, 200);
   // ユーザーも書けるようになった(§5.4)ので、どちらの主体かは「作成者の private が見えるか」で見分ける。
   const reflIds = async (opts) => (await call(baseA, 'GET', `/api/projects/${pid(D1)}`, opts)).json.reflections.map((r) => r.id).sort();
-  assert.deepEqual(await reflIds({ ck: both }), ['rOrg'], '両方の Cookie は共有ログイン(private は見えない)');
+  assert.deepEqual(await reflIds({ ck: both }), ['rNew', 'rOrg'], '両方の Cookie は共有ログイン(private は見えない)');
   // セッション Cookie だけなら user(作成者なので private も見える)
-  assert.deepEqual(await reflIds({ ck: `sailviz_session=${ownerTok}` }), ['rOrg', 'rPriv']);
+  assert.deepEqual(await reflIds({ ck: `sailviz_session=${ownerTok}` }), ['rNew', 'rOrg', 'rPriv']);
   // Bearer は閲覧 Cookie があっても user
-  assert.deepEqual(await reflIds({ ck: cookie, auth: ownerTok }), ['rOrg', 'rPriv']);
+  assert.deepEqual(await reflIds({ ck: cookie, auth: ownerTok }), ['rNew', 'rOrg', 'rPriv']);
   // 新 API の /api/me は Cookie のアカウントのまま
   const me = await call(baseA, 'GET', '/api/me', { ck: both });
   assert.equal(me.status, 200);

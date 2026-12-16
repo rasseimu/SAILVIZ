@@ -39,7 +39,7 @@ test('POST → GET: 形(videoSize 付き)・名前・canWrite・canEdit/canDelet
   assert.equal(la.status, 200);
   assert.equal(la.json.canWrite, true);
   assert.deepEqual(la.json.comments.map((c) => [c.videoName, c.videoSize, c.text, c.canEdit, c.canDelete]), [
-    ['clip01.mp4', 10, 'A1', true, true], ['clip01.mp4', 10, 'A5', true, true], ['clip02.mp4', 20, 'B', false, true],
+    ['clip01.mp4', 10, 'A1', true, true], ['clip01.mp4', 10, 'A5', true, true], ['clip02.mp4', 20, 'B', false, false],
   ]);
   const lb = await list(b, o);
   assert.deepEqual(lb.json.comments.map((c) => [c.canEdit, c.canDelete]), [[false, false], [false, false], [true, true]]);
@@ -155,7 +155,7 @@ test('POST の入力検証(422)と境界。壊れた JSON は 422、大きすぎ
   assert.equal(h.videoComments.listStudy(o.id).length, 1);
 });
 
-test('PATCH / DELETE(②と共用): 編集は本人だけ、削除は本人か組織の管理者', { skip }, async () => {
+test('PATCH / DELETE(②と共用): 編集も削除も本人だけ(管理者も不可)', { skip }, async () => {
   const a = h.mkUser(); const m = h.mkUser(); const n = h.mkUser(); const o = h.mkOrg(a, m, n); // a が管理者
   const c1 = (await post(m, o)).json;
   const c2 = (await post(m, o)).json;
@@ -170,7 +170,8 @@ test('PATCH / DELETE(②と共用): 編集は本人だけ、削除は本人か�
   const del = async (u, cid) => (await h.call('DELETE', `/api/video-comments/${cid}`, u.tok)).status;
   assert.equal(await del(n, c1.id), 403);
   assert.equal(await del(m, c1.id), 200);
-  assert.equal(await del(a, c2.id), 200);
+  assert.equal(await del(a, c2.id), 403);
+  assert.equal(await del(m, c2.id), 200);
   assert.equal(await del(m, c1.id), 404);
   assert.equal(h.videoComments.listStudy(o.id).length, 0);
 });

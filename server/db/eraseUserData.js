@@ -20,11 +20,10 @@ export function eraseUserData(db, { userId, now }) {
   const mark = db.prepare('INSERT INTO erased_keys (key_hash, erased_at) VALUES (?, ?) ON CONFLICT(key_hash) DO UPDATE SET erased_at = excluded.erased_at');
 
   // ---- 旧名簿の名前で結び付いた部の旧データを持ち主なしに戻す ----
-  // 見分け方: 記録は legacy_owner_name がある。反省は本文に authorUserId が無い(アプリ・API の反省には必ず付く)。
-  // ロードマップはアプリが作った行(appRepo.putMyRoadmap)だけ id が rm_ + 16 進 12 桁。
-  db.prepare('UPDATE rec_sessions SET owner_user_id = NULL WHERE owner_user_id = ? AND legacy_owner_name IS NOT NULL').run(userId);
-  db.prepare(`UPDATE reflections SET author_user_id = NULL WHERE author_user_id = ? AND json_valid(body)
-    AND json_extract(body, '$.authorUserId') IS NULL AND practice_day_id IN (SELECT id FROM practice_days WHERE org_id IS NOT NULL)`).run(userId);
+  // 見分け方: 記録と反省は、本人が作った行だけ created_by_user_id が本人(014)。
+  // ロードマップは、本人がアプリで書いた行(appRepo.putMyRoadmap)だけ id が rm_ + 16 進 12 桁。
+  db.prepare('UPDATE rec_sessions SET owner_user_id = NULL WHERE owner_user_id = ?1 AND created_by_user_id IS NOT ?1').run(userId);
+  db.prepare('UPDATE reflections SET author_user_id = NULL WHERE author_user_id = ?1 AND created_by_user_id IS NOT ?1').run(userId);
   for (const r of db.prepare('SELECT id FROM roadmaps WHERE user_id = ?').all(userId)) {
     if (!/^rm_[0-9a-f]{12}$/.test(r.id)) db.prepare('UPDATE roadmaps SET user_id = NULL WHERE id = ?').run(r.id);
   }
@@ -67,12 +66,6 @@ export function eraseUserData(db, { userId, now }) {
     }
   }
 
-  // 以前の練習の削除は、点列のチャンクと乗員を残していた(記録の行が無く所有者は分からない)。本人が乗員のものは消す。
-  for (const { sid } of db.prepare(`SELECT DISTINCT session_id AS sid FROM session_crew WHERE user_id = ?
-    AND session_id NOT IN (SELECT id FROM rec_sessions)`).all(userId)) {
-    for (const t of ['chunks', 'tracks', 'session_crew']) db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid);
-  }
-
   // ---- 他人の記録の乗員欄 ----
   for (const r of db.prepare(`SELECT DISTINCT rs.practice_day_id AS pd FROM session_crew c JOIN rec_sessions rs ON rs.id = c.session_id
     WHERE c.user_id = ?`).all(userId)) if (r.pd) days.add(r.pd);
@@ -96,10 +89,13 @@ export function eraseUserData(db, { userId, now }) {
   }
 
   // ---- 他人の反省に書いたコメント(本文は残し、保存してある名前だけ外す) ----
-  for (const c of db.prepare('SELECT id, extra FROM reflection_comments WHERE author_user_id = ?').all(userId)) {
+  // byUserId は Web で書いた人の印(compatAccess.js)。書いた人が名簿から選んだ名前も一緒に外す。
+  for (const c of db.prepare(`SELECT id, extra FROM reflection_comments
+    WHERE author_user_id = ?1 OR (json_valid(extra) AND json_extract(extra, '$.byUserId') = ?1)`).all(userId)) {
     let extra = {};
     try { extra = JSON.parse(c.extra) ?? {}; } catch { /* 壊れた extra は作り直す */ }
-    db.prepare('UPDATE reflection_comments SET extra = ? WHERE id = ?').run(JSON.stringify({ ...extra, author: DELETED_NAME }), c.id);
+    const { byUserId, ...rest } = extra;
+    db.prepare('UPDATE reflection_comments SET extra = ? WHERE id = ?').run(JSON.stringify(rest.ai ? rest : { ...rest, author: DELETED_NAME }), c.id);
   }
 
   // ---- ロードマップ ----
@@ -110,6 +106,11 @@ export function eraseUserData(db, { userId, now }) {
 
   for (const pd of personalDays) { db.prepare('DELETE FROM practice_days WHERE id = ?').run(pd); days.delete(pd); }
   for (const pd of days) db.prepare('UPDATE practice_days SET rev = rev + 1, updated_at = ? WHERE id = ?').run(now, pd);
+
+  // Web で本人が作って残るもの(ほかの人の分もまとめて書ける)は、作った人の印だけ外す。
+  for (const t of ['practice_days', 'rec_sessions', 'reflections']) {
+    db.prepare(`UPDATE ${t} SET created_by_user_id = NULL WHERE created_by_user_id = ?`).run(userId);
+  }
 
   // 確認メールの行に残る新しいアドレス。
   db.prepare('UPDATE email_tokens SET new_email = NULL WHERE user_id = ?').run(userId);

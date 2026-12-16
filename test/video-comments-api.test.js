@@ -47,12 +47,12 @@ test('POST → GET: 位置順・形・名前(旧氏名 → 表示名)・canEdit/
   assert.equal(r2.status, 201);
   assert.equal(r2.json.authorName, a.user.name);
 
-  // a(管理者)から見る: 自分のは編集・削除、b のは削除だけ
+  // a(管理者)から見る: 自分のは編集・削除、b のはどちらも不可
   const la = await list(id, a.tok, orgH(o));
   assert.equal(la.status, 200);
   assert.equal(la.json.canWrite, true);
   assert.deepEqual(la.json.comments.map((c) => [c.text, c.authorName, c.canEdit, c.canDelete]), [
-    ['さき', a.user.name, true, true], ['あと', '旧氏名テスト', false, true],
+    ['さき', a.user.name, true, true], ['あと', '旧氏名テスト', false, false],
   ]);
   // b(管理者でない)から見る: 自分のだけ編集・削除
   const lb = await list(id, b.tok, orgH(o));
@@ -185,7 +185,7 @@ test('PATCH: 本人だけ直せる(管理者も他人のは不可)。判定順�
   assert.equal(h.videoComments.get(c.id).text, '直した');
 });
 
-test('DELETE: 本人と組織の管理者は消せる。他のメンバーは 403', { skip }, async () => {
+test('DELETE: 本人だけ消せる。他のメンバーは管理者も 403', { skip }, async () => {
   const a = h.mkUser(); const m = h.mkUser(); const n = h.mkUser(); const o = h.mkOrg(a, m, n);
   const id = mkDay(o.id, [{ vis: 'org', owner: a.user.id }]);
   const c1 = (await post(id, m, o)).json;
@@ -194,7 +194,8 @@ test('DELETE: 本人と組織の管理者は消せる。他のメンバーは 40
   assert.equal((await del(null, c1.id)).status, 401);
   assert.equal((await del(n, c1.id)).status, 403);
   assert.deepEqual(await del(m, c1.id), { status: 200, json: { ok: true } });
-  assert.deepEqual(await del(a, c2.id), { status: 200, json: { ok: true } });
+  assert.equal((await del(a, c2.id)).status, 403);
+  assert.equal((await del(m, c2.id)).status, 200);
   assert.equal((await del(m, c1.id)).status, 404);
   assert.equal(h.videoComments.listByPracticeDay(id).length, 0);
 });
@@ -202,6 +203,7 @@ test('DELETE: 本人と組織の管理者は消せる。他のメンバーは 40
 test('練習を消してもコメントの行は残り、読み書きは 404', { skip }, async () => {
   const a = h.mkUser(); const o = h.mkOrg(a);
   const id = mkDay(o.id, [{ vis: 'org', owner: a.user.id }]);
+  for (const t of ['rec_sessions', 'reflections']) h.db.prepare(`UPDATE ${t} SET created_by_user_id = ? WHERE practice_day_id = ?`).run(a.user.id, id);
   const c = (await post(id, a, o)).json;
   const r = await h.call('DELETE', `/api/projects/${id}`, a.tok);
   assert.equal(r.status, 200);

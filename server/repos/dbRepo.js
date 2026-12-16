@@ -95,24 +95,28 @@ export function createDbRepo({ db, dataDir }) {
     const crewOf = db.prepare('SELECT user_id FROM session_crew WHERE session_id = ? AND user_id IS NOT NULL');
     return {
       orgId: pd.org_id ?? null,
+      createdBy: pd.created_by_user_id ?? null,
+      // 練習動画の瞬間コメントを書いた人(練習を消すと読めなくなるので、消してよいかの判定に使う)。
+      commentAuthors: db.prepare('SELECT DISTINCT author_user_id AS u FROM video_comments WHERE practice_day_id = ?').all(pd.id).map((r) => r.u),
       tracks: ordered.tracks.map((tr) => {
         const s = sessById.get(tr.session_id) || {};
         return {
-          kind: s.kind, visibility: s.visibility, ownerId: s.owner_user_id ?? null,
+          kind: s.kind, visibility: s.visibility, ownerId: s.owner_user_id ?? null, createdBy: s.created_by_user_id ?? null,
           crewIds: crewOf.all(tr.session_id).map((c) => c.user_id),
         };
       }),
       reflections: ordered.reflections.map((r) => ({
-        id: bodyId(r), visibility: r.visibility, ownerId: r.author_user_id ?? null,
+        id: bodyId(r), visibility: r.visibility, ownerId: r.author_user_id ?? null, createdBy: r.created_by_user_id ?? null,
       })),
     };
   }
 
-  function insertAll(rows) {
-    insertRow(db, 'practice_days', rows.practiceDay);
-    for (const s of rows.sessions) insertRow(db, 'rec_sessions', s);
+  function insertAll(rows, createdBy = null) {
+    const by = { created_by_user_id: createdBy };
+    insertRow(db, 'practice_days', { ...rows.practiceDay, ...by });
+    for (const s of rows.sessions) insertRow(db, 'rec_sessions', { ...s, ...by });
     for (const t of rows.tracks) insertRow(db, 'tracks', t);
-    for (const r of rows.reflections) insertRow(db, 'reflections', r);
+    for (const r of rows.reflections) insertRow(db, 'reflections', { ...r, ...by });
   }
 
   function isAppRow(r) {
@@ -128,9 +132,10 @@ export function createDbRepo({ db, dataDir }) {
   //    本文に authorUserId がある incoming も無視する(アプリが消した/別の日へ移した反省を Web が読み返しただけ)
   //  - incoming に無い managed 行: 削除。managed でない行(見えない・書けない)は触らない
   //    ただし keepAppRows のとき、作者がいて origin が app/voice の行は消さない(Web の古い画面からの保存対策)
-  function syncManagedReflections(pdId, incomingRows, isManaged, { keepAppRows = false } = {}) {
+  function syncManagedReflections(pdId, incomingRows, isManaged, { keepAppRows = false, isDeletable = () => true, createdBy = null } = {}) {
     const rows = db.prepare('SELECT * FROM reflections WHERE practice_day_id = ?').all(pdId);
-    const managed = rows.filter((r) => isManaged({ id: bodyId(r), visibility: r.visibility, ownerId: r.author_user_id ?? null }));
+    const rowOf = (r) => ({ id: bodyId(r), visibility: r.visibility, ownerId: r.author_user_id ?? null, createdBy: r.created_by_user_id ?? null });
+    const managed = rows.filter((r) => isManaged(rowOf(r)));
     const managedSet = new Set(managed);
     const hiddenIds = new Set(rows.filter((r) => !managedSet.has(r)).map((r) => bodyId(r)).filter((x) => x != null));
     const queue = new Map(); // 旧 id -> [行,…](同 id は順に消費)。id の無い行は '' に集める
@@ -155,12 +160,13 @@ export function createDbRepo({ db, dataDir }) {
       } else if (bodyHasAuthor(r)) {
         // 作者付きの本文(アプリの反省)で、この日に行が無い: 消された/移されたものなので戻さない
       } else {
-        insertRow(db, 'reflections', { ...r, id: `${pdId}_r_${randomBytes(4).toString('hex')}` });
+        insertRow(db, 'reflections', { ...r, created_by_user_id: createdBy, id: `${pdId}_r_${randomBytes(4).toString('hex')}` });
       }
     }
     for (const m of managed) {
       if (matched.has(m.id)) continue;
       if (keepAppRows && isAppRow(m)) continue;
+      if (!isDeletable(rowOf(m))) continue; // ほかの人・以前のデータは、Web で消しても残す
       db.prepare('DELETE FROM reflections WHERE id = ?').run(m.id);
     }
   }
@@ -244,10 +250,10 @@ export function createDbRepo({ db, dataDir }) {
     // 進捗の認可用: 全反省の(旧 JSON の)ID・公開範囲・作者・器の組織。
     listReflectionAccess() {
       return db.prepare(
-        `SELECT r.body AS body, r.visibility AS visibility, r.author_user_id AS author, pd.org_id AS org_id
+        `SELECT r.body AS body, r.visibility AS visibility, r.author_user_id AS author, r.created_by_user_id AS by, pd.org_id AS org_id
            FROM reflections r JOIN practice_days pd ON pd.id = r.practice_day_id`,
       ).all().map((r) => ({
-        id: bodyId(r), visibility: r.visibility, ownerId: r.author ?? null, orgId: r.org_id ?? null,
+        id: bodyId(r), visibility: r.visibility, ownerId: r.author ?? null, orgId: r.org_id ?? null, createdBy: r.by ?? null,
       })).filter((r) => r.id != null);
     },
 
@@ -259,15 +265,16 @@ export function createDbRepo({ db, dataDir }) {
 
     // 新しい器を作る。name は表示用の名前(重複してよい)、orgId は器の組織。返り値の id で以後引く。
     // (managedReflection は既存行が無いので使わない。)
-    createProject(obj, { name, orgId = null } = {}) {
+    createProject(obj, { name, orgId = null, createdBy = null } = {}) {
       const incoming = { ...obj };
       delete incoming._rev; // メタは保存しない
+      delete incoming._lockedReflections;
       const pdId = genId('pd');
       db.exec('BEGIN');
       try {
         const rows = decomposeProject(incoming, { legacyName: name, pdId, now: Date.now(), orgId });
         rows.practiceDay.rev = 1;
-        insertAll(rows);
+        insertAll(rows, createdBy);
         db.exec('COMMIT');
       } catch (e) {
         db.exec('ROLLBACK');
@@ -290,6 +297,7 @@ export function createDbRepo({ db, dataDir }) {
       const incoming = { ...obj };
       const incomingRev = incoming._rev; // 消す前に控える(古い画面かの判定に使う)
       delete incoming._rev; // メタは保存しない
+      delete incoming._lockedReflections;
       // 手動の撮影対象は、target を知らない旧クライアントの保存では消さない(§5)。
       if (Array.isArray(incoming.videos)) {
         incoming.videos = keepManualTargets(JSON.parse(existing.web_state || '{}').videos, incoming.videos);
@@ -330,7 +338,7 @@ export function createDbRepo({ db, dataDir }) {
           } else {
             // 新規トラック: 既存 ID と衝突しない一意 ID で点列込み挿入。
             const newId = `${pdId}_t_${randomBytes(4).toString('hex')}`;
-            insertRow(db, 'rec_sessions', { ...decomp.sessions[i], id: newId });
+            insertRow(db, 'rec_sessions', { ...decomp.sessions[i], id: newId, created_by_user_id: opts.createdBy ?? null });
             insertRow(db, 'tracks', { ...decomp.tracks[i], session_id: newId });
           }
         });
@@ -338,7 +346,9 @@ export function createDbRepo({ db, dataDir }) {
         if (typeof opts.managedReflection === 'function') {
           // _rev が今の rev と一致しない(無い・古い)ときは、アプリから送った反省を残す
           const keepAppRows = !(Number.isInteger(incomingRev) && incomingRev === existing.rev);
-          syncManagedReflections(pdId, decomp.reflections, opts.managedReflection, { keepAppRows });
+          syncManagedReflections(pdId, decomp.reflections, opts.managedReflection, {
+            keepAppRows, isDeletable: opts.deletableReflection, createdBy: opts.createdBy,
+          });
         } else {
           // 反省: incoming で置き換え
           const incomingReflIds = new Set(decomp.reflections.map((r) => r.id));

@@ -986,6 +986,7 @@ async function loadPractice(id, name = id) {
   for (const v of state.videos) knownVideoKeys.add(videoKey(v));
   videoSeq = Math.max(videoSeq, nextVideoSeq(state.videos)); // 読み込んだ vidN と新しい動画の id を重ねない
   state.reflections = data.reflections;
+  state.lockedReflections = new Set(data.lockedReflections);
   state.practiceDate = data.practiceDate ?? null;
   // 保存済み練習を開いても自動表示しない。サマリが無い(機能追加前)・GPSと食い違うときは
   // 黙って作り直す(次の保存で永続化)。
@@ -1263,7 +1264,7 @@ function resetState() {
   closeVideoPanel();
   for (const v of state.videos) if (v.url) URL.revokeObjectURL(v.url);
   state.tracks = []; state.events = []; state.marks = []; state.pins = [];
-  state.videos = []; state.reflections = [];
+  state.videos = []; state.reflections = []; state.lockedReflections = new Set();
   clearDayMedia();
   autoLinkGen++;
   knownVideoKeys.clear();
@@ -1365,12 +1366,12 @@ async function renderHome() {
       } catch (err) {
         // 一覧では状態表示(#status)が隠れているので、ダイアログで知らせる。
         window.alert(err.status === 403
-          ? `練習「${label}」は削除できません。ほかの人の非公開の反省・記録が含まれているか、削除の権限がありません。`
+          ? `練習「${label}」は削除できません。消せるのは、中身がすべて自分で作ったものの練習だけです。`
           : `練習「${label}」の削除に失敗しました: ${err.message}`);
       }
     });
     wrap.appendChild(card);
-    wrap.appendChild(del);
+    if (it.canDelete !== false) wrap.appendChild(del); // 全部自分が作った練習だけ消せる(サーバが判定)
     // 保存済みサマリがある練習だけ「サマリ」を出す。本体を読まずにモーダルを開く。
     // 一覧APIで検証済みだが、表示側は形を前提にするのでここでも確かめる。
     if (isDaySummaryShape(it.daySummary)) {
@@ -2526,9 +2527,10 @@ const dashboard = createDashboard({
 // 反省 id で重複排除するため、保存済みと現在練習が同一でも二重計上しない(progress.js 側)。
 // 集計に使うのは反省だけなので、軌跡(点列)を含む練習全体ではなく反省だけの一覧を読む(軽い)。
 const progress = createProgress({
+  viewer: () => store.progressViewer(),
   loadEntries: async () => {
     const entries = (await store.listReflections())
-      .map(({ id, name, reflections }) => ({ id, name, project: { reflections: Array.isArray(reflections) ? reflections : [] } }));
+      .map(({ id, name, reflections, locked }) => ({ id, name, project: { reflections: Array.isArray(reflections) ? reflections : [] }, locked }));
     if (state.reflections.length) {
       entries.push({ name: '(現在の練習・未保存)', project: { reflections: state.reflections } });
     }
@@ -2638,7 +2640,8 @@ function renderReflectionList() {
     row.innerHTML =
       `<span class="refl-snippet" data-edit="${i}">${escapeHtml(snippet)}`
       + `<div class="refl-meta">${meta}</div></span>`
-      + `<button class="refl-del" data-delrefl="${i}" title="削除">×</button>`;
+      // 消せるのは自分が作った反省だけ(サーバも同じ判定で残す)。
+      + (state.lockedReflections?.has(String(r.id)) ? '' : `<button class="refl-del" data-delrefl="${i}" title="削除">×</button>`);
     list.appendChild(row);
   });
   list.querySelectorAll('span[data-edit]').forEach((s) =>

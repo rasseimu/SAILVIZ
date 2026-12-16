@@ -201,18 +201,13 @@ test('退会の前に開いた古い Web 画面から保存しても、消えた
   } finally { await h.close(); }
 });
 
-test('練習を消すと点列のチャンクと乗員も消える。以前の削除で残ったチャンクは、乗員の本人の退会で消える', { skip }, async () => {
-  const { h, a, b, org, n, leave } = await setup();
+test('練習を消すと点列のチャンクと乗員も消える', { skip }, async () => {
+  const { h, a, org, n } = await setup();
   try {
     const { s, fin } = await h.recordFull(a, { visibility: 'org' }, orgH(org));
     h.repo.deleteProject(fin.attachedTo.id);
     assert.equal(n('chunks WHERE session_id = ?', s.id), 0);
     assert.equal(n('session_crew WHERE session_id = ?', s.id), 0);
-    const old = await h.recordFull(a, {}, orgH(org)); const others = await h.recordFull(b, {}, orgH(org));
-    h.db.prepare('DELETE FROM rec_sessions').run();
-    await leave(a);
-    assert.equal(n('chunks WHERE session_id = ?', old.s.id), 0);
-    assert.equal(n('chunks WHERE session_id = ?', others.s.id), 2);
   } finally { await h.close(); }
 });
 

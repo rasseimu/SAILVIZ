@@ -113,9 +113,9 @@ export function createSessionsRepo({ db }) {
 
     create({ id, ownerUserId, orgId, kind, role = 'sailing', boatNo, crew, visibility, startedMs, device, now }) {
       tx(() => {
-        db.prepare(`INSERT INTO rec_sessions (id, owner_user_id, org_id, kind, role, boat_no, started_ms, status, visibility, device, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 'receiving', ?, ?, ?)`)
-          .run(id, ownerUserId, orgId ?? null, kind, role, boatNo, startedMs, visibility, device == null ? null : JSON.stringify(device), now);
+        db.prepare(`INSERT INTO rec_sessions (id, created_by_user_id, owner_user_id, org_id, kind, role, boat_no, started_ms, status, visibility, device, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'receiving', ?, ?, ?)`)
+          .run(id, ownerUserId, ownerUserId, orgId ?? null, kind, role, boatNo, startedMs, visibility, device == null ? null : JSON.stringify(device), now);
         replaceCrew(id, crew);
       });
       return q.get.get(id);

@@ -302,6 +302,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
       if (oneM && method === 'DELETE') {
         if (!needUser()) return true;
         const s = ownSession(decodeURIComponent(oneM[1])); if (!s) return true;
+        if (s.created_by_user_id !== me.userId) { err(res, 403, 'forbidden', '以前のデータから引き継いだ記録は削除できません'); return true; }
         const dateBefore = sessions.practiceDateOf(s.id);
         sessions.remove(s.id, now());
         retarget(s, [dateBefore]);

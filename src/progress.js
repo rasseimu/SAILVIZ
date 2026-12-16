@@ -4,7 +4,7 @@
 import { memberList, memberLabel } from './members.js';
 import {
   loadProgress, saveProgress, setIssueStage, setGoalDone, setTextOverride,
-  addComment, removeComment, hasAiComment, summarize, setCardDeleted, commentName,
+  addComment, removeComment, hasAiComment, summarize, setCardDeleted, commentName, canRemoveComment, commentKey,
 } from './progressstore.js';
 import { renderChart } from './chartview.js';
 import { icon } from './icons.js';
@@ -52,12 +52,15 @@ const COMMENT_NAME_KEY = 'sailviz.progress.commentName'; // 前に選んだコ�
 // 未指定時は従来どおり localStorage のみ(単体でも動く)。
 export function createProgress({
   loadEntries,
+  viewer = () => null, // 進捗を読んだアカウントの ID(progressstore.js の canRemoveComment)
   loadProgressData = async () => loadProgress(),
   saveProgressData = async (obj) => saveProgress(obj),
   loadRoadmapData = async () => loadRoadmap(),
   onEditRoadmap = () => {},
 } = {}) {
   let reflections = [];   // 全練習の反省を平坦化
+  let locked = new Set(); // 自分では消せない反省の ID(カードの × を出さない)
+  let known = null;       // 読み込んだ時点のコメント(これに無いものは、この画面で足した自分のコメント)
   let progress = {};      // sailviz.progress
   let roadmapData = {};   // sailviz.roadmap(目標の変化枠の「ロードマップ」表示用・読み取り専用)
   let selected = 'all';   // 'all' | fullName
@@ -169,6 +172,7 @@ export function createProgress({
 
   // カード右上角の削除(ゴミ箱行き)ボタン。field ∈ {goal,issue,discovery}。
   function cardDelBtn(field, reflId) {
+    if (locked.has(String(reflId))) return '';
     return `<button class="card-del writes-json" data-delcard-field="${field}" data-delcard-refl="${esc(reflId)}" title="削除">×</button>`;
   }
 
@@ -207,7 +211,8 @@ export function createProgress({
         link = ` <span class="comment-refs">（出典: ${parts.join('、')}）</span>`;
       }
       const who = c.author ? `<span class="comment-author">${esc(memberLabel(c.author))}</span>` : '';
-      return `<div class="comment-row${c.ai ? ' comment-ai' : ''}"><span class="comment-when">${fmtDateTime(c.ts)}<button class="comment-del writes-json" data-cfield="${field}" data-crefl="${esc(reflId)}" data-cidx="${i}" title="削除">×</button></span>`
+      return `<div class="comment-row${c.ai ? ' comment-ai' : ''}"><span class="comment-when">${fmtDateTime(c.ts)}${canRemoveComment(c, viewer(), !!known && !known.has(commentKey(reflId, field, c)))
+        ? `<button class="comment-del writes-json" data-cfield="${field}" data-crefl="${esc(reflId)}" data-cidx="${i}" title="削除">×</button>` : ''}</span>`
         + `${badge}${who}<span class="comment-text">${esc(c.text)}${link}</span></div>`;
     }).join('');
     const input = commenting === `${reflId}:${field}`
@@ -611,6 +616,8 @@ export function createProgress({
     const content = $('progress-content');
     if (content) content.innerHTML = '<div class="pq-loading pq-loading-full"><span class="pq-spinner"></span>読み込み中…</div>';
     progress = await loadProgressData();
+    known = new Set(Object.entries(progress || {}).flatMap(([id, e]) => Object.entries(e?.comments || {})
+      .flatMap(([f, list]) => (Array.isArray(list) ? list.map((c) => commentKey(id, f, c)) : []))));
     roadmapData = await loadRoadmapData();
     reflections = [];
     entriesLoading = true;
@@ -619,6 +626,7 @@ export function createProgress({
     // 2nd pass: 練習(反省)を読み込み、集計部を反映。
     const entries = await loadEntries();
     reflections = allReflections(entries);
+    locked = new Set(entries.flatMap((e) => e.locked || []).map(String));
     entriesLoading = false;
     wireHideComments();
     wireAiControls();

@@ -57,9 +57,9 @@ export function createAppRepo({ db }) {
         }
       } else {
         const pos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM reflections WHERE practice_day_id = ?').get(day.id).p;
-        db.prepare(`INSERT INTO reflections (id, practice_day_id, position, author_user_id, legacy_author_name, session_id, voice_id, visibility, body, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`)
-          .run(`${day.id}_r_${randomBytes(4).toString('hex')}`, day.id, pos, userId, legacyAuthorName, sessionId, visibility, json, now, now);
+        db.prepare(`INSERT INTO reflections (id, created_by_user_id, practice_day_id, position, author_user_id, legacy_author_name, session_id, voice_id, visibility, body, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`)
+          .run(`${day.id}_r_${randomBytes(4).toString('hex')}`, userId, day.id, pos, userId, legacyAuthorName, sessionId, visibility, json, now, now);
       }
       bumpDay(day.id, now);
       return { ok: true, practiceDayId: day.id };
@@ -71,11 +71,13 @@ export function createAppRepo({ db }) {
       .all(userId, limit).map(reflectionJson);
   }
 
+  // 消せたら true、無ければ false。自分に結び付いていても自分が作ったのではない旧データだけなら 'forbidden'。
   function deleteMyReflection(reflId, userId, now) {
     return tx(() => {
       const rows = findReflectionRows(reflId);
-      const mine = rows.filter((r) => r.author_user_id === userId);
-      if (!mine.length) return false;
+      const linked = rows.filter((r) => r.author_user_id === userId);
+      const mine = linked.filter((r) => r.created_by_user_id === userId);
+      if (!mine.length) return linked.length ? 'forbidden' : false;
       for (const r of mine) {
         db.prepare('DELETE FROM reflections WHERE id = ?').run(r.id);
         bumpDay(r.practice_day_id, now);

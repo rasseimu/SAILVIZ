@@ -85,7 +85,9 @@ export function createMeRoute({ app, accounts, now = () => Date.now() }) {
         return true;
       }
       if (method === 'DELETE') {
-        if (!app.deleteMyReflection(reflId, me.userId, now())) { err(res, 404, 'not_found', '反省が見つかりません'); return true; }
+        const deleted = app.deleteMyReflection(reflId, me.userId, now());
+        if (deleted === 'forbidden') { err(res, 403, 'forbidden', '以前のデータから引き継いだ反省は削除できません'); return true; }
+        if (!deleted) { err(res, 404, 'not_found', '反省が見つかりません'); return true; }
         res.writeHead(204).end();
         return true;
       }

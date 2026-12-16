@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApi } from '../server/api.js';
+import { startApi } from './helpers/apiHarness.js';
 import { practiceSummary } from '../src/summary.js';
 
 // node:sqlite ガード: Node <22.5 では skip する
@@ -97,7 +98,7 @@ test('GET /api/reflections は練習ごとの反省だけを返す(軌跡を読�
   const id = await create(name, proj({ tracks: [trk('t1')], reflections: [{ id: 'rb', people: ['部員 B'] }, { id: 'ra', people: ['部員 A'] }] }));
   const rows = await (await fetch(`${base}/api/reflections`)).json();
   const e = rows.find((r) => r.id === id);
-  assert.deepStrictEqual(e, { id, name, reflections: [{ id: 'rb', people: ['部員 B'] }, { id: 'ra', people: ['部員 A'] }] });
+  assert.deepStrictEqual(e, { id, name, reflections: [{ id: 'rb', people: ['部員 B'] }, { id: 'ra', people: ['部員 A'] }], locked: ['rb', 'ra'] });
   assert.ok(rows.some((r) => r.id === nameId && Array.isArray(r.reflections)));
 });
 
@@ -107,7 +108,7 @@ test('summaries は軌跡の点列を読まずに、全体を読んだときと�
   const id = await create(name, proj({ tracks: [t('t2', 1_800_000_000_000), t('t1', 1_700_000_000_000)], reflections: [{ id: 'rs', wind: { dir: 'N', speed: 3 } }] }));
   const row = (await (await fetch(`${base}/api/summaries`)).json()).find((r) => r.id === id);
   const full = await (await fetch(`${base}/api/projects/${id}`)).json();
-  assert.deepStrictEqual(row, { id, name, ...practiceSummary(full, { name }) });
+  assert.deepStrictEqual(row, { id, name, ...practiceSummary(full, { name }), canDelete: false });
   assert.equal(row.trackCount, 2);
   assert.equal(row.trackedAt, 1_700_000_000_000);
   const light = createDbRepo({ db, dataDir }).readSummaryWithAccess(id);
@@ -116,31 +117,36 @@ test('summaries は軌跡の点列を読まずに、全体を読んだときと�
   assert.equal(light.access.tracks.length, 2);
 });
 
-test('DELETE は消す前に deleted_data_folder へ DB の行(点列・作者・公開範囲を含む)を書き出す。書き出せなければ消さない(500)', { skip: skipMsg }, async () => {
-  const dir = join(dataDir, 'deleted_data_folder');
-  // 1) 書き出せない(同名のファイルがあってフォルダを作れない)なら消さない
-  const id = await create('sailviz-20260107-0900.sailviz.json', proj({ tracks: [trk('td')], reflections: [{ id: 'rdel', people: ['部員 A'] }] }));
-  db.prepare("UPDATE reflections SET visibility = 'public', author_user_id = 'u_x' WHERE practice_day_id = ?").run(id);
-  await writeFile(dir, 'not a folder');
-  const ng = await fetch(`${base}/api/projects/${id}`, { method: 'DELETE', headers: bearer });
-  assert.equal(ng.status, 500);
-  assert.ok(db.prepare('SELECT 1 FROM practice_days WHERE id = ?').get(id), '練習は残る');
-  await rm(dir);
-  // 2) 書き出してから消す
-  const ok = await fetch(`${base}/api/projects/${id}`, { method: 'DELETE', headers: bearer });
-  assert.equal(ok.status, 200);
-  assert.equal(db.prepare('SELECT 1 FROM practice_days WHERE id = ?').get(id), undefined);
-  const files = (await readdir(dir)).filter((f) => f.endsWith(`_${id}.json`));
-  assert.equal(files.length, 1);
-  const saved = JSON.parse(await readFile(join(dir, files[0]), 'utf8'));
-  assert.equal(saved.id, id);
-  assert.equal(saved.name, 'sailviz-20260107-0900.sailviz.json');
-  assert.equal(saved.data.practiceDay.id, id);
-  assert.equal(saved.data.tracks.length, 1);
-  assert.deepEqual(JSON.parse(saved.data.tracks[0].points), trk('td').points);
-  assert.equal(saved.data.reflections[0].visibility, 'public');
-  assert.equal(saved.data.reflections[0].author_user_id, 'u_x');
-  assert.deepEqual(saved.deletedBy, { kind: 'legacy' });
+test('DELETE は消す前に deleted_data_folder へ DB の行(点列・作者・公開範囲を含む)を書き出す。書き出せなければ消さない(500)。共有ログインは消せない(403)', { skip: skipMsg }, async () => {
+  const dd = await mkdtemp(join(tmpdir(), 'sailviz-trash-'));
+  const h = await startApi({ dataDir: dd });
+  try {
+    const dir = join(dd, 'deleted_data_folder');
+    const u = h.mkUser(); h.mkOrg(u);
+    const name = 'sailviz-20260107-0900.sailviz.json';
+    const id = (await (await h.call('POST', '/api/projects', u.tok, { name, project: proj({ tracks: [trk('td')], reflections: [{ id: 'rdel', people: ['部員 A'] }] }) })).json()).id;
+    h.db.prepare("UPDATE reflections SET visibility = 'public', author_user_id = ? WHERE practice_day_id = ?").run(u.user.id, id);
+    assert.equal((await h.call('DELETE', `/api/projects/${id}`, 'shared-secret')).status, 403);
+    // 1) 書き出せない(同名のファイルがあってフォルダを作れない)なら消さない
+    await writeFile(dir, 'not a folder');
+    assert.equal((await h.call('DELETE', `/api/projects/${id}`, u.tok)).status, 500);
+    assert.ok(h.db.prepare('SELECT 1 FROM practice_days WHERE id = ?').get(id), '練習は残る');
+    await rm(dir);
+    // 2) 書き出してから消す
+    assert.equal((await h.call('DELETE', `/api/projects/${id}`, u.tok)).status, 200);
+    assert.equal(h.db.prepare('SELECT 1 FROM practice_days WHERE id = ?').get(id), undefined);
+    const files = (await readdir(dir)).filter((f) => f.endsWith(`_${id}.json`));
+    assert.equal(files.length, 1);
+    const saved = JSON.parse(await readFile(join(dir, files[0]), 'utf8'));
+    assert.equal(saved.id, id);
+    assert.equal(saved.name, name);
+    assert.equal(saved.data.practiceDay.id, id);
+    assert.equal(saved.data.tracks.length, 1);
+    assert.deepEqual(JSON.parse(saved.data.tracks[0].points), trk('td').points);
+    assert.equal(saved.data.reflections[0].visibility, 'public');
+    assert.equal(saved.data.reflections[0].author_user_id, u.user.id);
+    assert.deepEqual(saved.deletedBy, { kind: 'user', userId: u.user.id });
+  } finally { await h.close(); await rm(dd, { recursive: true, force: true }); }
 });
 
 test('overlay put/get が DB 版で動く', { skip: skipMsg }, async () => {
