@@ -13,3 +13,28 @@ export function resolveViewGate(env = process.env) {
   }
   return { viewUser, viewPassword };
 }
+
+// 練習動画(Phase 6)の設定。R2・Drive は、群のキーがすべてそろったときだけ値になる(欠けたら null = 機能オフ)。
+// 置き場所のしきい値は設計書 §3。
+const group = (env, map) => {
+  const out = {};
+  for (const [k, name] of Object.entries(map)) {
+    if (!env[name]) return null;
+    out[k] = env[name];
+  }
+  return out;
+};
+export function resolveVideoConfig(env = process.env) {
+  const drive = group(env, { clientId: 'GDRIVE_CLIENT_ID', clientSecret: 'GDRIVE_CLIENT_SECRET', refreshToken: 'GDRIVE_REFRESH_TOKEN' });
+  return {
+    r2: group(env, { accountId: 'R2_ACCOUNT_ID', bucket: 'R2_BUCKET', accessKeyId: 'R2_ACCESS_KEY_ID', secretAccessKey: 'R2_SECRET_ACCESS_KEY' }),
+    drive: drive && { ...drive, rootFolderName: 'SailViz' },
+    jobToken: env.JOB_TOKEN || null,
+    targetRatio: 1.5,
+    targetMarginM: 15,
+    targetMaxM: 300,
+    archiveAfterMs: 3 * 3600_000,
+    putExpiresS: 43_200,
+    getExpiresS: 7_200,
+  };
+}

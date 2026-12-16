@@ -18,6 +18,7 @@ const MAX_JSON = 64 * 1024;
 const MAX_CHUNK = 4 * 1024 * 1024; // 300 点で約 20KB(§7.3)。余裕を見て 4MB
 const KINDS = ['practice', 'race'];
 const VIS = ['private', 'org', 'public'];
+const ROLES = ['sailing', 'safety'];
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 const err = (res, status, code, message) => send(res, status, { error: { code, message } });
@@ -51,6 +52,7 @@ export const sessionJson = (sessions, s, { withOrg = false } = {}) => ({
   id: s.id,
   ownerUserId: s.owner_user_id ?? null,
   kind: s.kind,
+  role: s.role ?? 'sailing',
   visibility: s.visibility,
   boatNo: s.boat_no ?? '',
   crew: sessions.crewOf(s.id),
@@ -128,15 +130,19 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         if (!needUser()) return true;
         let b;
         try { b = await readJson(); } catch { err(res, 422, 'invalid_input', 'JSON を読めません'); return true; }
-        const boatNo = normalizeBoatNo(b.boatNo);
-        const crew = normalizeCrew(b.crew);
+        const role = b.role ?? 'sailing';
+        // safety(伴走艇)は艇番・乗員なしで登録できる(boatNo '' ・crew [])。sailing はこれまで通り必須。
+        const safety = role === 'safety';
+        const boatNo = safety ? '' : normalizeBoatNo(b.boatNo);
+        const crew = safety ? [] : normalizeCrew(b.crew);
         const bad = !ID_RE.test(String(b.id ?? '')) ? 'id'
           : !KINDS.includes(b.kind) ? 'kind'
-            : !boatNo ? 'boatNo'
-              : !crew ? 'crew'
-                : !Number.isFinite(b.startedMs) ? 'startedMs'
-                  : (b.visibility != null && !VIS.includes(b.visibility)) ? 'visibility'
-                    : (b.device != null && typeof b.device !== 'object') ? 'device' : null;
+            : !ROLES.includes(role) ? 'role'
+              : (!safety && !boatNo) ? 'boatNo'
+                : !crew ? 'crew'
+                  : !Number.isFinite(b.startedMs) ? 'startedMs'
+                    : (b.visibility != null && !VIS.includes(b.visibility)) ? 'visibility'
+                      : (b.device != null && typeof b.device !== 'object') ? 'device' : null;
         if (bad) { err(res, 422, 'invalid_input', `${bad} が正しくありません`); return true; }
         const existing = sessions.get(b.id);
         if (existing) {
@@ -150,12 +156,12 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
           return true;
         }
         const def = accounts.getUser(me.userId)?.default_visibility;
-        const visibility = b.kind === 'race' ? 'public' : (b.visibility ?? (VIS.includes(def) ? def : 'private'));
+        const visibility = b.kind === 'race' ? 'public' : (b.visibility ?? (safety ? 'org' : (VIS.includes(def) ? def : 'private')));
         const device = b.device ? {
           platform: String(b.device.platform ?? ''), osVersion: String(b.device.osVersion ?? ''), app: String(b.device.app ?? ''),
         } : null;
         const s = sessions.create({
-          id: b.id, ownerUserId: me.userId, orgId, kind: b.kind, boatNo, crew, visibility,
+          id: b.id, ownerUserId: me.userId, orgId, kind: b.kind, role, boatNo, crew, visibility,
           startedMs: b.startedMs, device, now: now(),
         });
         send(res, 200, { session: toJson(s) });
@@ -249,6 +255,10 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
           if (!crewAllowed(patch.crew, me.userId, s.org_id)) {
             err(res, 422, 'crew_not_member', '乗員に、記録した組織のメンバーでない人が含まれています'); return true;
           }
+        }
+        if (b.role !== undefined) {
+          if (!ROLES.includes(b.role)) { err(res, 422, 'invalid_input', 'role が正しくありません'); return true; }
+          patch.role = b.role;
         }
         if (b.kind !== undefined) {
           if (!KINDS.includes(b.kind)) { err(res, 422, 'invalid_input', 'kind が正しくありません'); return true; }

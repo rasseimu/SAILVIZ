@@ -106,11 +106,11 @@ export function createSessionsRepo({ db }) {
     csvNameOf: (id) => q.track.get(id)?.csv_name ?? null,
     attachedTo,
 
-    create({ id, ownerUserId, orgId, kind, boatNo, crew, visibility, startedMs, device, now }) {
+    create({ id, ownerUserId, orgId, kind, role = 'sailing', boatNo, crew, visibility, startedMs, device, now }) {
       tx(() => {
-        db.prepare(`INSERT INTO rec_sessions (id, owner_user_id, org_id, kind, boat_no, started_ms, status, visibility, device, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, 'receiving', ?, ?, ?)`)
-          .run(id, ownerUserId, orgId ?? null, kind, boatNo, startedMs, visibility, device == null ? null : JSON.stringify(device), now);
+        db.prepare(`INSERT INTO rec_sessions (id, owner_user_id, org_id, kind, role, boat_no, started_ms, status, visibility, device, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'receiving', ?, ?, ?)`)
+          .run(id, ownerUserId, orgId ?? null, kind, role, boatNo, startedMs, visibility, device == null ? null : JSON.stringify(device), now);
         replaceCrew(id, crew);
       });
       return q.get.get(id);
@@ -196,7 +196,7 @@ export function createSessionsRepo({ db }) {
         WHERE c.user_id = ? AND (rs.owner_user_id IS NULL OR rs.owner_user_id <> ?) ORDER BY rs.started_ms DESC, rs.id`,
     ).all(userId, userId),
 
-    // patch: { boatNo?, crew?, kind?, visibility? }(検証済み)。
+    // patch: { boatNo?, crew?, kind?, role?, visibility? }(検証済み)。
     update(id, patch, now) {
       tx(() => {
         const s = q.get.get(id);
@@ -212,6 +212,7 @@ export function createSessionsRepo({ db }) {
           }
         }
         if (patch.crew !== undefined) replaceCrew(id, patch.crew);
+        if (patch.role !== undefined) db.prepare('UPDATE rec_sessions SET role = ? WHERE id = ?').run(patch.role, id);
         if (patch.visibility !== undefined) db.prepare('UPDATE rec_sessions SET visibility = ? WHERE id = ?').run(patch.visibility, id);
         if (patch.kind !== undefined && patch.kind !== s.kind) {
           db.prepare('UPDATE rec_sessions SET kind = ? WHERE id = ?').run(patch.kind, id);
