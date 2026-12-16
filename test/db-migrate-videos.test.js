@@ -69,7 +69,7 @@ test('012 は video_purges を作る(video_id が主キー・created_at 必須)'
   const db = openDb(':memory:');
   migrate(db, loadMigrations(MIG_DIR), 1);
   assert.deepEqual(db.prepare('PRAGMA table_info(video_purges)').all().map((c) => c.name),
-    ['video_id', 'r2_key', 'r2_upload_id', 'drive_file_id', 'was_archiving', 'created_at']);
+    ['video_id', 'r2_key', 'r2_upload_id', 'drive_file_id', 'was_archiving', 'archive_attempted', 'created_at']);
   db.prepare('INSERT INTO video_purges (video_id, created_at) VALUES (?, ?)').run('v1', 1);
   assert.throws(() => db.prepare('INSERT INTO video_purges (video_id, created_at) VALUES (?, ?)').run('v1', 2), /constraint|UNIQUE|PRIMARY/i);
   assert.throws(() => db.prepare('INSERT INTO video_purges (video_id) VALUES (?)').run('v2'), /constraint|NOT NULL/i);
