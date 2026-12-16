@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto';
 import { send } from './http.js';
 import { canRead } from '../domain/policy.js';
+import { describeError } from '../domain/errorLog.js';
 
 const MAX_JSON = 64 * 1024;
 const MAX_CHUNK = 4 * 1024 * 1024; // 300 点で約 20KB(§7.3)。余裕を見て 4MB
@@ -77,7 +78,7 @@ export const sessionTarget = (sessions, s) => ({
 
 const normalizeBoatNo = (b) => (typeof b === 'string' && b.trim() && b.trim().length <= 20 ? b.trim() : null);
 
-export function createSessionsRoute({ sessions, accounts, now = () => Date.now() }) {
+export function createSessionsRoute({ sessions, accounts, now = () => Date.now(), videoTarget = null }) {
   // DB(STORAGE=db)でないときは記録セッションを扱えない。
   if (!sessions) {
     return async (req, res, ctx) => {
@@ -86,6 +87,17 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
       return true;
     };
   }
+
+  // 動画の撮影対象を、その練習日ぶん判定し直す。失敗しても記録の応答は失敗させない。
+  const retarget = (s, dates) => {
+    if (!videoTarget || !s.org_id) return;
+    try {
+      for (const d of new Set(dates)) if (d) videoTarget.retargetDay(s.org_id, d);
+    } catch (e) {
+      const { name, frames } = describeError(e);
+      console.error(`[videoTarget] retargetDay failed: ${name}\n${frames}`);
+    }
+  };
 
   const toJson = (s, opts) => sessionJson(sessions, s, opts);
   const target = (s) => sessionTarget(sessions, s);
@@ -212,6 +224,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         }
         const r = sessions.finalize({ id: s.id, endedMs: b.endedMs, chunkCount: b.chunkCount, now: now() });
         if (!r.ok) { err(res, 422, r.code, r.message); return true; }
+        retarget(s, [sessions.practiceDateOf(s.id)]);
         send(res, 200, r.result);
         return true;
       }
@@ -269,7 +282,9 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
           // レースは常に全体公開(§5.4)。
           if ((patch.kind ?? s.kind) !== 'race') patch.visibility = b.visibility;
         }
+        const dateBefore = sessions.practiceDateOf(s.id);
         const updated = sessions.update(s.id, patch, now());
+        retarget(s, [dateBefore, sessions.practiceDateOf(s.id)]);
         send(res, 200, { session: toJson(updated) });
         return true;
       }

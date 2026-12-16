@@ -15,8 +15,11 @@ import { createSessionsRoute } from './routes/sessions.js';
 import { createMeRoute } from './routes/me.js';
 import { createReflectionExtrasRoute } from './routes/reflectionExtras.js';
 import { createPracticeDaysRoute } from './routes/practiceDays.js';
+import { createVideosRoute } from './routes/videos.js';
 import { createVideoCommentsRoute } from './routes/videoComments.js';
 import { createStudyCommentsRoute } from './routes/studyComments.js';
+import { createVideoTargetService } from './videoTargetService.js';
+import { resolveVideoConfig } from './config.js';
 import { createMailer } from './mail.js';
 import { resolveSubject } from './compatPrincipal.js';
 import { randomBytes } from 'node:crypto';
@@ -45,8 +48,13 @@ export function createApi({
     : async () => false;
   // 組織の練習日ごとの艇・動画・時間窓(Phase 6)。sessions・videos が無ければ 503。
   const orgPracticeRoute = createOrgPracticeRoute({ sessions: accounts ? sessions : null, videos: accounts ? videos : null });
+  // 動画の撮影対象の判定(Phase 6)。セッションの確定・更新で練習日ぶんを再判定する。
+  const videoTarget = accounts && videos && sessions
+    ? createVideoTargetService({ videos, sessions, cfg: resolveVideoConfig(process.env) }) : null;
+  // 練習動画(Phase 6)。今は撮影対象の手動修正だけ。videos・sessions が無ければ 503。
+  const videosRoute = createVideosRoute({ videos: accounts ? videos : null, sessions: accounts ? sessions : null });
   // 記録セッション(Phase 3。§10.4)。sessions(sessionsRepo)は STORAGE=db のときだけ。無ければ 503。
-  const sessionsRoute = createSessionsRoute({ sessions: accounts ? sessions : null, accounts, now: authOptions.now });
+  const sessionsRoute = createSessionsRoute({ sessions: accounts ? sessions : null, accounts, now: authOptions.now, videoTarget });
   // アプリ向け API の「自分のもの」(Phase 4。§4)。app(appRepo)は STORAGE=db のときだけ。無ければ 503。
   const meRoute = createMeRoute({ app: accounts ? app : null, accounts, now: authOptions.now });
   // 反省の進捗とコメント(Phase 4。§6)。app が無ければ /api/reflections/* は 503。
@@ -115,6 +123,7 @@ export function createApi({
       if (await authRoute(req, res, ctx)) return true;
       if (await orgsRoute(req, res, ctx)) return true;
       if (await orgPracticeRoute(req, res, ctx)) return true;
+      if (await videosRoute(req, res, ctx)) return true;
       if (await sessionsRoute(req, res, ctx)) return true;
       if (await meRoute(req, res, ctx)) return true;
       if (await reflectionExtrasRoute(req, res, ctx)) return true;

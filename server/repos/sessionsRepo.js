@@ -103,6 +103,11 @@ export function createSessionsRepo({ db }) {
     crewOf: (id) => q.crew.all(id).map((c) => ({ role: c.role, userId: c.user_id ?? null, name: c.name })),
     receivedSeqs: (id) => q.seqs.all(id).map((r) => r.seq),
     chunkHash: (id, seq) => q.chunk.get(id, seq)?.sha256 ?? null,
+    // 練習日の器の日付(YYYY-MM-DD)。器に属さない(レース等)なら null。
+    practiceDateOf: (id) => {
+      const s = q.get.get(id);
+      return (s?.practice_day_id && q.pd.get(s.practice_day_id)?.date) || null;
+    },
     csvNameOf: (id) => q.track.get(id)?.csv_name ?? null,
     attachedTo,
 
