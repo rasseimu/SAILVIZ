@@ -75,3 +75,12 @@ test('012 は video_purges を作る(video_id が主キー・created_at 必須)'
   assert.throws(() => db.prepare('INSERT INTO video_purges (video_id) VALUES (?)').run('v2'), /constraint|NOT NULL/i);
   db.close();
 });
+
+test('012 は既存の動画のうち、アーカイブを試みた可能性があるものに印を付ける', { skip: skipMsg }, () => {
+  const db = openDb(':memory:'); const all = loadMigrations(MIG_DIR);
+  migrate(db, all.filter((m) => m.version < 12), 1);
+  ['uploading', 'failed', 'ready', 'archiving', 'archived'].forEach((status, i) => ins(db, row({ id: status, status, recorded_at: i })));
+  migrate(db, all, 2);
+  const got = Object.fromEntries(db.prepare('SELECT id, archive_attempted a FROM videos').all().map((r) => [r.id, r.a]));
+  assert.deepEqual(got, { uploading: 0, failed: 0, ready: 1, archiving: 1, archived: 1 });
+});

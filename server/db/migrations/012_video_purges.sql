@@ -13,3 +13,5 @@ CREATE TABLE video_purges (
 -- archive_attempted: アーカイブを 1 度でも始めた動画(失敗して ready に戻った後でも Drive に写しが残りうる)。
 -- 削除待ちの行へ写し、Drive が使えないときにこの印が無い行だけを消してよい、という判断に使う。
 ALTER TABLE videos ADD COLUMN archive_attempted INTEGER NOT NULL DEFAULT 0;
+-- 既存の動画は試みたかどうか分からないので、可能性があるものには印を付ける(安全側)。
+UPDATE videos SET archive_attempted = 1 WHERE status NOT IN ('uploading', 'failed');

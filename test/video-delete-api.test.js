@@ -328,12 +328,12 @@ test('M5: re-detection keeps the existing filmed_from safety session for an unli
     const sa = await h.recordFull(a, { visibility: 'org', role: 'safety', boatNo: '', crew: [] }, hd, T0);
     const sb = await h.recordFull(b, { visibility: 'org', role: 'safety', boatNo: '', crew: [] }, hd, T0 + 500);
     const v = h.videos.create({
-      id: 'vm5', orgId: org.id, practiceDate: '2026-10-26', uploaderUserId: 'deleted-vm5', originalName: 'm.mov', recordedAt: T0 + 2500,
-      durationS: 3, sizeBytes: 10, status: 'ready', createdAt: 1, filmedFromSessionId: sa.s.id,
+      id: 'vm5', orgId: org.id, practiceDate: '2026-10-26', uploaderUserId: 'deleted-vm5', originalName: 'm.mov', recordedAt: T0 + 1000,
+      durationS: 2, sizeBytes: 10, status: 'ready', createdAt: 1, filmedFromSessionId: sb.s.id, // 両方の記録が窓を覆う。印が無ければ先頭の sa になる
     });
     const r = await h.call('PATCH', `/api/videos/${v.id}`, a.tok, { offsetMs: 0 });
     assert.equal(r.status, 200, await r.text());
-    assert.equal(h.videos.get(v.id).filmedFromSessionId, sa.s.id, `kept (not switched to ${sb.s.id})`);
+    assert.equal(h.videos.get(v.id).filmedFromSessionId, sb.s.id, `kept (not switched to ${sa.s.id})`);
   } finally { await h.close(); }
 });
 

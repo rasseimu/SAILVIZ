@@ -107,15 +107,61 @@ test('I1: attempted + Drive not configured keeps the row; never attempted + no D
   assert.ok(videos.getPurge('v1')); assert.equal(videos.getPurge('v2'), null);
 });
 
-test('I2: a hanging call times out (counted failed, row kept); the run continues', { skip }, async () => {
-  const { videos, runPurge } = await mk(); const { drive } = fakes();
-  const r2 = { del: (k, o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(new Error('aborted')))), abortMultipart: async () => {} };
-  add(videos); add(videos, { id: 'v2', originalName: 'b', recordedAt: 2000, r2Key: null, status: 'archived', storage: 'drive', driveFileId: 'D2' });
-  videos.deleteWithPurge('v1', 1); videos.deleteWithPurge('v2', 2);
-  const out = await runPurge({ videos, r2, drive, now: () => 10, archiveStaleMs: STALE, timeoutMs: 20, log: quiet });
-  assert.deepEqual(out, { purged: 1, failed: 1 });
-  assert.ok(videos.getPurge('v1'));
+// 既存の行(印が無いまま失敗した試行がある)でも、Drive が使えるなら必ず名前で探す。
+test('I1: a Drive copy from an attempt made before the flag existed is still found and deleted', { skip }, async () => {
+  const { videos, runPurge } = await mk(); const { r2, drive } = fakes();
+  add(videos); drive.found = ['D_old'];
+  videos.deleteWithPurge('v1', 1);
+  assert.equal(videos.getPurge('v1').archiveAttempted, false);
+  const out = await runPurge({ videos, r2, drive, now: () => 10, archiveStaleMs: STALE, log: quiet });
+  assert.deepEqual(out, { purged: 1, failed: 0 });
+  assert.deepEqual(drive.calls, ['find v1.mp4', 'del D_old']);
 });
+
+// 本物のクライアントに、signal が切れるまで返らない fetch を渡す。signal が届いていなければ永久に止まる。
+const hangFor = async (over, hangs) => {
+  const { videos, runPurge } = await mk();
+  const { createR2Client } = await import('../server/storage/r2Client.js');
+  const { createDriveClient } = await import('../server/storage/driveClient.js');
+  const seen = [];
+  const fetch = (url, init = {}) => {
+    const u = String(url); const call = `${init.method ?? 'GET'} ${u}`;
+    if (!hangs(call)) {
+      const body = u.includes('oauth2') || u.includes('token') ? { access_token: 'T', expires_in: 3600 } : { files: [{ id: 'D9' }] };
+      return Promise.resolve(init.method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json(body));
+    }
+    return new Promise((_, rej) => {
+      seen.push(init.signal);
+      init.signal?.addEventListener('abort', () => rej(init.signal.reason));
+    });
+  };
+  const r2 = createR2Client({ accountId: 'A', accessKeyId: 'K', secretAccessKey: 'S', bucket: 'b', fetch });
+  const drive = createDriveClient({ clientId: 'c', clientSecret: 's', refreshToken: 'r', fetch });
+  add(videos, over); videos.deleteWithPurge('v1', 1);
+  const logs = [];
+  const hold = setTimeout(() => {}, 5000); // AbortSignal.timeout だけでは Node が終わってしまう
+  try {
+    const out = await runPurge({ videos, r2, drive, now: () => 10, archiveStaleMs: STALE, timeoutMs: 40, log: (m) => logs.push(m) });
+    return { out, seen, logs, row: videos.getPurge('v1') };
+  } finally { clearTimeout(hold); }
+};
+const isToken = (c) => /token/.test(c);
+for (const [name, over, hangs] of [
+  ['R2 abort', { status: 'uploading', r2UploadId: 'UP' }, (c) => c.includes('uploadId=')],
+  ['R2 delete', {}, (c) => c.startsWith('DELETE') && c.includes('v1.mp4')],
+  ['Drive token', {}, isToken],
+  ['Drive find', {}, (c) => !isToken(c) && c.startsWith('GET') && c.includes('/files')],
+  ['Drive delete', {}, (c) => c.startsWith('DELETE') && c.includes('/files/D9')],
+]) {
+  test(`I2: a hanging ${name} is aborted at the timeout and the row is kept`, { skip, timeout: 4000 }, async () => {
+    const { out, seen, logs, row } = await hangFor(over, hangs);
+    assert.equal(seen.length, 1, 'the hanging call was reached once');
+    assert.equal(seen[0]?.aborted, true);
+    assert.deepEqual(out, { purged: 0, failed: 1 });
+    assert.deepEqual(logs, ['[purge] v1 failed: TimeoutError']);
+    assert.ok(row);
+  });
+}
 
 test('I2: budget exhausted leaves the remaining rows queued, not failed', { skip }, async () => {
   const { videos, runPurge } = await mk(); const { r2, drive } = fakes();

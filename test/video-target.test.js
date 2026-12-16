@@ -129,3 +129,13 @@ test('service: retargetDay reads each session track once per call', async () => 
   svc.retargetDay('o', 'd');
   assert.deepEqual([...reads].sort(), ['A', 'B', 'S']);
 });
+
+test('pickSafetySession: 本人の覆う記録 > 今の記録(窓を覆うとき) > 重なり最大', () => {
+  const A = { id: 'A', ownerUserId: 'x', startedMs: 0, endedMs: 1000 };
+  const B = { id: 'B', ownerUserId: 'me', startedMs: 0, endedMs: 1000 };
+  const pick = (over) => pickSafetySession({ clipStartMs: 100, clipEndMs: 200, uploaderUserId: 'me', safetySessions: [A, B], ...over });
+  assert.equal(pick({ currentSessionId: 'A' }), 'B', '先に別の伴走艇が届いていても本人の記録に直る');
+  assert.equal(pick({ currentSessionId: 'B', uploaderUserId: 'deleted-v1' }), 'B', '投稿者が外れても変えない');
+  const C = { id: 'C', ownerUserId: 'y', startedMs: 2000, endedMs: 3000 };
+  assert.equal(pick({ currentSessionId: 'A', uploaderUserId: 'z', safetySessions: [A, C], clipStartMs: 2100, clipEndMs: 2200 }), 'C', 'ずれの修正で別の記録に移ったら選び直す');
+});
