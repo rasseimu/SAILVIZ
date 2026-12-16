@@ -68,3 +68,8 @@ test('head returns null on 404 and size otherwise; del tolerates 404', async () 
   assert.deepEqual(await r2.head('here'), { size: 42 });
   await r2.del('missing');
 });
+
+test('complete throws when the 200 Error body has an XML prolog', async () => {
+  const { r2 } = mk(() => xml('<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>InternalError</Code></Error>'));
+  await assert.rejects(r2.complete('k', 'UP-1', [{ partNumber: 1, etag: '"a"' }]));
+});

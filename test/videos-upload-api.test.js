@@ -8,7 +8,7 @@ const R2 = { accountId: 'acc', bucket: 'bkt', accessKeyId: 'AK', secretAccessKey
 
 // 最小の R2 もどき: multipart の開始・parts 一覧・完了だけ。
 const fakeR2 = () => {
-  const st = { parts: new Map(), completed: null, calls: [] };
+  const st = { parts: new Map(), sizes: new Map(), completed: null, calls: [] };
   const fetch = async (url, init = {}) => {
     const u = new URL(url);
     st.calls.push(`${init.method} ${u.pathname}${u.search}`);
@@ -16,7 +16,7 @@ const fakeR2 = () => {
       return new Response('<InitiateMultipartUploadResult><UploadId>UP-1</UploadId></InitiateMultipartUploadResult>');
     }
     if (init.method === 'GET' && u.searchParams.has('uploadId')) {
-      const ps = [...st.parts].sort((a, b) => a[0] - b[0]).map(([n, e]) => `<Part><PartNumber>${n}</PartNumber><ETag>"${e}"</ETag><Size>${8 * MiB}</Size></Part>`);
+      const ps = [...st.parts].sort((a, b) => a[0] - b[0]).map(([n, e]) => `<Part><PartNumber>${n}</PartNumber><ETag>"${e}"</ETag><Size>${st.sizes.get(n) ?? (n === 3 ? 4 * MiB : 8 * MiB)}</Size></Part>`);
       return new Response(`<ListPartsResult><IsTruncated>false</IsTruncated>${ps.join('')}</ListPartsResult>`);
     }
     if (init.method === 'POST' && u.searchParams.has('uploadId')) {
@@ -168,5 +168,22 @@ test('503 video_storage_unavailable when r2 is unconfigured', { skip }, async ()
     const r = await t.call('POST', '/api/videos', a.tok, body());
     assert.equal(r.status, 503);
     assert.equal((await r.json()).error.code, 'video_storage_unavailable');
+  } finally { await t.close(); }
+});
+
+test('complete with a wrong part size is 409 upload_size_mismatch and stays uploading', { skip }, async () => {
+  const { t, f, a, body } = await setup();
+  try {
+    const { video } = await (await t.call('POST', '/api/videos', a.tok, body())).json();
+    for (const n of [1, 2, 3]) f.st.parts.set(n, `e${n}`);
+    f.st.sizes.set(2, 9 * MiB); // 最後以外が 8 MiB でない
+    let r = await t.call('POST', `/api/videos/${video.id}/complete`, a.tok);
+    assert.equal(r.status, 409);
+    assert.equal((await r.json()).error.code, 'upload_size_mismatch');
+    f.st.sizes.delete(2); f.st.sizes.set(3, 5 * MiB); // 合計が申告と違う
+    r = await t.call('POST', `/api/videos/${video.id}/complete`, a.tok);
+    assert.equal(r.status, 409);
+    assert.equal(t.videos.get(video.id).status, 'uploading');
+    assert.equal(f.st.completed, null);
   } finally { await t.close(); }
 });

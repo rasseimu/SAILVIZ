@@ -26,7 +26,7 @@ export function createR2Client({ accountId, bucket, accessKeyId, secretAccessKey
   // 失敗(2xx 以外、または 200 でも本文が <Error>)は例外。本文の断片はログに出さないよう、ステータスだけ載せる。
   async function ok(res, what) {
     const text = await res.text();
-    if (!res.ok || /^\s*<Error>/.test(text)) throw new Error(`R2 ${what} failed: ${res.status}${tag(text, 'Code') ? ` ${tag(text, 'Code')}` : ''}`);
+    if (!res.ok || /^\s*(<\?xml[^>]*\?>\s*)?<Error>/.test(text)) throw new Error(`R2 ${what} failed: ${res.status}${tag(text, 'Code') ? ` ${tag(text, 'Code')}` : ''}`);
     return text;
   }
 
