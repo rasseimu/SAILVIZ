@@ -10,6 +10,7 @@ import { aiRoute } from './routes/ai.js';
 import { compatRoute } from './routes/compat.js';
 import { createAuthRoute, unavailableRoute } from './routes/auth.js';
 import { createOrgsRoute } from './routes/orgs.js';
+import { createOrgPracticeRoute } from './routes/orgPractice.js';
 import { createSessionsRoute } from './routes/sessions.js';
 import { createMeRoute } from './routes/me.js';
 import { createReflectionExtrasRoute } from './routes/reflectionExtras.js';
@@ -27,7 +28,7 @@ import { describeError } from './domain/errorLog.js';
 // mailer / baseUrl は確認・再設定メール用(MAIL_PROVIDER 未設定なら log)。authOptions はテスト用の差し替え。
 export function createApi({
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, videoComments,
+  migrationOrgId, sessions, app, videoComments, videos,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
@@ -42,6 +43,8 @@ export function createApi({
       accounts, writeToken: token, now: authOptions.now, baseUrl: baseUrl || 'http://localhost:8000', migrationOrgId,
     })
     : async () => false;
+  // 組織の練習日ごとの艇・動画・時間窓(Phase 6)。sessions・videos が無ければ 503。
+  const orgPracticeRoute = createOrgPracticeRoute({ sessions: accounts ? sessions : null, videos: accounts ? videos : null });
   // 記録セッション(Phase 3。§10.4)。sessions(sessionsRepo)は STORAGE=db のときだけ。無ければ 503。
   const sessionsRoute = createSessionsRoute({ sessions: accounts ? sessions : null, accounts, now: authOptions.now });
   // アプリ向け API の「自分のもの」(Phase 4。§4)。app(appRepo)は STORAGE=db のときだけ。無ければ 503。
@@ -111,6 +114,7 @@ export function createApi({
       if (await aiRoute(req, res, ctx)) return true;
       if (await authRoute(req, res, ctx)) return true;
       if (await orgsRoute(req, res, ctx)) return true;
+      if (await orgPracticeRoute(req, res, ctx)) return true;
       if (await sessionsRoute(req, res, ctx)) return true;
       if (await meRoute(req, res, ctx)) return true;
       if (await reflectionExtrasRoute(req, res, ctx)) return true;

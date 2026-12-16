@@ -190,6 +190,13 @@ export function createSessionsRepo({ db }) {
       };
     },
 
+    // 組織の練習日(YYYY-MM-DD。練習日の器の日付)のセッション行。finalized のみ、開始の昇順。
+    listByOrgDate: (orgId, date) => db.prepare(
+      `SELECT rs.* FROM rec_sessions rs JOIN practice_days pd ON pd.id = rs.practice_day_id
+        WHERE rs.org_id = ? AND pd.date = ? AND rs.status = 'finalized' AND rs.kind = 'practice'
+        ORDER BY rs.started_ms, rs.id`,
+    ).all(orgId, date),
+
     listByOwner: (userId) => db.prepare('SELECT * FROM rec_sessions WHERE owner_user_id = ? ORDER BY started_ms DESC, id').all(userId),
     listByCrew: (userId) => db.prepare(
       `SELECT DISTINCT rs.* FROM rec_sessions rs JOIN session_crew c ON c.session_id = rs.id
