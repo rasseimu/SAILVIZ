@@ -1,0 +1,11 @@
+-- 012_video_purges.sql — 動画の削除待ち(Phase 6)。動画を消すと同じトランザクションでここへ 1 行入れ、
+-- R2・Drive の実体は後から消す(失敗しても忘れない)。全部消せたら行を消す。夜間ジョブが残りを処理する。
+-- was_archiving: アーカイブ中に消された。Drive への写しが後からできうるので、確保が切れる時刻まで行を残して名前で探す。
+CREATE TABLE video_purges (
+  video_id TEXT PRIMARY KEY,
+  r2_key TEXT,
+  r2_upload_id TEXT,
+  drive_file_id TEXT,
+  was_archiving INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);

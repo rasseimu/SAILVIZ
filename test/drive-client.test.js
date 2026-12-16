@@ -66,3 +66,22 @@ test('resumable upload: session url, chunks 308 then 201, getRange passes Range'
   assert.equal((await d.getRange('F1', 'bytes=100-199')).status, 206);
   assert.equal(seen.at(-1).h.range, 'bytes=100-199');
 });
+
+test('del: 204 ok, 404 ok, 500 throws; findByName lists non-trashed ids', async () => {
+  const seen = [];
+  let status = 204;
+  const fetch = async (url, init = {}) => {
+    if (new URL(url).host === 'oauth2.googleapis.com') return json({ access_token: 'T', expires_in: 3600 });
+    seen.push({ url, method: init.method });
+    if (init.method === 'DELETE') return new Response(null, { status });
+    return json({ files: [{ id: 'A' }, { id: 'B' }] });
+  };
+  const d = createDriveClient({ ...cfg, fetch });
+  await d.del('F/1');
+  assert.equal(seen[0].method, 'DELETE'); assert.match(seen[0].url, /files\/F%2F1$/);
+  status = 404; await d.del('F1');
+  status = 500; await assert.rejects(() => d.del('F1'), /failed: 500/);
+  assert.deepEqual(await d.findByName("v'1.mp4"), ['A', 'B']);
+  const q = new URL(seen.at(-1).url).searchParams.get('q');
+  assert.equal(q, "name='v\\'1.mp4' and trashed=false");
+});

@@ -258,3 +258,59 @@ test('onProgress gets one event per video with outcome only', { skip }, async ()
   await runArchive({ videos, r2: fakeR2({ size: 100 }), drive: failing, cfg, now: () => NOW, orgSlug, onProgress: (e) => events.push(e) });
   assert.deepEqual(events.map((e) => e.outcome), ['failed', 'archived']);
 });
+
+// ---- 転送中に利用者が動画を消した(S6.8) ----
+const delDrive = (gate, { fileId = 'F_X', fail = false } = {}) => {
+  const d = gatedDrive(gate, { fileId, fail });
+  d.deleted = []; d.del = async (id) => { d.deleted.push(id); };
+  return d;
+};
+
+test('deleted before the transfer completes: Drive copy deleted, counted skipped not failed', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  add(videos);
+  let rel; const g = new Promise((r) => { rel = r; });
+  const drive = delDrive(g);
+  const run = runArchive({ videos, r2: oneChunkR2(), drive, cfg, now: () => NOW, orgSlug });
+  await tick();
+  videos.deleteWithPurge('v1', NOW);
+  rel(); const out = await run;
+  assert.deepEqual(out.skipped, ['v1']); assert.deepEqual(out.failed, []); assert.deepEqual(out.archived, []);
+  assert.deepEqual(drive.deleted, ['F_X']);
+});
+
+test('deleted while the transfer fails: skipped, not failed (no Drive file to delete)', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  add(videos);
+  let rel; const g = new Promise((r) => { rel = r; });
+  const drive = delDrive(g, { fail: true });
+  const run = runArchive({ videos, r2: oneChunkR2(), drive, cfg, now: () => NOW, orgSlug });
+  await tick();
+  videos.deleteWithPurge('v1', NOW);
+  rel(); const out = await run;
+  assert.deepEqual(out.skipped, ['v1']); assert.deepEqual(out.failed, []);
+  assert.deepEqual(drive.deleted, []);
+});
+
+test('deleted after the transfer completes (archived): purge row carries the Drive file id', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  add(videos);
+  const out = await runArchive({ videos, r2: oneChunkR2(), drive: delDrive(Promise.resolve()), cfg, now: () => NOW, orgSlug });
+  assert.deepEqual(out.archived, ['v1']);
+  videos.deleteWithPurge('v1', NOW);
+  assert.equal(videos.getPurge('v1').driveFileId, 'F_X');
+  assert.equal(videos.getPurge('v1').r2Key, null, 'R2 already deleted');
+});
+
+test('Drive delete fails for a deleted video: still skipped; the was_archiving purge row remains', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  add(videos);
+  let rel; const g = new Promise((r) => { rel = r; });
+  const drive = delDrive(g); drive.del = async () => { throw new Error('drive down'); };
+  const run = runArchive({ videos, r2: oneChunkR2(), drive, cfg, now: () => NOW, orgSlug });
+  await tick();
+  videos.deleteWithPurge('v1', NOW);
+  rel(); const out = await run;
+  assert.deepEqual(out.skipped, ['v1']); assert.deepEqual(out.failed, []);
+  assert.equal(videos.getPurge('v1').wasArchiving, true);
+});

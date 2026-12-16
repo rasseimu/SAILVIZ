@@ -78,6 +78,20 @@ export function createDriveClient({ clientId, clientSecret, refreshToken, fetch:
       return Number(j.size);
     },
 
+    // ファイルを消す。もう無い(404)のは成功扱い。
+    async del(fileId) {
+      const res = await doFetch(`${API}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE', headers: await authed() });
+      if (!res.ok && res.status !== 404) throw new Error(`Drive files.delete failed: ${res.status}`);
+    },
+
+    // 名前が一致するゴミ箱外のファイルの ID(アーカイブ中に消された動画の写しを探す)。
+    async findByName(name) {
+      const q = `name='${name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' and trashed=false`;
+      const url = `${API}/files?${new URLSearchParams({ q, fields: 'files(id)', pageSize: '100' })}`;
+      const j = await must(await doFetch(url, { headers: await authed() }), 'files.list');
+      return (j.files ?? []).map((f) => f.id);
+    },
+
     // Range をそのまま Drive へ渡す。応答(206 など)はそのまま返す。
     async getRange(fileId, rangeHeader, { signal } = {}) {
       return doFetch(`${API}/files/${encodeURIComponent(fileId)}?alt=media`, {

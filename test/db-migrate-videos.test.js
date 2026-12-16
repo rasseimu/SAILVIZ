@@ -60,7 +60,18 @@ test('011 は videos に archiving_started_at を足す', { skip: skipMsg }, () 
   const db = openDb(':memory:');
   const all = loadMigrations(MIG_DIR);
   migrate(db, all.filter((m) => m.version <= 10), 1);
-  assert.equal(migrate(db, all, 2), 1);
+  assert.equal(migrate(db, all.filter((m) => m.version <= 11), 2), 1);
   assert.ok(db.prepare('PRAGMA table_info(videos)').all().some((c) => c.name === 'archiving_started_at'));
+  db.close();
+});
+
+test('012 は video_purges を作る(video_id が主キー・created_at 必須)', { skip: skipMsg }, () => {
+  const db = openDb(':memory:');
+  migrate(db, loadMigrations(MIG_DIR), 1);
+  assert.deepEqual(db.prepare('PRAGMA table_info(video_purges)').all().map((c) => c.name),
+    ['video_id', 'r2_key', 'r2_upload_id', 'drive_file_id', 'was_archiving', 'created_at']);
+  db.prepare('INSERT INTO video_purges (video_id, created_at) VALUES (?, ?)').run('v1', 1);
+  assert.throws(() => db.prepare('INSERT INTO video_purges (video_id, created_at) VALUES (?, ?)').run('v1', 2), /constraint|UNIQUE|PRIMARY/i);
+  assert.throws(() => db.prepare('INSERT INTO video_purges (video_id) VALUES (?)').run('v2'), /constraint|NOT NULL/i);
   db.close();
 });

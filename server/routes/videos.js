@@ -12,12 +12,15 @@
 //   GET  /api/videos/:id/stream   → ready/archiving は { url: 署名付き GET, expiresAt }、archived は { url: '/api/videos/:id/media', expiresAt: null }、他は 409
 //   GET  /api/videos/:id/media    → archived の動画を Drive から Range 付きで中継(206/200)。Drive 未設定は 503
 //   PATCH /api/videos/:id { offsetMs }  → { video }(整数・|offsetMs| ≤ 600000。組織のメンバーなら誰でも。撮影対象を判定し直す)
+//   DELETE /api/videos/:id → { ok: true }(アップロードした本人、またはその組織の管理者。他のメンバーは 403 forbidden、組織外・無い・消え済みは 404)。
+//     削除待ち(video_purges)への登録と行の削除を 1 トランザクションでしてから応答し、R2・Drive の実体は応答のあとで消す(失敗しても 200。夜間ジョブが拾う)。
 // エラーは { error: { code, message } }。処理したら true、対象外なら false。
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { send } from './http.js';
 import { err, readJson } from './jsonApi.js';
 import { isMemberOfOrg } from '../domain/policy.js';
+import { canDeleteVideo } from '../domain/videoDelete.js';
 
 const TARGET_RE = /^\/api\/videos\/([^/]+)\/target$/;
 const UPLOAD_RE = /^\/api\/videos\/([^/]+)\/(parts|complete|restart)$/;
@@ -39,7 +42,7 @@ const videoJson = (v) => ({
   targetSessionId: v.targetSessionId, targetConfidence: v.targetConfidence, targetSource: v.targetSource, alsoInShot: v.alsoInShot,
 });
 
-export function createVideosRoute({ videos, sessions, r2, drive = null, getExpiresS = 7200, now = Date.now, putExpiresS = 43_200, onVideoReady = () => {}, onOffsetChanged = () => {}, log = console.error }) {
+export function createVideosRoute({ videos, sessions, r2, drive = null, getExpiresS = 7200, now = Date.now, putExpiresS = 43_200, onVideoReady = () => {}, onOffsetChanged = () => {}, onDeleted = () => {}, log = console.error }) {
   const urlsFor = (v, uploadId, numbers) => numbers.map((n) => ({ partNumber: n, url: r2.presignPart(keyOf(v), uploadId, n, putExpiresS) }));
   const missingOf = async (v) => {
     const done = new Set((await r2.listParts(keyOf(v), v.r2UploadId)).map((p) => p.partNumber));
@@ -201,20 +204,30 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
     send(res, 200, { video: videoJson(videos.get(v.id)) });
   }
 
+  // DELETE /api/videos/:id
+  function remove(res, ctx, subject, v) {
+    const admin = !!ctx.accounts?.isOrgAdmin?.(v.orgId, subject.userId);
+    if (!canDeleteVideo(subject, v, { isOrgAdmin: admin })) { err(res, 403, 'forbidden', 'この動画を削除する権限がありません'); return; }
+    if (!videos.deleteWithPurge(v.id, ctx.now())) { err(res, 404, 'not_found', '動画が見つかりません'); return; }
+    send(res, 200, { ok: true });
+    try { onDeleted(v.id); } catch (e) { log(`[videos] onDeleted failed for ${v.id}: ${e?.name ?? 'Error'}`); }
+  }
+
   return async function videosRoute(req, res, ctx) {
     const isCreate = ctx.path === '/api/videos' && ctx.method === 'POST';
     const up = UPLOAD_RE.exec(ctx.path);
     const tm = TARGET_RE.exec(ctx.path);
     const sm = ctx.method === 'GET' ? STREAM_RE.exec(ctx.path) : null;
     const im = ctx.method === 'PATCH' ? ITEM_RE.exec(ctx.path) : null;
+    const dm = ctx.method === 'DELETE' ? ITEM_RE.exec(ctx.path) : null;
     if (!isCreate && !(up && ((up[2] === 'parts' && ctx.method === 'GET') || ((up[2] === 'complete' || up[2] === 'restart') && ctx.method === 'POST')))
-      && !(tm && ctx.method === 'PATCH') && !sm && !im) return false;
+      && !(tm && ctx.method === 'PATCH') && !sm && !im && !dm) return false;
     if (!videos || (tm && !sessions)) { err(res, 503, 'unavailable', 'このサーバでは使えません'); return true; }
     const subject = ctx.getSubject();
     if (subject?.kind !== 'user') { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; }
     if (isCreate) { await create(req, res, ctx, subject); return true; }
     let id;
-    try { id = decodeURIComponent((up || tm || sm || im)[1]); } catch { err(res, 404, 'not_found', '動画が見つかりません'); return true; }
+    try { id = decodeURIComponent((up || tm || sm || im || dm)[1]); } catch { err(res, 404, 'not_found', '動画が見つかりません'); return true; }
     const v = videos.get(id);
     if (!v || !isMemberOfOrg(subject, v.orgId)) { err(res, 404, 'not_found', '動画が見つかりません'); return true; }
     if (up) {
@@ -223,6 +236,7 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
       return true;
     }
     if (sm) { if (sm[2] === 'stream') stream(res, v); else await media(req, res, v); return true; }
+    if (dm) { remove(res, ctx, subject, v); return true; }
     if (im) { await patchOffset(req, res, v); return true; }
     let b;
     try { b = await readJson(req); } catch { err(res, 422, 'invalid_input', 'JSON を読めません'); return true; }
