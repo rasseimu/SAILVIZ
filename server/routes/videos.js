@@ -119,10 +119,23 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
   async function media(req, res, v) {
     if (v.status !== 'archived' || !v.driveFileId) { err(res, 409, 'not_playable', '再生できる状態ではありません'); return; }
     if (!drive) { err(res, 503, 'video_storage_unavailable', '動画の保存先が設定されていません'); return; }
-    const up = await drive.getRange(v.driveFileId, req.headers.range ?? null);
+    // クライアントが待っている間に切れたら、Drive への要求も止める(await の前に登録する)。
+    const ac = new AbortController();
+    res.on('close', () => ac.abort());
+    let up;
+    try { up = await drive.getRange(v.driveFileId, req.headers.range ?? null, { signal: ac.signal }); } catch (e) {
+      if (e?.name === 'AbortError' || ac.signal.aborted) return;
+      throw e;
+    }
+    if (res.destroyed) { up.body?.cancel().catch(() => {}); return; }
     if (up.status !== 200 && up.status !== 206) {
-      if (up.body) up.body.cancel?.().catch(() => {});
-      err(res, up.status === 416 ? 416 : 502, up.status === 416 ? 'range_not_satisfiable' : 'bad_gateway', '動画を取得できません'); return;
+      log(`[videos] media upstream ${up.status} for ${v.id}`);
+      up.body?.cancel().catch(() => {});
+      if (up.status === 416) {
+        const cr = up.headers.get('content-range');
+        send(res, 416, { error: { code: 'range_not_satisfiable', message: '動画を取得できません' } }, cr ? { 'content-range': cr } : undefined);
+      } else err(res, 502, 'bad_gateway', '動画を取得できません');
+      return;
     }
     const h = { 'accept-ranges': up.headers.get('accept-ranges') ?? 'bytes' };
     for (const k of ['content-type', 'content-length', 'content-range']) { const x = up.headers.get(k); if (x) h[k] = x; }

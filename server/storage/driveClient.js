@@ -79,9 +79,9 @@ export function createDriveClient({ clientId, clientSecret, refreshToken, fetch:
     },
 
     // Range をそのまま Drive へ渡す。応答(206 など)はそのまま返す。
-    async getRange(fileId, rangeHeader) {
+    async getRange(fileId, rangeHeader, { signal } = {}) {
       return doFetch(`${API}/files/${encodeURIComponent(fileId)}?alt=media`, {
-        headers: await authed(rangeHeader ? { range: rangeHeader } : {}),
+        headers: await authed(rangeHeader ? { range: rangeHeader } : {}), ...(signal ? { signal } : {}),
       });
     },
   };

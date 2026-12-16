@@ -128,3 +128,32 @@ test('PATCH offset updates for any member; rejects 600001; non-member 404', { sk
     assert.equal(t.videos.get(v.id).offsetMs, -600000);
   } finally { await t.close(); }
 });
+
+test('client abort while Drive is pending aborts the signal and cancels the upstream body', { skip }, async () => {
+  let release; const gate = new Promise((r) => { release = r; });
+  let signal = null; let cancelled = false; let started; const hit = new Promise((r) => { started = r; });
+  const driveFetch = async (url, init = {}) => {
+    if (new URL(url).host === 'oauth2.googleapis.com') return new Response(JSON.stringify({ access_token: 'T', expires_in: 3600 }));
+    signal = init.signal; started();
+    await gate; // Drive の最初のバイトが遅い
+    const body = new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(10)); }, cancel() { cancelled = true; } });
+    return new Response(body, { status: 200, headers: { 'content-length': '999' } });
+  };
+  const t = await startApi({ r2: null, drive: { clientId: 'c', clientSecret: 's', refreshToken: 'r', fetch: driveFetch } });
+  try {
+    const a = t.mkUser(); const org = t.mkOrg(a);
+    const v = t.videos.create({
+      id: 'va', orgId: org.id, practiceDate: '2026-10-26', uploaderUserId: a.user.id, originalName: 'A.MOV', recordedAt: T0, durationS: 1,
+      sizeBytes: 300, storage: 'drive', driveFileId: 'FILE1', status: 'archived', createdAt: clock,
+    });
+    const ac = new AbortController();
+    const p = fetch(`${t.base}/api/videos/${v.id}/media`, { headers: { authorization: `Bearer ${a.tok}` }, signal: ac.signal }).catch(() => {});
+    await hit;
+    ac.abort(); await p;
+    for (let i = 0; i < 50 && !signal.aborted; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(signal.aborted, true);
+    release();
+    for (let i = 0; i < 50 && !cancelled; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(cancelled, true);
+  } finally { release(); await t.close(); }
+});
