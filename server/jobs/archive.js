@@ -25,11 +25,17 @@ async function transfer({ video, r2, drive, orgSlug }) {
   const sessionUrl = await drive.startResumable({ name: `${video.id}.mp4`, parentId, size: total, mimeType: 'video/mp4' });
   const { body } = await r2.getStream(video.r2Key);
   let sent = 0; let fileId = null;
-  for await (const chunk of chunksOf(body)) {
-    if (sent + chunk.length > total) throw new Error('R2 stream longer than recorded size');
-    const r = await drive.putChunk(sessionUrl, { start: sent, end: sent + chunk.length - 1, total, body: chunk });
-    sent += chunk.length;
-    if (r.done) fileId = r.fileId;
+  try {
+    for await (const chunk of chunksOf(body)) {
+      if (sent + chunk.length > total) throw new Error('R2 stream longer than recorded size');
+      const r = await drive.putChunk(sessionUrl, { start: sent, end: sent + chunk.length - 1, total, body: chunk });
+      sent += chunk.length;
+      if (r.done) fileId = r.fileId;
+    }
+  } catch (e) {
+    // 途中で止めたら R2 の本文を閉じる(接続を残さない)。cancel の失敗は無視。
+    try { await body?.cancel?.(); } catch { /* 閉じ済み・ロック中 */ }
+    throw e;
   }
   if (sent !== total) throw new Error(`R2 stream size ${sent} != recorded ${total}`);
   if (!fileId) throw new Error('Drive upload did not complete');
@@ -38,31 +44,44 @@ async function transfer({ video, r2, drive, orgSlug }) {
   return fileId;
 }
 
-export async function runArchive({ videos, r2, drive, cfg, now, orgSlug }) {
+// onProgress には 1 本ごとに { outcome } だけ渡す(公開ログに出してよい形。id・理由は含めない)。
+export async function runArchive({ videos, r2, drive, cfg, now, orgSlug, onProgress = () => {} }) {
   const out = { archived: [], failed: [], skipped: [], reclaimed: [], r2DeleteFailed: [] };
+  const report = (outcome) => { try { onProgress({ outcome }); } catch { /* 進捗の失敗で止めない */ } };
   for (const video of videos.listArchivable(now(), cfg.archiveAfterMs, cfg.archiveStaleMs)) {
     // 取り合い: 先に確保できた 1 つだけが進む。止まった archiving 行は確保時刻の compare-and-set で拾い直す。
+    // 確保時刻(token)はこの実行の印。archiving を出る遷移はすべて token 付きで、取られていたら何もしない。
     const stale = video.status === 'archiving';
+    const token = now();
     const claimed = stale
-      ? videos.reclaimArchiving(video.id, video.archivingStartedAt, now())
-      : videos.setStatus(video.id, 'ready', 'archiving', { archivingStartedAt: now() });
-    if (!claimed) { out.skipped.push(video.id); continue; }
+      ? videos.reclaimArchiving(video.id, video.archivingStartedAt, token)
+      : videos.setStatus(video.id, 'ready', 'archiving', { archivingStartedAt: token });
+    if (!claimed) { out.skipped.push(video.id); report('skipped'); continue; }
     if (stale) out.reclaimed.push(video.id);
     let fileId;
     try {
       fileId = await transfer({ video, r2, drive, orgSlug });
     } catch (e) {
-      videos.setStatus(video.id, 'archiving', 'ready');
+      videos.leaveArchiving(video.id, token, 'ready'); // 取られていたら戻さない(相手の確保を壊さない)
       out.failed.push({ id: video.id, reason: String(e && e.message || e) });
+      report('failed');
       continue;
     }
-    videos.setStatus(video.id, 'archiving', 'archived', { storage: 'drive', driveFileId: fileId, archivedAt: now() });
+    if (!videos.leaveArchiving(video.id, token, 'archived', { storage: 'drive', driveFileId: fileId, archivedAt: now() })) {
+      // 別の実行に確保を取られた。行は相手のもの。R2 は消さない(Drive 確認済みの行がない)。Drive の写しは孤児。
+      console.warn(`[archive] claim lost for ${video.id}; orphan Drive file ${fileId} (R2 kept)`);
+      out.failed.push({ id: video.id, reason: `claim lost after upload; orphan Drive file ${fileId}` });
+      report('failed');
+      continue;
+    }
     out.archived.push(video.id);
     try {
       await r2.del(video.r2Key);
       videos.setStatus(video.id, 'archived', 'archived', { r2DeletedAt: now() });
+      report('archived');
     } catch {
       out.r2DeleteFailed.push(video.id); // 行は archived のまま。R2 の 7 日ライフサイクルが後始末する。
+      report('r2DeleteFailed');
     }
   }
   console.log(`[archive] archived=${out.archived.length} failed=${out.failed.length} reclaimed=${out.reclaimed.length} skipped=${out.skipped.length} r2DeleteFailed=${out.r2DeleteFailed.length}`);

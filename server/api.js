@@ -141,7 +141,26 @@ export function createApi({
         if (!videoCfg.jobToken || !given || a.length !== b.length || !timingSafeEqual(a, b)) { send(res, 401, { error: 'unauthorized' }); return true; }
         if (!r2Client || !driveClient || !accounts || !videos) { send(res, 503, { error: 'archive_unavailable' }); return true; }
         const orgSlug = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, '_');
-        send(res, 200, await runArchive({ videos, r2: r2Client, drive: driveClient, cfg: videoCfg, now: ctx.now, orgSlug }));
+        // 1 本ずつ 1 行で流す(1 本の長い無言リクエストにしない)。Actions のログは公開なので、
+        // 本文は件数と結果だけ(動画 id・理由は書かない。id と理由はサーバのログにだけ出す)。
+        // 最後の行が summary。status=ok 以外なら workflow が失敗にする。
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+        let n = 0;
+        let out = null;
+        try {
+          out = await runArchive({
+            videos, r2: r2Client, drive: driveClient, cfg: videoCfg, now: ctx.now, orgSlug,
+            onProgress: ({ outcome }) => { n += 1; res.write(`video ${n} ${outcome}\n`); },
+          });
+        } catch (e) {
+          console.error(`[archive] run aborted: ${e?.name ?? 'Error'}`);
+        }
+        if (!out) { res.end('summary status=error\n'); return true; }
+        for (const f of out.failed) console.warn(`[archive] failed ${f.id}: ${f.reason}`);
+        for (const id of out.r2DeleteFailed) console.warn(`[archive] r2 delete failed ${id}`);
+        const bad = out.failed.length > 0 || out.r2DeleteFailed.length > 0;
+        res.end(`summary archived=${out.archived.length} failed=${out.failed.length} skipped=${out.skipped.length}`
+          + ` reclaimed=${out.reclaimed.length} r2DeleteFailed=${out.r2DeleteFailed.length} status=${bad ? 'fail' : 'ok'}\n`);
         return true;
       }
 

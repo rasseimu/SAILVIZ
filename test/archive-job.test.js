@@ -173,3 +173,88 @@ test('failure on a reclaimed row returns it to ready', { skip }, async () => {
   assert.equal(out.failed.length, 1);
   assert.equal(videos.get('v1').status, 'ready'); assert.equal(videos.get('v1').archivingStartedAt, null);
 });
+
+// 2 つの実行が入れ違う(A が止まり、B が拾い直す)。A の後始末は B の確保を壊さない。
+const oneChunkR2 = () => {
+  const r2 = { deleted: [], cancelled: 0 };
+  r2.getStream = async () => ({ body: (async function* () { yield new Uint8Array(100); })() });
+  r2.del = async (key) => { r2.deleted.push(key); };
+  return r2;
+};
+const gatedDrive = (gate, { fail = false, fileId } = {}) => ({
+  ensureFolderPath: async () => 'f', startResumable: async () => 's',
+  putChunk: async () => { await gate; if (fail) throw new Error('socket dead'); return { done: true, fileId }; },
+  getSize: async () => 100,
+});
+const tick = () => new Promise((r) => setTimeout(r, 10));
+
+test('stale run A failing after B reclaimed does not revert B, B archives and deletes R2', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  add(videos);
+  let t = NOW; const now = () => t;
+  const r2 = oneChunkR2();
+  let relA; const gA = new Promise((r) => { relA = r; });
+  let relB; const gB = new Promise((r) => { relB = r; });
+  const a = runArchive({ videos, r2, drive: gatedDrive(gA, { fail: true }), cfg, now, orgSlug });
+  await tick();
+  t += 24 * HOUR;
+  const b = runArchive({ videos, r2, drive: gatedDrive(gB, { fileId: 'F_B' }), cfg, now, orgSlug });
+  await tick();
+  relA(); const outA = await a;
+  assert.equal(outA.failed.length, 1);
+  assert.equal(videos.get('v1').status, 'archiving', 'A must not revert B\'s claim');
+  relB(); const outB = await b;
+  assert.deepEqual(outB.archived, ['v1']);
+  const v = videos.get('v1');
+  assert.equal(v.status, 'archived'); assert.equal(v.driveFileId, 'F_B'); assert.equal(v.storage, 'drive');
+  assert.deepEqual(r2.deleted, ['videos/o_a/2026-10-26/v1.mp4']);
+});
+
+test('stale run A finishing after B already archived skips r2.del and reports the orphan', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  add(videos);
+  let t = NOW; const now = () => t;
+  const r2 = oneChunkR2();
+  let relA; const gA = new Promise((r) => { relA = r; });
+  const a = runArchive({ videos, r2, drive: gatedDrive(gA, { fileId: 'F_A' }), cfg, now, orgSlug });
+  await tick();
+  t += 24 * HOUR;
+  const outB = await runArchive({ videos, r2, drive: gatedDrive(Promise.resolve(), { fileId: 'F_B' }), cfg, now, orgSlug });
+  assert.deepEqual(outB.archived, ['v1']);
+  r2.deleted.length = 0;
+  const warn = console.warn; const warned = []; console.warn = (...x) => warned.push(x.join(' '));
+  let outA;
+  try { relA(); outA = await a; } finally { console.warn = warn; }
+  assert.deepEqual(outA.archived, []);
+  assert.equal(outA.failed.length, 1); assert.match(outA.failed[0].reason, /claim lost/);
+  assert.deepEqual(r2.deleted, [], 'A must not delete R2');
+  assert.equal(videos.get('v1').driveFileId, 'F_B');
+  assert.ok(warned.some((l) => l.includes('F_A')), 'orphan Drive fileId is logged');
+});
+
+test('R2 body is cancelled when the transfer throws', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  add(videos);
+  // 反復の return では止まらない本文(fetch 以外の実装)でも、失敗時に cancel が呼ばれること。
+  let cancelled = 0;
+  const body = {
+    async* [Symbol.asyncIterator]() { yield new Uint8Array(100); },
+    cancel() { cancelled += 1; return Promise.resolve(); },
+  };
+  const r2 = { deleted: [], getStream: async () => ({ body }), del: async () => {} };
+  const out = await runArchive({ videos, r2, drive: fakeDrive({ failAt: 0 }), cfg, now: () => NOW, orgSlug });
+  assert.equal(out.failed.length, 1);
+  assert.equal(cancelled, 1);
+});
+
+test('onProgress gets one event per video with outcome only', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  add(videos);
+  add(videos, { id: 'v2', originalName: 'b.mov' });
+  const events = [];
+  let n = 0;
+  const drive = fakeDrive();
+  const failing = { ...drive, putChunk: async (...x) => { n += 1; if (n === 1) throw new Error('drive down'); return drive.putChunk(...x); } };
+  await runArchive({ videos, r2: fakeR2({ size: 100 }), drive: failing, cfg, now: () => NOW, orgSlug, onProgress: (e) => events.push(e) });
+  assert.deepEqual(events.map((e) => e.outcome), ['failed', 'archived']);
+});

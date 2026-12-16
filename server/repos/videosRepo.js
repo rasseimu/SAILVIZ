@@ -52,6 +52,20 @@ export function createVideosRepo({ db }) {
     setOffset: db.prepare('UPDATE videos SET offset_ms = ? WHERE id = ?'),
   };
 
+  function update(id, from, to, extra, startedAt) {
+    const sets = ['status = ?'];
+    const args = [to];
+    // archiving を出るときは確保時刻を消す(to が archiving で明示されたときはその値)。
+    if (from === 'archiving' && to !== 'archiving') sets.push('archiving_started_at = NULL');
+    for (const [k, col] of Object.entries(EXTRA_COLS)) {
+      if (extra[k] !== undefined) { sets.push(`${col} = ?`); args.push(extra[k]); }
+    }
+    const token = startedAt == null ? '' : ' AND archiving_started_at = ?';
+    const r = db.prepare(`UPDATE videos SET ${sets.join(', ')} WHERE id = ? AND status = ?${token}`)
+      .run(...args, id, from, ...(startedAt == null ? [] : [startedAt]));
+    return Number(r.changes) > 0;
+  }
+
   return {
     get: (id) => rowOf(q.get.get(id)),
 
@@ -69,15 +83,13 @@ export function createVideosRepo({ db }) {
 
     // from のときだけ to にする(compare-and-set)。変えられたら true。extra は EXTRA_COLS の列を同時に更新する。
     setStatus(id, from, to, extra = {}) {
-      const sets = ['status = ?'];
-      const args = [to];
-      // archiving を出るときは確保時刻を消す(to が archiving で明示されたときはその値)。
-      if (from === 'archiving' && to !== 'archiving') sets.push('archiving_started_at = NULL');
-      for (const [k, col] of Object.entries(EXTRA_COLS)) {
-        if (extra[k] !== undefined) { sets.push(`${col} = ?`); args.push(extra[k]); }
-      }
-      const r = db.prepare(`UPDATE videos SET ${sets.join(', ')} WHERE id = ? AND status = ?`).run(...args, id, from);
-      return Number(r.changes) > 0;
+      return update(id, from, to, extra, null);
+    },
+
+    // archiving を出る遷移。確保時刻が startedAt(この実行が書いた/拾い直した値)のときだけ変える。
+    // 別の実行に確保を取られていたら何もせず false。
+    leaveArchiving(id, startedAt, to, extra = {}) {
+      return update(id, 'archiving', to, extra, startedAt);
     },
 
     setTarget(id, { targetSessionId, confidence, alsoInShot, source, filmedFromSessionId }) {

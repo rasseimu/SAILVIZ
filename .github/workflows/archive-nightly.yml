@@ -22,5 +22,13 @@ jobs:
         env:
           JOB_TOKEN: ${{ secrets.JOB_TOKEN }}
           BASE_URL: ${{ github.event.inputs.base_url || 'https://sailviz-sit.fly.dev' }}
+        # 応答は 1 本 1 行(件数と結果だけ。動画 id は含まない)、最後の行が summary。
+        # 失敗・R2 削除失敗・途中切れは job を失敗にする(GitHub が持ち主へメールする。R2 の 7 日ライフサイクル前に気づける)。
         run: |
-          curl -fsS --max-time 1800 -X POST -H "Authorization: Bearer ${JOB_TOKEN}" "${BASE_URL}/api/jobs/archive"
+          set -o pipefail
+          curl -fsSN --max-time 1800 -X POST -H "Authorization: Bearer ${JOB_TOKEN}" "${BASE_URL}/api/jobs/archive" | tee archive.log
+          last="$(tail -n 1 archive.log)"
+          case "$last" in
+            "summary "*" status=ok") echo "archive ok" ;;
+            *) echo "::error::archive run did not finish cleanly"; exit 1 ;;
+          esac
