@@ -8,9 +8,10 @@ const FOLDER = 'application/vnd.google-apps.folder';
 export function createDriveClient({ clientId, clientSecret, refreshToken, fetch: doFetch = globalThis.fetch, now = Date.now }) {
   let cached = null; // { token, expiresAt }
 
-  async function accessToken() {
+  async function accessToken(signal) {
     if (cached && now() < cached.expiresAt - 60_000) return cached.token;
     const res = await doFetch('https://oauth2.googleapis.com/token', {
+      ...(signal ? { signal } : {}),
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken, grant_type: 'refresh_token' }).toString(),
@@ -20,7 +21,7 @@ export function createDriveClient({ clientId, clientSecret, refreshToken, fetch:
     cached = { token: j.access_token, expiresAt: now() + Number(j.expires_in) * 1000 };
     return cached.token;
   }
-  const authed = async (extra = {}) => ({ authorization: `Bearer ${await accessToken()}`, ...extra });
+  const authed = async (extra = {}, signal) => ({ authorization: `Bearer ${await accessToken(signal)}`, ...extra });
   const must = async (res, what) => {
     if (!res.ok) throw new Error(`Drive ${what} failed: ${res.status}`);
     return res.json();
@@ -79,16 +80,16 @@ export function createDriveClient({ clientId, clientSecret, refreshToken, fetch:
     },
 
     // ファイルを消す。もう無い(404)のは成功扱い。
-    async del(fileId) {
-      const res = await doFetch(`${API}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE', headers: await authed() });
+    async del(fileId, { signal } = {}) {
+      const res = await doFetch(`${API}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE', headers: await authed({}, signal), ...(signal ? { signal } : {}) });
       if (!res.ok && res.status !== 404) throw new Error(`Drive files.delete failed: ${res.status}`);
     },
 
     // 名前が一致するゴミ箱外のファイルの ID(アーカイブ中に消された動画の写しを探す)。
-    async findByName(name) {
+    async findByName(name, { signal } = {}) {
       const q = `name='${name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' and trashed=false`;
       const url = `${API}/files?${new URLSearchParams({ q, fields: 'files(id)', pageSize: '100' })}`;
-      const j = await must(await doFetch(url, { headers: await authed() }), 'files.list');
+      const j = await must(await doFetch(url, { headers: await authed({}, signal), ...(signal ? { signal } : {}) }), 'files.list');
       return (j.files ?? []).map((f) => f.id);
     },
 

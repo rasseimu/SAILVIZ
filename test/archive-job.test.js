@@ -314,3 +314,41 @@ test('Drive delete fails for a deleted video: still skipped; the was_archiving p
   assert.deepEqual(out.skipped, ['v1']); assert.deepEqual(out.failed, []);
   assert.equal(videos.getPurge('v1').wasArchiving, true);
 });
+
+test('I1: a failure after the Drive file is known deletes it; if that delete fails, a later delete+purge still removes every copy', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  const { runPurge } = await import('../server/jobs/purgeVideos.js');
+  add(videos);
+  const files = new Map(); let nextId = 0; let delFails = true;
+  const drive = (sizeOff) => ({
+    ensureFolderPath: async () => 'f', startResumable: async () => 's',
+    putChunk: async () => { const id = `F${++nextId}`; files.set(id, 'v1.mp4'); return { done: true, fileId: id }; },
+    getSize: async () => 100 + sizeOff,
+    del: async (id) => { if (delFails) throw new Error('down'); files.delete(id); },
+    findByName: async (n) => [...files].filter(([, nm]) => nm === n).map(([id]) => id),
+  });
+  const d1 = drive(1);
+  let out = await runArchive({ videos, r2: oneChunkR2(), drive: d1, cfg, now: () => NOW, orgSlug });
+  assert.equal(out.failed.length, 1);
+  assert.deepEqual([...files.keys()], ['F1'], 'copy survived because its delete failed');
+  assert.equal(videos.get('v1').status, 'ready');
+  const d2 = drive(0);
+  out = await runArchive({ videos, r2: oneChunkR2(), drive: d2, cfg, now: () => NOW, orgSlug });
+  assert.deepEqual(out.archived, ['v1']);
+  videos.deleteWithPurge('v1', NOW);
+  delFails = false;
+  const r = await runPurge({ videos, r2: { del: async () => {}, abortMultipart: async () => {} }, drive: d2, now: () => NOW, archiveStaleMs: cfg.archiveStaleMs, log: () => {} });
+  assert.deepEqual(r, { purged: 1, failed: 0 });
+  assert.equal(files.size, 0, 'no Drive copy left');
+  assert.equal(videos.getPurge('v1'), null);
+});
+
+test('I1: size mismatch after upload tries to delete the just-made Drive file', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  add(videos);
+  const drive = fakeDrive({ sizeOff: -1 }); const deleted = [];
+  drive.del = async (id) => { deleted.push(id); };
+  const out = await runArchive({ videos, r2: fakeR2({ size: 100 }), drive, cfg, now: () => NOW, orgSlug });
+  assert.equal(out.failed.length, 1);
+  assert.deepEqual(deleted, ['F1']);
+});

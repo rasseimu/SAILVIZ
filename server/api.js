@@ -35,7 +35,7 @@ import { describeError } from './domain/errorLog.js';
 // mailer / baseUrl は確認・再設定メール用(MAIL_PROVIDER 未設定なら log)。authOptions はテスト用の差し替え。
 export function createApi({
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, videoComments, videos, r2, drive,
+  migrationOrgId, sessions, app, videoComments, videos, r2, drive, purgeTimeoutMs, purgeBudgetMs,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
@@ -65,7 +65,7 @@ export function createApi({
   const driveCfg = drive !== undefined ? drive : videoCfg.drive;
   const driveClient = driveCfg ? createDriveClient({ ...driveCfg, fetch: driveCfg.fetch ?? globalThis.fetch, now: authOptions.now }) : null;
   // 削除した動画の実体(R2・Drive)の後始末。応答のあとに 1 本ずつ、退会のあとはまとめて試す(失敗は行を残す。夜間ジョブが拾い直す)。
-  const purgeDeps = { videos, r2: r2Client, drive: driveClient, now: authOptions.now || Date.now, archiveStaleMs: videoCfg.archiveStaleMs };
+  const purgeDeps = { videos, r2: r2Client, drive: driveClient, now: authOptions.now || Date.now, archiveStaleMs: videoCfg.archiveStaleMs, timeoutMs: purgeTimeoutMs };
   const purgeLog = (m) => console.error(m);
   // 練習動画(Phase 6)。アップロード(R2 へ直接)・撮影対象の手動修正。videos・sessions が無ければ 503。
   // アップロード完了で撮影対象を判定する(失敗しても完了は成功)。
@@ -155,7 +155,11 @@ export function createApi({
         let out = null;
         // 先に削除待ちの動画の実体を消す。ここで何が起きてもアーカイブは続ける(失敗は purgeFailed に数える)。
         let purge = { purged: 0, failed: 0 };
-        try { purge = await runPurge({ ...purgeDeps, log: purgeLog }); } catch (e) {
+        try {
+          const queued = videos.listPurges().length;
+          if (queued > 0) res.write(`purging ${queued}\n`); // 件数だけ(ids は出さない)
+          purge = await runPurge({ ...purgeDeps, budgetMs: purgeBudgetMs, log: purgeLog });
+        } catch (e) {
           console.error(`[purge] run aborted: ${e?.name ?? 'Error'}`);
           purge = { purged: 0, failed: 1 };
         }

@@ -50,6 +50,14 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
     return { done: all.filter((n) => done.has(n)), missing: all.filter((n) => !done.has(n)) };
   };
 
+  // いまもその組織のメンバー(退会で消えた・脱退した人ではない)。accounts が無い(テスト)ときは署名時の主体を信じる。
+  const stillMember = (ctx, subject, orgId) => {
+    const a = ctx.accounts;
+    if (!a?.getUser) return true;
+    const u = a.getUser(subject.userId);
+    return !!u && u.deleted_at == null && a.isMember(orgId, subject.userId);
+  };
+
   // POST /api/videos
   async function create(req, res, ctx, subject) {
     let b;
@@ -76,6 +84,11 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
     const id = randomUUID();
     const r2Key = `videos/${b.orgId}/${b.practiceDate}/${id}.mp4`; // 拡張子が要る(AVPlayer)
     const uploadId = await r2.createMultipart(r2Key);
+    // 開始の途中で退会・脱退していたら、作ったマルチパートを捨てて 404(行は作らない)。捨てられなければ削除待ちへ。
+    if (!stillMember(ctx, subject, b.orgId)) {
+      await r2.abortMultipart(r2Key, uploadId).catch(() => { videos.addPurge({ videoId: id, r2Key, r2UploadId: uploadId, nowMs: ctx.now() }); onDeleted(id); });
+      err(res, 404, 'not_found', '組織が見つかりません'); return;
+    }
     const v = videos.create({
       id, orgId: b.orgId, practiceDate: b.practiceDate, uploaderUserId: subject.userId, originalName: b.originalName,
       recordedAt: b.recordedAt, durationS: b.durationS, sizeBytes: b.sizeBytes, storage: 'r2', r2Key, r2UploadId: uploadId,
@@ -99,9 +112,15 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
     }
     const uploadId = await r2.createMultipart(keyOf(v));
     if (!videos.restartUpload(v.id, { r2UploadId: uploadId, sizeBytes: b.sizeBytes, durationS: b.durationS })) {
-      // 間に確定された(まれ)。作ったマルチパートは捨てる。
-      await r2.abortMultipart(keyOf(v), uploadId).catch(() => {});
-      err(res, 409, 'not_uploading', 'アップロード中の動画ではありません'); return;
+      // 間に確定された、または消された(まれ)。作ったマルチパートは捨てる。
+      const gone = !videos.get(v.id);
+      await r2.abortMultipart(keyOf(v), uploadId).catch(() => {
+        // 動画の行が無いなら誰も後始末しない。削除待ちへ入れて、夜間ジョブに任せる。
+        if (gone) { videos.addPurge({ videoId: v.id, r2Key: keyOf(v), r2UploadId: uploadId, nowMs: Date.now() }); onDeleted(v.id); }
+      });
+      if (gone) err(res, 404, 'not_found', '動画が見つかりません');
+      else err(res, 409, 'not_uploading', 'アップロード中の動画ではありません');
+      return;
     }
     const u = videos.get(v.id);
     const all = Array.from({ length: partCount(u.sizeBytes) }, (_, i) => i + 1);
@@ -143,12 +162,19 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
       // 前の complete が R2 では通ったが応答が失われた(マルチパートはもう無い)。
       // できあがったオブジェクトが申告どおりの大きさなら確定、違えば 409(作り直してもらう)。
       const obj = await r2.head(keyOf(v));
+      if (!videos.get(v.id)) { err(res, 404, 'not_found', '動画が見つかりません'); return; }
       if (!obj || obj.size !== v.sizeBytes) { err(res, 409, 'upload_lost', 'アップロードをやり直してください'); return; }
     }
-    videos.setStatus(v.id, 'uploading', 'ready', { r2UploadId: null });
+    if (!videos.setStatus(v.id, 'uploading', 'ready', { r2UploadId: null }) && !videos.get(v.id)) {
+      // 確定の最中に消された。削除の後始末より後にオブジェクトができた可能性があるので、もう一度消す。
+      await r2.del(keyOf(v)).catch((e) => log(`[videos] r2 del after racing delete failed for ${v.id}: ${e?.name ?? 'Error'}`));
+      err(res, 404, 'not_found', '動画が見つかりません'); return;
+    }
     // 撮影対象の判定。失敗しても完了は成功のまま(あとの再判定で拾える)。
     try { await onVideoReady(v.id); } catch (e) { log(`[videos] onVideoReady failed for ${v.id}: ${e?.name ?? 'Error'}`); }
-    send(res, 200, { video: videoJson(videos.get(v.id)) });
+    const done = videos.get(v.id);
+    if (!done) { err(res, 404, 'not_found', '動画が見つかりません'); return; }
+    send(res, 200, { video: videoJson(done) });
   }
 
   // GET /api/videos/:id/stream → 再生用の URL。fresh は R2 の署名付き GET、archived はサーバ経由(/media)。
@@ -199,9 +225,11 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
     let b;
     try { b = await readJson(req); } catch { err(res, 422, 'invalid_input', 'JSON を読めません'); return; }
     if (!Number.isInteger(b.offsetMs) || Math.abs(b.offsetMs) > MAX_OFFSET_MS) { err(res, 422, 'invalid_input', 'offsetMs が正しくありません'); return; }
-    videos.setOffset(v.id, b.offsetMs);
+    if (!videos.setOffset(v.id, b.offsetMs)) { err(res, 404, 'not_found', '動画が見つかりません'); return; }
     try { await onOffsetChanged(v.id); } catch (e) { log(`[videos] onOffsetChanged failed for ${v.id}: ${e?.name ?? 'Error'}`); }
-    send(res, 200, { video: videoJson(videos.get(v.id)) });
+    const u = videos.get(v.id);
+    if (!u) { err(res, 404, 'not_found', '動画が見つかりません'); return; }
+    send(res, 200, { video: videoJson(u) });
   }
 
   // DELETE /api/videos/:id
@@ -249,6 +277,7 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
       targetSessionId: sid, confidence: sid === null ? 'none' : 'high', alsoInShot: [],
       source: 'manual', filmedFromSessionId: v.filmedFromSessionId,
     });
+    if (!u) { err(res, 404, 'not_found', '動画が見つかりません'); return true; }
     send(res, 200, {
       video: {
         id: u.id, targetSessionId: u.targetSessionId, targetConfidence: u.targetConfidence,

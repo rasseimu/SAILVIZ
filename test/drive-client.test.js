@@ -85,3 +85,17 @@ test('del: 204 ok, 404 ok, 500 throws; findByName lists non-trashed ids', async 
   const q = new URL(seen.at(-1).url).searchParams.get('q');
   assert.equal(q, "name='v\\'1.mp4' and trashed=false");
 });
+
+test('I2: del/findByName/token pass the abort signal to fetch', async () => {
+  const sigs = [];
+  const fetch = async (url, init = {}) => {
+    sigs.push(init.signal);
+    if (new URL(url).host === 'oauth2.googleapis.com') return json({ access_token: 'T', expires_in: 3600 });
+    return init.method === 'DELETE' ? new Response(null, { status: 204 }) : json({ files: [] });
+  };
+  const d = createDriveClient({ ...cfg, fetch });
+  const signal = new AbortController().signal;
+  await d.del('F', { signal });
+  await d.findByName('x', { signal });
+  assert.ok(sigs.length >= 3 && sigs.every((x) => x === signal), 'token, delete and list all carry the signal');
+});

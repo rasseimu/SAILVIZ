@@ -195,25 +195,162 @@ test('account deletion: ready/archived stay with the uploader unlinked, uploadin
   } finally { await h.close(); }
 });
 
-test('account deletion rolls back entirely when the video release throws', { skip }, async () => {
+test('account deletion rolls back entirely when it throws AFTER a video was detached', { skip }, async () => {
   const { hashPassword } = await import('../server/domain/password.js');
-  const hp = FAST;
   let boom = false;
   const holder = {};
   const { h, member, org } = await setup({ extra: {
-    authOptions: { now: () => 1_000_000, hashParams: hp },
-    videos: new Proxy({}, { get: (_t, k) => (k === 'releaseUploader' ? (...a) => { if (boom) throw new Error('boom'); return holder.v.releaseUploader(...a); } : (...a) => holder.v[k](...a)) }),
+    authOptions: { now: () => 1_000_000, hashParams: FAST },
+    videos: new Proxy({}, { get: (_t, k) => (k === 'releaseUploader' ? (...a) => { holder.v.releaseUploader(...a); if (boom) throw new Error('boom'); } : (...a) => holder.v[k](...a)) }),
   } });
   holder.v = h.videos;
   const err = console.error; console.error = () => {};
   try {
-    h.accounts.updateUser(member.user.id, { passwordHash: await hashPassword('pw-secret-1', hp) });
-    const v = add(h, org, member);
+    h.accounts.updateUser(member.user.id, { passwordHash: await hashPassword('pw-secret-1', FAST) });
+    const keep = add(h, org, member);
+    const up = add(h, org, member, { status: 'uploading', r2UploadId: 'UP-3' });
     boom = true;
     const r = await h.call('DELETE', '/api/me', member.tok, { password: 'pw-secret-1' });
     assert.equal(r.status, 500);
     assert.equal(h.accounts.getUser(member.user.id).deleted_at ?? null, null, 'user not deleted');
-    assert.equal(h.videos.get(v.id).uploaderUserId, member.user.id);
+    assert.equal(h.videos.get(keep.id).uploaderUserId, member.user.id, 'detach rolled back');
+    assert.ok(h.videos.get(up.id), 'uploading row still there');
+    assert.deepEqual(h.videos.listPurges(), [], 'no purge rows left');
     assert.equal(h.accounts.isMember(org.id, member.user.id), true);
   } finally { console.error = err; await h.close(); }
+});
+
+test('admin of another org who is a plain member here: 403 and canDelete false', { skip }, async () => {
+  const { h, member, org, org2, other } = await setup();
+  try {
+    h.accounts.linkMember({ orgId: org.id, userId: other.user.id, rosterId: null, now: 1 }); // other = admin of org2, plain member of org
+    assert.ok(h.accounts.isOrgAdmin(org2.id, other.user.id));
+    const v = add(h, org, member);
+    assert.equal((await h.call('DELETE', `/api/videos/${v.id}`, other.tok)).status, 403);
+    assert.equal((await list(h, org, other.tok))[0].canDelete, false);
+  } finally { await h.close(); }
+});
+
+// ---- race fixes (fix round 1) ----
+// 動きを仕込める R2 もどき: on[<操作名>] が呼ばれたら中で何かして、fail[<操作名>] なら 500。
+const rich = () => {
+  const st = { calls: [], on: {}, fail: {}, n: 0, parts: [] };
+  st.fetch = async (url, init = {}) => {
+    const u = new URL(url); const m = init.method;
+    st.calls.push(`${m} ${u.pathname}${u.search}`);
+    const op = m === 'POST' && u.searchParams.has('uploads') ? 'create'
+      : m === 'DELETE' && u.searchParams.has('uploadId') ? 'abort'
+        : m === 'DELETE' ? 'del' : m === 'GET' && u.searchParams.has('uploadId') ? 'list'
+          : m === 'POST' && u.searchParams.has('uploadId') ? 'complete' : m === 'HEAD' ? 'head' : 'other';
+    await st.on[op]?.();
+    if (st.fail[op]) return new Response('<Error><Code>InternalError</Code></Error>', { status: 500 });
+    if (op === 'create') { st.n += 1; return new Response(`<InitiateMultipartUploadResult><UploadId>UP-N${st.n}</UploadId></InitiateMultipartUploadResult>`); }
+    if (op === 'list') return new Response(`<ListPartsResult><IsTruncated>false</IsTruncated>${st.parts.map((p) => `<Part><PartNumber>${p.n}</PartNumber><ETag>"e"</ETag><Size>${p.size}</Size></Part>`).join('')}</ListPartsResult>`);
+    if (op === 'complete') return new Response('<CompleteMultipartUploadResult><Key>k</Key></CompleteMultipartUploadResult>');
+    if (op === 'head') return new Response(null, { status: 404 });
+    return new Response(null, { status: 204 });
+  };
+  return st;
+};
+const setupRich = async () => {
+  const r2 = rich();
+  const h = await startApi({ r2: { ...R2, fetch: r2.fetch }, drive: null });
+  const admin = h.mkUser(); const member = h.mkUser();
+  const org = h.mkOrg(admin, member);
+  return { h, r2, admin, member, org };
+};
+
+test('M1: delete racing /complete -> 404, and the object created after the purge is deleted too', { skip }, async () => {
+  const { h, r2, member, org } = await setupRich();
+  try {
+    const v = add(h, org, member, { status: 'uploading', r2UploadId: 'UP-1', sizeBytes: 100 });
+    r2.parts = [{ n: 1, size: 100 }];
+    r2.on.complete = () => { h.videos.deleteWithPurge(v.id, 1); };
+    const r = await h.call('POST', `/api/videos/${v.id}/complete`, member.tok, {});
+    assert.equal(r.status, 404);
+    await settle(() => r2.calls.filter((c) => c === `DELETE /bkt/${v.r2Key}`).length >= 1);
+    assert.ok(r2.calls.includes(`DELETE /bkt/${v.r2Key}`), r2.calls.join('|'));
+  } finally { await h.close(); }
+});
+
+test('M1: PATCH offset and PATCH target when the row vanished mid-request -> 404, not 500', { skip }, async () => {
+  const holder = {};
+  const { h, member, org } = await setup({ extra: {
+    videos: new Proxy({}, { get: (_t, k) => (k === 'setOffset' || k === 'setTarget'
+      ? (...a) => { holder.v.deleteWithPurge(a[0], 1); return holder.v[k](...a); } : (...a) => holder.v[k](...a)) }),
+  } });
+  holder.v = h.videos;
+  const err = console.error; console.error = () => {};
+  try {
+    const v1 = add(h, org, member); const v2 = add(h, org, member);
+    assert.equal((await h.call('PATCH', `/api/videos/${v1.id}`, member.tok, { offsetMs: 100 })).status, 404);
+    assert.equal((await h.call('PATCH', `/api/videos/${v2.id}/target`, member.tok, { targetSessionId: null })).status, 404);
+  } finally { console.error = err; await h.close(); }
+});
+
+test('M2: /restart losing the race with a delete while the abort fails queues a purge row for the new upload', { skip }, async () => {
+  const { h, r2, member, org } = await setupRich();
+  const err = console.error; console.error = () => {};
+  try {
+    const v = add(h, org, member, { status: 'uploading', r2UploadId: 'UP-OLD', sizeBytes: 100 });
+    let creates = 0;
+    r2.on.create = () => { creates += 1; h.videos.deleteWithPurge(v.id, 1); h.videos.removePurge(v.id); };
+    let aborts = 0;
+    r2.on.abort = () => { aborts += 1; if (aborts > 1) r2.fail.abort = true; };
+    const r = await h.call('POST', `/api/videos/${v.id}/restart`, member.tok, { sizeBytes: 100, durationS: 10 });
+    assert.equal(r.status, 404);
+    assert.equal(creates, 1);
+    const row = h.videos.getPurge(v.id);
+    assert.ok(row, 'purge row queued');
+    assert.equal(row.r2UploadId, 'UP-N1'); assert.equal(row.r2Key, v.r2Key);
+  } finally { console.error = err; await h.close(); }
+});
+
+test('M3: POST /api/videos aborts the multipart and 404s when the user left the org during createMultipart', { skip }, async () => {
+  const { h, r2, member, org } = await setupRich();
+  try {
+    r2.on.create = () => { h.accounts.unlinkMember(org.id, member.user.id); };
+    const r = await h.call('POST', '/api/videos', member.tok, {
+      orgId: org.id, practiceDate: DAY, originalName: 'x.mov', recordedAt: 5000, durationS: 5, sizeBytes: 100,
+    });
+    assert.equal(r.status, 404);
+    assert.ok(r2.calls.some((c) => c.startsWith('DELETE') && c.includes('uploadId=UP-N1')), r2.calls.join('|'));
+    assert.deepEqual(h.videos.listByDay(org.id, DAY), []);
+  } finally { await h.close(); }
+});
+
+test('M5: re-detection keeps the existing filmed_from safety session for an unlinked uploader', { skip }, async () => {
+  const { T0 } = await import('./helpers/apiHarness.js');
+  const h = await startApi();
+  try {
+    const a = h.mkUser(); const b = h.mkUser(); const org = h.mkOrg(a, b);
+    const hd = { 'x-sailviz-org': org.id };
+    const sa = await h.recordFull(a, { visibility: 'org', role: 'safety', boatNo: '', crew: [] }, hd, T0);
+    const sb = await h.recordFull(b, { visibility: 'org', role: 'safety', boatNo: '', crew: [] }, hd, T0 + 500);
+    const v = h.videos.create({
+      id: 'vm5', orgId: org.id, practiceDate: '2026-10-26', uploaderUserId: 'deleted-vm5', originalName: 'm.mov', recordedAt: T0 + 2500,
+      durationS: 3, sizeBytes: 10, status: 'ready', createdAt: 1, filmedFromSessionId: sa.s.id,
+    });
+    const r = await h.call('PATCH', `/api/videos/${v.id}`, a.tok, { offsetMs: 0 });
+    assert.equal(r.status, 200, await r.text());
+    assert.equal(h.videos.get(v.id).filmedFromSessionId, sa.s.id, `kept (not switched to ${sb.s.id})`);
+  } finally { await h.close(); }
+});
+
+test('I2: a hanging Drive call in the purge phase does not stop the nightly archive; one progress line precedes it', { skip }, async () => {
+  const prev = process.env.JOB_TOKEN; process.env.JOB_TOKEN = 'job-secret';
+  const hang = (url, init = {}) => new Promise((_, rej) => init.signal?.addEventListener('abort', () => rej(new Error('aborted'))));
+  const h = await startApi({ r2: { ...R2, fetch: async () => new Response(null, { status: 204 }) }, drive: { ...DR, fetch: hang }, purgeTimeoutMs: 30 });
+  const admin = h.mkUser(); const org = h.mkOrg(admin);
+  const err = console.error; console.error = () => {};
+  try {
+    const v = add(h, org, admin, { status: 'archived', storage: 'drive', driveFileId: 'DFX' });
+    h.videos.deleteWithPurge(v.id, 1);
+    const t = await (await h.call('POST', '/api/jobs/archive', 'job-secret')).text();
+    const lines = t.trim().split('\n');
+    assert.equal(lines[0], 'purging 1');
+    assert.match(lines.at(-1), /purged=0 purgeFailed=1 status=fail$/);
+    assert.equal(t.includes(v.id), false);
+    assert.ok(h.videos.getPurge(v.id));
+  } finally { console.error = err; if (prev === undefined) delete process.env.JOB_TOKEN; else process.env.JOB_TOKEN = prev; await h.close(); }
 });

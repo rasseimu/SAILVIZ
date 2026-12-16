@@ -99,3 +99,12 @@ test('abortMultipart sends DELETE with uploadId and treats 404 NoSuchUpload as o
   const bad = mk(() => xml('<Error><Code>InternalError</Code></Error>', 500));
   await assert.rejects(bad.r2.abortMultipart('k', 'UP-1'), { code: 'InternalError' });
 });
+
+test('I2: abortMultipart and del pass the abort signal to fetch', async () => {
+  const { r2, calls } = mk(() => new Response(null, { status: 204 }));
+  const signal = new AbortController().signal;
+  await r2.abortMultipart('k', 'UP', { signal });
+  await r2.del('k', { signal });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((c) => c.signal === signal));
+});

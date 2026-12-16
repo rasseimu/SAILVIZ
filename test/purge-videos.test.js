@@ -70,11 +70,65 @@ test('was_archiving: R2 deleted now, row kept until the stale window passes, the
   let out = await runPurge({ videos, r2, drive, now: () => 1000 + STALE - 1, archiveStaleMs: STALE, log: quiet });
   assert.deepEqual(out, { purged: 0, failed: 0 });
   assert.deepEqual(r2.calls, ['del videos/o_a/2026-10-26/v1.mp4']);
-  assert.deepEqual(drive.calls, []);
+  assert.deepEqual(drive.calls, ['find v1.mp4'], 'looks up copies already, but keeps the row until the window passes');
   assert.ok(videos.getPurge('v1'));
   drive.found = ['X1', 'X2'];
   out = await runPurge({ videos, r2, drive, now: () => 1000 + STALE, archiveStaleMs: STALE, log: quiet });
   assert.deepEqual(out, { purged: 1, failed: 0 });
-  assert.deepEqual(drive.calls, ['find v1.mp4', 'del X1', 'del X2']);
+  assert.deepEqual(drive.calls.slice(1), ['find v1.mp4', 'del X1', 'del X2']);
   assert.equal(videos.getPurge('v1'), null);
+});
+
+const attempt = (videos, id = 'v1') => {
+  assert.ok(videos.setStatus(id, 'ready', 'archiving', { archivingStartedAt: 5, archiveAttempted: 1 }));
+  assert.ok(videos.leaveArchiving(id, 5, 'ready'));
+};
+
+test('I1: a ready video whose earlier archive attempt failed still gets its Drive copy found by name and deleted', { skip }, async () => {
+  const { videos, runPurge } = await mk(); const { r2, drive } = fakes();
+  add(videos); attempt(videos);
+  videos.deleteWithPurge('v1', 1);
+  assert.equal(videos.getPurge('v1').archiveAttempted, true);
+  drive.found = ['LEFT'];
+  const out = await runPurge({ videos, r2, drive, now: () => 10, archiveStaleMs: STALE, log: quiet });
+  assert.deepEqual(out, { purged: 1, failed: 0 });
+  assert.deepEqual(drive.calls, ['find v1.mp4', 'del LEFT']);
+  assert.equal(videos.getPurge('v1'), null);
+});
+
+test('I1: attempted + Drive not configured keeps the row; never attempted + no Drive clears it', { skip }, async () => {
+  const { videos, runPurge } = await mk(); const { r2 } = fakes();
+  add(videos); attempt(videos);
+  add(videos, { id: 'v2', originalName: 'b', recordedAt: 2000, r2Key: 'k2' });
+  videos.deleteWithPurge('v1', 1); videos.deleteWithPurge('v2', 1);
+  assert.equal(videos.getPurge('v2').archiveAttempted, false);
+  const out = await runPurge({ videos, r2, drive: null, now: () => 10, archiveStaleMs: STALE, log: quiet });
+  assert.deepEqual(out, { purged: 1, failed: 1 });
+  assert.ok(videos.getPurge('v1')); assert.equal(videos.getPurge('v2'), null);
+});
+
+test('I2: a hanging call times out (counted failed, row kept); the run continues', { skip }, async () => {
+  const { videos, runPurge } = await mk(); const { drive } = fakes();
+  const r2 = { del: (k, o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(new Error('aborted')))), abortMultipart: async () => {} };
+  add(videos); add(videos, { id: 'v2', originalName: 'b', recordedAt: 2000, r2Key: null, status: 'archived', storage: 'drive', driveFileId: 'D2' });
+  videos.deleteWithPurge('v1', 1); videos.deleteWithPurge('v2', 2);
+  const out = await runPurge({ videos, r2, drive, now: () => 10, archiveStaleMs: STALE, timeoutMs: 20, log: quiet });
+  assert.deepEqual(out, { purged: 1, failed: 1 });
+  assert.ok(videos.getPurge('v1'));
+});
+
+test('I2: budget exhausted leaves the remaining rows queued, not failed', { skip }, async () => {
+  const { videos, runPurge } = await mk(); const { r2, drive } = fakes();
+  add(videos); videos.deleteWithPurge('v1', 1);
+  const out = await runPurge({ videos, r2, drive, now: () => 10, archiveStaleMs: STALE, budgetMs: 0, log: quiet });
+  assert.deepEqual(out, { purged: 0, failed: 0 });
+  assert.ok(videos.getPurge('v1'));
+});
+
+test('M6: a failing purge insert rolls the delete back', { skip }, async () => {
+  const { videos } = await mk();
+  add(videos);
+  videos.addPurge({ videoId: 'v1', r2Key: 'x', nowMs: 1 });
+  assert.throws(() => videos.deleteWithPurge('v1', 2));
+  assert.ok(videos.get('v1'), 'video row still there');
 });

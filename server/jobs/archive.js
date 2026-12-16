@@ -59,7 +59,7 @@ export async function runArchive({ videos, r2, drive, cfg, now, orgSlug, onProgr
     const token = now();
     const claimed = stale
       ? videos.reclaimArchiving(video.id, video.archivingStartedAt, token)
-      : videos.setStatus(video.id, 'ready', 'archiving', { archivingStartedAt: token });
+      : videos.setStatus(video.id, 'ready', 'archiving', { archivingStartedAt: token, archiveAttempted: 1 });
     if (!claimed) { out.skipped.push(video.id); report('skipped'); continue; }
     if (stale) out.reclaimed.push(video.id);
     // 転送中に利用者が動画を消した(行が無い)なら、できた Drive の写しを消して skipped に数える。消せなければ削除待ちの行が拾う。
@@ -75,6 +75,8 @@ export async function runArchive({ videos, r2, drive, cfg, now, orgSlug, onProgr
     } catch (e) {
       videos.leaveArchiving(video.id, token, 'ready'); // 取られていたら戻さない(相手の確保を壊さない)
       if (await goneByUser(e?.driveFileId)) continue;
+      // できてしまった Drive の写しは残さない(消せなければ、後の削除・後始末が名前で探して消す)。
+      if (e?.driveFileId) { try { await drive.del(e.driveFileId); } catch { /* 名前で探して消す経路がある */ } }
       out.failed.push({ id: video.id, reason: String(e && e.message || e) });
       report('failed');
       continue;

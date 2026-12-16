@@ -27,7 +27,9 @@ export function createVideoTargetService({ videos, sessions, cfg }) {
     // 動画の時間窓: offsetMs は動画時刻を GPS 時刻へ合わせるずれ。
     const clipStartMs = v.recordedAt + v.offsetMs;
     const clipEndMs = clipStartMs + v.durationS * 1000;
-    const safetyId = pickSafetySession({ clipStartMs, clipEndMs, uploaderUserId: v.uploaderUserId, safetySessions: safety });
+    // 既に決めた撮った艇(filmed_from)がまだその日の伴走艇ならそれを使う(退会で投稿者が外れた動画でも変えない)。無ければ従来の判定。
+    const safetyId = safety.some((s) => s.id === v.filmedFromSessionId) ? v.filmedFromSessionId
+      : pickSafetySession({ clipStartMs, clipEndMs, uploaderUserId: v.uploaderUserId, safetySessions: safety });
     const r = safetyId
       ? detectTarget({
         clipStartMs, clipEndMs, safetyPoints: pointsOf(safetyId),
