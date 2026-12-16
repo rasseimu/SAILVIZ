@@ -123,6 +123,12 @@ export async function apiSetVideoTarget(videoId, sessionId) {
   if (!res.ok) throw Object.assign(new Error(`撮影対象の保存に失敗 (${res.status})`), { status: res.status });
   return res.json();
 }
+// アップロード済み動画を削除する(本人・組織の管理者)。成功は { ok: true }。権限なし 403・もう無い 404。
+export async function apiDeleteVideo(videoId) {
+  const res = await send(`/api/videos/${encodeURIComponent(videoId)}`, 'DELETE');
+  if (!res.ok) throw Object.assign(new Error(res.status === 403 ? '削除する権限がありません' : `動画の削除に失敗 (${res.status})`), { status: res.status });
+  return res.json();
+}
 // 動画の瞬間コメント(②)。練習の全動画ぶんを読む。戻り値 { comments, canWrite }。
 // このサーバでは使えない(ファイル版・503)ときは { comments: [], canWrite: false, unavailable: true }。
 export async function apiListVideoComments(projectId) {

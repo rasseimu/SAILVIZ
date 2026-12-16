@@ -27,7 +27,9 @@ export function createVideoTargetService({ videos, sessions, cfg }) {
     // 動画の時間窓: offsetMs は動画時刻を GPS 時刻へ合わせるずれ。
     const clipStartMs = v.recordedAt + v.offsetMs;
     const clipEndMs = clipStartMs + v.durationS * 1000;
-    const safetyId = pickSafetySession({ clipStartMs, clipEndMs, uploaderUserId: v.uploaderUserId, safetySessions: safety });
+    const safetyId = pickSafetySession({
+      clipStartMs, clipEndMs, uploaderUserId: v.uploaderUserId, safetySessions: safety, currentSessionId: v.filmedFromSessionId,
+    });
     const r = safetyId
       ? detectTarget({
         clipStartMs, clipEndMs, safetyPoints: pointsOf(safetyId),

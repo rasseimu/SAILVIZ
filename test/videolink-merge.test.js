@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeVideos, normalizeVideoEntry, setVideoTarget, validateVideoTarget, keepManualTargets } from '../src/videolink.js';
+import { mergeVideos, canDeleteUploaded, deleteSucceeded, withoutDeleted, normalizeVideoEntry, setVideoTarget, validateVideoTarget, keepManualTargets } from '../src/videolink.js';
 
 const up = (over = {}) => ({
   id: 'v1', originalName: 'IMG_1.MOV', recordedAt: 1000, endAt: 7000, durationS: 6, offsetMs: 500,
@@ -87,4 +87,35 @@ test('keepManualTargets: an incoming entry without target keeps the stored manua
   assert.equal('target' in incoming[0], false); // 入力は変えない
   assert.equal(keepManualTargets(stored, undefined), undefined);
   assert.deepEqual(keepManualTargets(undefined, incoming), incoming);
+});
+
+test('canDelete passes through mergeVideos for uploaded only; legacy never', () => {
+  const out = mergeVideos([{ name: 'x.mp4', t: 5 }], [up({ canDelete: true }), up({ id: 'v2', originalName: 'b', canDelete: false }), up({ id: 'v3', originalName: 'c' })]);
+  assert.equal(out.find((v) => v.id === 'v1').canDelete, true);
+  assert.equal(out.find((v) => v.id === 'v2').canDelete, false);
+  assert.equal(out.find((v) => v.id === 'v3').canDelete, false, 'missing means false');
+  assert.equal(out.find((v) => v.source === 'legacy').canDelete, undefined);
+});
+
+test('canDeleteUploaded: uploaded with canDelete only', () => {
+  const [a] = mergeVideos([], [up({ canDelete: true })]);
+  const [b] = mergeVideos([], [up({ canDelete: false })]);
+  const [l] = mergeVideos([{ name: 'x.mp4', t: 5, canDelete: true }], []);
+  assert.equal(canDeleteUploaded(a), true);
+  assert.equal(canDeleteUploaded(b), false);
+  assert.equal(canDeleteUploaded(l), false);
+  assert.equal(canDeleteUploaded(null), false);
+});
+
+test('M7: a 404 on delete counts as success (already gone); other errors do not', () => {
+  assert.equal(deleteSucceeded(null), true);
+  assert.equal(deleteSucceeded(Object.assign(new Error('x'), { status: 404 })), true);
+  assert.equal(deleteSucceeded(Object.assign(new Error('x'), { status: 403 })), false);
+  assert.equal(deleteSucceeded(new Error('network')), false);
+});
+
+test('M8: withoutDeleted drops ids deleted while a load was in flight', () => {
+  const list = [{ id: 'a' }, { id: 'b' }];
+  assert.deepEqual(withoutDeleted(list, new Set(['a'])), [{ id: 'b' }]);
+  assert.deepEqual(withoutDeleted(null, new Set(['a'])), []);
 });

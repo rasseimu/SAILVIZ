@@ -26,6 +26,7 @@ import { createMailer } from './mail.js';
 import { resolveSubject } from './compatPrincipal.js';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { runArchive } from './jobs/archive.js';
+import { runPurge, purgeById } from './jobs/purgeVideos.js';
 import { join } from 'node:path';
 import { DELETED_DIR_NAME, saveDeleted } from './deletedData.js';
 import { describeError } from './domain/errorLog.js';
@@ -34,14 +35,15 @@ import { describeError } from './domain/errorLog.js';
 // mailer / baseUrl は確認・再設定メール用(MAIL_PROVIDER 未設定なら log)。authOptions はテスト用の差し替え。
 export function createApi({
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, videoComments, videos, r2, drive,
+  migrationOrgId, sessions, app, videoComments, videos, r2, drive, purgeTimeoutMs, purgeBudgetMs,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
   const authRoute = accounts
     ? createAuthRoute({
       accounts, mailer: mailer || createMailer({ redactToken: process.env.NODE_ENV === 'production' }), baseUrl: baseUrl || 'http://localhost:8000', writeToken: token,
-      secureCookie: process.env.NODE_ENV === 'production' ? '; Secure' : '', migrationOrgId, ...authOptions,
+      secureCookie: process.env.NODE_ENV === 'production' ? '; Secure' : '', migrationOrgId,
+      videos, onVideosReleased: () => { runPurge({ ...purgeDeps, log: purgeLog }).catch(() => {}); }, ...authOptions,
     })
     : unavailableRoute;
   const orgsRoute = accounts
@@ -62,12 +64,16 @@ export function createApi({
   // Drive(アーカイブ済みの動画)。drive 引数は {clientId,clientSecret,refreshToken,fetch?}(テスト用。null で未設定)。省略時は環境変数。
   const driveCfg = drive !== undefined ? drive : videoCfg.drive;
   const driveClient = driveCfg ? createDriveClient({ ...driveCfg, fetch: driveCfg.fetch ?? globalThis.fetch, now: authOptions.now }) : null;
+  // 削除した動画の実体(R2・Drive)の後始末。応答のあとに 1 本ずつ、退会のあとはまとめて試す(失敗は行を残す。夜間ジョブが拾い直す)。
+  const purgeDeps = { videos, r2: r2Client, drive: driveClient, now: authOptions.now || Date.now, archiveStaleMs: videoCfg.archiveStaleMs, timeoutMs: purgeTimeoutMs };
+  const purgeLog = (m) => console.error(m);
   // 練習動画(Phase 6)。アップロード(R2 へ直接)・撮影対象の手動修正。videos・sessions が無ければ 503。
   // アップロード完了で撮影対象を判定する(失敗しても完了は成功)。
   const videosRoute = createVideosRoute({
     videos: accounts ? videos : null, sessions: accounts ? sessions : null, r2: r2Client, drive: driveClient, getExpiresS: videoCfg.getExpiresS, now: authOptions.now, putExpiresS: videoCfg.putExpiresS,
     onVideoReady: videoTarget ? (id) => videoTarget.retargetVideo(id) : undefined,
     onOffsetChanged: videoTarget ? (id) => videoTarget.retargetVideo(id) : undefined,
+    onDeleted: (id) => { purgeById(id, { ...purgeDeps, log: purgeLog }).catch(() => {}); },
   });
   // 記録セッション(Phase 3。§10.4)。sessions(sessionsRepo)は STORAGE=db のときだけ。無ければ 503。
   const sessionsRoute = createSessionsRoute({ sessions: accounts ? sessions : null, accounts, now: authOptions.now, videoTarget });
@@ -147,6 +153,16 @@ export function createApi({
         res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
         let n = 0;
         let out = null;
+        // 先に削除待ちの動画の実体を消す。ここで何が起きてもアーカイブは続ける(失敗は purgeFailed に数える)。
+        let purge = { purged: 0, failed: 0 };
+        try {
+          const queued = videos.listPurges().length;
+          if (queued > 0) res.write(`purging ${queued}\n`); // 件数だけ(ids は出さない)
+          purge = await runPurge({ ...purgeDeps, budgetMs: purgeBudgetMs, log: purgeLog });
+        } catch (e) {
+          console.error(`[purge] run aborted: ${e?.name ?? 'Error'}`);
+          purge = { purged: 0, failed: 1 };
+        }
         try {
           out = await runArchive({
             videos, r2: r2Client, drive: driveClient, cfg: videoCfg, now: ctx.now, orgSlug,
@@ -155,12 +171,13 @@ export function createApi({
         } catch (e) {
           console.error(`[archive] run aborted: ${e?.name ?? 'Error'}`);
         }
-        if (!out) { res.end('summary status=error\n'); return true; }
+        if (!out) { res.end(`summary purged=${purge.purged} purgeFailed=${purge.failed} status=error\n`); return true; }
         for (const f of out.failed) console.warn(`[archive] failed ${f.id}: ${f.reason}`);
         for (const id of out.r2DeleteFailed) console.warn(`[archive] r2 delete failed ${id}`);
-        const bad = out.failed.length > 0 || out.r2DeleteFailed.length > 0;
+        const bad = out.failed.length > 0 || out.r2DeleteFailed.length > 0 || purge.failed > 0;
         res.end(`summary archived=${out.archived.length} failed=${out.failed.length} skipped=${out.skipped.length}`
-          + ` reclaimed=${out.reclaimed.length} r2DeleteFailed=${out.r2DeleteFailed.length} status=${bad ? 'fail' : 'ok'}\n`);
+          + ` reclaimed=${out.reclaimed.length} r2DeleteFailed=${out.r2DeleteFailed.length}`
+          + ` purged=${purge.purged} purgeFailed=${purge.failed} status=${bad ? 'fail' : 'ok'}\n`);
         return true;
       }
 

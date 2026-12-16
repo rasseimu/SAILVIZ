@@ -59,7 +59,7 @@ export const publicUser = (u) => ({
 // 設定を束ねた状態を作る。テストでは now・hashParams・mailer を差し替える。
 export function createAuthRoute({
   accounts, mailer, baseUrl, writeToken, now = () => Date.now(), hashParams = SCRYPT_PARAMS, secureCookie = '', migrationOrgId = '',
-  logger = console.error, hash = hashPassword, // hash: テストでハッシュ計算中の競合を再現するための差し替え口
+  logger = console.error, videos = null, onVideosReleased = () => {}, hash = hashPassword, // hash: テストでハッシュ計算中の競合を再現するための差し替え口
 }) {
   const limiters = Object.fromEntries(Object.entries(LIMITS).map(([k, v]) => [k, createRateLimiter(v)]));
   // ユーザー不在・パスワード未設定のログインでも同じ時間をかけるためのダミー(メールの登録有無を漏らさない)。
@@ -350,7 +350,10 @@ export function createAuthRoute({
           email: `deleted-${uid}@deleted.invalid`, name: null, affiliationText: null, passwordHash: null,
         });
         accounts.markUserDeleted(uid, now());
+        // 練習動画: 送信中・失敗は削除待ちへ、残りは組織の記録として残して投稿者を外す(同じトランザクション。投げたら全部戻る)。
+        videos?.releaseUploader(uid, now());
       });
+      try { onVideosReleased(); } catch (e) { logger(`[auth] onVideosReleased failed: ${e?.name ?? 'Error'}`); }
       // TODO(S2.7 以降): §4.3 の「本人のセッション・反省・ロードマップ・声の反省の削除」「他人の乗員欄を（退会済み）に置換」
       //   「議事録の本人の一言の削除」。それらを書き込む API(Phase 3〜5)ができた時点で、ここから呼ぶ(S3.1・S4.1・S4.2・S5.1・S5.5 で扱う)。
       //   org_admins の行は上で削除済み(唯一の管理者の組織は H25 に従い後任へ引き継ぎ済み)。

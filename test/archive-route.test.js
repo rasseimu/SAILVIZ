@@ -45,7 +45,7 @@ test('200 streams a summary line (counts only) when authorized', { skip }, async
     assert.equal(r.status, 200);
     assert.match(r.headers.get('content-type'), /^text\/plain/);
     const lines = (await r.text()).trim().split('\n');
-    assert.equal(lines.at(-1), 'summary archived=0 failed=0 skipped=0 reclaimed=0 r2DeleteFailed=0 status=ok');
+    assert.equal(lines.at(-1), 'summary archived=0 failed=0 skipped=0 reclaimed=0 r2DeleteFailed=0 purged=0 purgeFailed=0 status=ok');
   } finally { await h.close?.(); }
 }));
 
@@ -64,7 +64,7 @@ test('a failed video streams one line, summary says status=fail, no video id in 
       text = await r.text();
     } finally { console.warn = errs; }
     const lines = text.trim().split('\n');
-    assert.deepEqual(lines, ['video 1 failed', 'summary archived=0 failed=1 skipped=0 reclaimed=0 r2DeleteFailed=0 status=fail']);
+    assert.deepEqual(lines, ['video 1 failed', 'summary archived=0 failed=1 skipped=0 reclaimed=0 r2DeleteFailed=0 purged=0 purgeFailed=0 status=fail']);
     assert.equal(text.includes('vid-secret-1'), false);
     assert.equal(text.includes('o_x'), false);
     assert.equal(h.videos.get('vid-secret-1').status, 'ready');

@@ -37,10 +37,14 @@ async function transfer({ video, r2, drive, orgSlug }) {
     try { await body?.cancel?.(); } catch { /* 閉じ済み・ロック中 */ }
     throw e;
   }
-  if (sent !== total) throw new Error(`R2 stream size ${sent} != recorded ${total}`);
+  // 以降の失敗には、できあがった Drive のファイル ID を載せる(消された動画の写しを呼び出し側が消せるように)。
+  const withFile = (e) => Object.assign(e instanceof Error ? e : new Error(String(e)), { driveFileId: fileId });
+  if (sent !== total) throw withFile(new Error(`R2 stream size ${sent} != recorded ${total}`));
   if (!fileId) throw new Error('Drive upload did not complete');
-  const driveSize = await drive.getSize(fileId);
-  if (driveSize !== total) throw new Error(`Drive size ${driveSize} != ${total}`);
+  try {
+    const driveSize = await drive.getSize(fileId);
+    if (driveSize !== total) throw new Error(`Drive size ${driveSize} != ${total}`);
+  } catch (e) { throw withFile(e); }
   return fileId;
 }
 
@@ -55,19 +59,30 @@ export async function runArchive({ videos, r2, drive, cfg, now, orgSlug, onProgr
     const token = now();
     const claimed = stale
       ? videos.reclaimArchiving(video.id, video.archivingStartedAt, token)
-      : videos.setStatus(video.id, 'ready', 'archiving', { archivingStartedAt: token });
+      : videos.setStatus(video.id, 'ready', 'archiving', { archivingStartedAt: token, archiveAttempted: 1 });
     if (!claimed) { out.skipped.push(video.id); report('skipped'); continue; }
     if (stale) out.reclaimed.push(video.id);
+    // 転送中に利用者が動画を消した(行が無い)なら、できた Drive の写しを消して skipped に数える。消せなければ削除待ちの行が拾う。
+    const goneByUser = async (fileId) => {
+      if (videos.get(video.id)) return false;
+      if (fileId) { try { await drive.del(fileId); } catch { /* 削除待ちの行(was_archiving)が名前で探して消す */ } }
+      out.skipped.push(video.id); report('skipped');
+      return true;
+    };
     let fileId;
     try {
       fileId = await transfer({ video, r2, drive, orgSlug });
     } catch (e) {
       videos.leaveArchiving(video.id, token, 'ready'); // 取られていたら戻さない(相手の確保を壊さない)
+      if (await goneByUser(e?.driveFileId)) continue;
+      // できてしまった Drive の写しは残さない(消せなければ、後の削除・後始末が名前で探して消す)。
+      if (e?.driveFileId) { try { await drive.del(e.driveFileId); } catch { /* 名前で探して消す経路がある */ } }
       out.failed.push({ id: video.id, reason: String(e && e.message || e) });
       report('failed');
       continue;
     }
     if (!videos.leaveArchiving(video.id, token, 'archived', { storage: 'drive', driveFileId: fileId, archivedAt: now() })) {
+      if (await goneByUser(fileId)) continue;
       // 別の実行に確保を取られた。行は相手のもの。R2 は消さない(Drive 確認済みの行がない)。Drive の写しは孤児。
       console.warn(`[archive] claim lost for ${video.id}; orphan Drive file ${fileId} (R2 kept)`);
       out.failed.push({ id: video.id, reason: `claim lost after upload; orphan Drive file ${fileId}` });

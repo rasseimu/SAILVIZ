@@ -28,10 +28,15 @@ const rowOf = (r) => (r ? {
   archivingStartedAt: r.archiving_started_at == null ? null : Number(r.archiving_started_at),
 } : null);
 
+const purgeRow = (r) => (r ? {
+  videoId: r.video_id, archiveAttempted: Number(r.archive_attempted) === 1, r2Key: r.r2_key ?? null, r2UploadId: r.r2_upload_id ?? null, driveFileId: r.drive_file_id ?? null,
+  wasArchiving: Number(r.was_archiving) === 1, createdAt: Number(r.created_at),
+} : null);
+
 // setStatus の extra で更新してよい列(キー → 列名)。
 const EXTRA_COLS = {
   r2UploadId: 'r2_upload_id', driveFileId: 'drive_file_id', storage: 'storage',
-  archivedAt: 'archived_at', r2DeletedAt: 'r2_deleted_at', sizeBytes: 'size_bytes', archivingStartedAt: 'archiving_started_at',
+  archivedAt: 'archived_at', r2DeletedAt: 'r2_deleted_at', sizeBytes: 'size_bytes', archivingStartedAt: 'archiving_started_at', archiveAttempted: 'archive_attempted',
 };
 
 export function createVideosRepo({ db }) {
@@ -51,6 +56,40 @@ export function createVideosRepo({ db }) {
       target_source = ?, filmed_from_session_id = ? WHERE id = ?`),
     restart: db.prepare("UPDATE videos SET r2_upload_id = ?, size_bytes = ?, duration_s = ? WHERE id = ? AND status = 'uploading'"),
     setOffset: db.prepare('UPDATE videos SET offset_ms = ? WHERE id = ?'),
+    purgeInsert: db.prepare(`INSERT INTO video_purges (video_id, r2_key, r2_upload_id, drive_file_id, was_archiving, archive_attempted, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`),
+    purgeUpsert: db.prepare(`INSERT INTO video_purges (video_id, r2_key, r2_upload_id, drive_file_id, was_archiving, archive_attempted, created_at)
+      VALUES (?, ?, ?, NULL, 0, 0, ?) ON CONFLICT(video_id) DO UPDATE SET r2_key = excluded.r2_key, r2_upload_id = excluded.r2_upload_id`),
+    del: db.prepare('DELETE FROM videos WHERE id = ?'),
+    byUploader: db.prepare('SELECT * FROM videos WHERE uploader_user_id = ?'),
+    detach: db.prepare("UPDATE videos SET uploader_user_id = 'deleted-' || id WHERE id = ?"),
+    purges: db.prepare('SELECT * FROM video_purges ORDER BY created_at, video_id'),
+    purgeGet: db.prepare('SELECT * FROM video_purges WHERE video_id = ?'),
+    purgeDel: db.prepare('DELETE FROM video_purges WHERE video_id = ?'),
+  };
+
+  // 動画の行を消して、同じ文の中で削除待ちの行を入れる(呼び出し側がトランザクションの中で呼ぶ)。
+  // R2 の実体が消え済み(r2_deleted_at)なら r2_key は載せない。
+  function purgeAndDelete(r, nowMs) {
+    q.purgeInsert.run(
+      r.id, r.r2_deleted_at == null ? (r.r2_key ?? null) : null, r.status === 'uploading' ? (r.r2_upload_id ?? null) : null,
+      r.drive_file_id ?? null, r.status === 'archiving' ? 1 : 0,
+      Number(r.archive_attempted) === 1 || r.status === 'archiving' || r.status === 'archived' ? 1 : 0, nowMs,
+    );
+    q.del.run(r.id);
+  }
+  // 入れ子可の小さなトランザクション(accountsRepo.withTx と同じ。既に BEGIN 済みなら SAVEPOINT)。
+  const tx = (fn) => {
+    const nested = db.isTransaction === true;
+    db.exec(nested ? 'SAVEPOINT vid_tx' : 'BEGIN');
+    try {
+      const out = fn();
+      db.exec(nested ? 'RELEASE vid_tx' : 'COMMIT');
+      return out;
+    } catch (e) {
+      try { if (nested) db.exec('ROLLBACK TO vid_tx; RELEASE vid_tx'); else if (db.isTransaction) db.exec('ROLLBACK'); } catch { /* 元の例外を優先 */ }
+      throw e;
+    }
   };
 
   function update(id, from, to, extra, startedAt) {
@@ -103,10 +142,36 @@ export function createVideosRepo({ db }) {
       return Number(q.restart.run(r2UploadId, sizeBytes, durationS, id).changes) > 0;
     },
 
+    // 行が無ければ null(消された)。
     setOffset(id, offsetMs) {
       q.setOffset.run(offsetMs, id);
       return this.get(id);
     },
+
+    // 削除: 削除待ち(video_purges)の行と動画の行の削除を 1 トランザクションで。無ければ false。
+    deleteWithPurge: (id, nowMs) => tx(() => {
+      const r = q.get.get(id);
+      if (!r) return false;
+      purgeAndDelete(r, nowMs);
+      return true;
+    }),
+
+    // 退会: その人の uploading/failed は削除(削除待ちへ)、それ以外は残して投稿者を外す('deleted-<動画id>'。UNIQUE があるので動画ごと)。
+    // トランザクションは張らない(呼び出し側 deleteMe の中で呼ぶ)。
+    releaseUploader(userId, nowMs) {
+      for (const r of q.byUploader.all(userId)) {
+        if (r.status === 'uploading' || r.status === 'failed') purgeAndDelete(r, nowMs);
+        else q.detach.run(r.id);
+      }
+    },
+
+    // 動画の行が無いまま R2 に実体ができたとき(開始の競合)に、後始末を忘れないよう削除待ちへ入れる。既にあれば upload id を更新。
+    addPurge: ({ videoId, r2Key = null, r2UploadId = null, nowMs }) => { q.purgeUpsert.run(videoId, r2Key, r2UploadId, nowMs); },
+
+    // 削除待ちの行(camelCase)。
+    listPurges: () => q.purges.all().map(purgeRow),
+    getPurge: (id) => purgeRow(q.purgeGet.get(id)),
+    removePurge: (id) => { q.purgeDel.run(id); },
 
     // 録画時刻の昇順。
     listByDay: (orgId, date) => q.byDay.all(orgId, date).map(rowOf),

@@ -7,11 +7,14 @@ const MIN_SCORED_SECONDS = 10;
 
 const overlapMs = (s, a, b) => Math.max(0, Math.min(s.endedMs, b) - Math.max(s.startedMs, a));
 
-// 動画の時間窓を撮った伴走艇の記録を選ぶ。撮影者本人の記録が窓を覆うならそれ、無ければ重なりが最大のもの(同じなら先頭)。
-export function pickSafetySession({ clipStartMs, clipEndMs, uploaderUserId, safetySessions }) {
-  const own = safetySessions.find((s) => s.ownerUserId === uploaderUserId
-    && s.startedMs <= clipStartMs && s.endedMs >= clipEndMs);
+// 動画の時間窓を撮った伴走艇の記録を選ぶ。撮影者本人の記録が窓を覆うならそれ、次に今の記録(currentSessionId)が窓を覆うならそれ
+// (退会で撮影者が外れた動画の判定を変えない)、無ければ重なりが最大のもの(同じなら先頭)。
+export function pickSafetySession({ clipStartMs, clipEndMs, uploaderUserId, safetySessions, currentSessionId = null }) {
+  const covers = (s) => s.startedMs <= clipStartMs && s.endedMs >= clipEndMs;
+  const own = safetySessions.find((s) => s.ownerUserId === uploaderUserId && covers(s));
   if (own) return own.id;
+  const current = safetySessions.find((s) => s.id === currentSessionId && covers(s));
+  if (current) return current.id;
   let best = null; let bestOverlap = 0;
   for (const s of safetySessions) {
     const o = overlapMs(s, clipStartMs, clipEndMs);

@@ -17,11 +17,11 @@ export function createR2Client({ accountId, bucket, accessKeyId, secretAccessKey
     return `https://${host}${path}${query}`;
   };
 
-  async function send(method, key, query, body, extraHeaders = {}) {
+  async function send(method, key, query, body, extraHeaders = {}, signal) {
     const payloadHash = body == null ? EMPTY_SHA : createHash('sha256').update(body, 'utf8').digest('hex');
     const url = urlOf(key, query);
     const headers = signRequest({ method, url, headers: extraHeaders, payloadHash, ...base, now: new Date(now()) });
-    const res = await doFetch(url, { method, headers, ...(body == null ? {} : { body }) });
+    const res = await doFetch(url, { method, headers, ...(body == null ? {} : { body }), ...(signal ? { signal } : {}) });
     return res;
   }
   // 失敗(2xx 以外、または 200 でも本文が <Error>)は例外。本文の断片はログに出さないよう、ステータスだけ載せる。
@@ -65,8 +65,8 @@ export function createR2Client({ accountId, bucket, accessKeyId, secretAccessKey
     },
 
     // 進行中のマルチパートを捨てる。もう無い(NoSuchUpload)のは成功扱い。
-    async abortMultipart(key, uploadId) {
-      try { await ok(await send('DELETE', key, `?uploadId=${encodeURIComponent(uploadId)}`), 'abortMultipart'); } catch (e) {
+    async abortMultipart(key, uploadId, { signal } = {}) {
+      try { await ok(await send('DELETE', key, `?uploadId=${encodeURIComponent(uploadId)}`, null, {}, signal), 'abortMultipart'); } catch (e) {
         if (e?.code !== 'NoSuchUpload') throw e;
       }
     },
@@ -97,8 +97,8 @@ export function createR2Client({ accountId, bucket, accessKeyId, secretAccessKey
       return { size: Number(res.headers.get('content-length')) };
     },
 
-    async del(key) {
-      const res = await send('DELETE', key, '');
+    async del(key, { signal } = {}) {
+      const res = await send('DELETE', key, '', null, {}, signal);
       if (!res.ok && res.status !== 404) throw new Error(`R2 delete failed: ${res.status}`);
     },
   };
