@@ -25,12 +25,13 @@ const rowOf = (r) => (r ? {
   createdAt: r.created_at == null ? null : Number(r.created_at),
   archivedAt: r.archived_at == null ? null : Number(r.archived_at),
   r2DeletedAt: r.r2_deleted_at == null ? null : Number(r.r2_deleted_at),
+  archivingStartedAt: r.archiving_started_at == null ? null : Number(r.archiving_started_at),
 } : null);
 
 // setStatus の extra で更新してよい列(キー → 列名)。
 const EXTRA_COLS = {
   r2UploadId: 'r2_upload_id', driveFileId: 'drive_file_id', storage: 'storage',
-  archivedAt: 'archived_at', r2DeletedAt: 'r2_deleted_at', sizeBytes: 'size_bytes',
+  archivedAt: 'archived_at', r2DeletedAt: 'r2_deleted_at', sizeBytes: 'size_bytes', archivingStartedAt: 'archiving_started_at',
 };
 
 export function createVideosRepo({ db }) {
@@ -38,7 +39,9 @@ export function createVideosRepo({ db }) {
     get: db.prepare('SELECT * FROM videos WHERE id = ?'),
     dup: db.prepare('SELECT * FROM videos WHERE org_id = ? AND uploader_user_id = ? AND original_name = ? AND recorded_at = ?'),
     byDay: db.prepare('SELECT * FROM videos WHERE org_id = ? AND practice_date = ? ORDER BY recorded_at, id'),
-    archivable: db.prepare("SELECT * FROM videos WHERE status = 'ready' AND created_at <= ? ORDER BY created_at, id"),
+    archivable: db.prepare(`SELECT * FROM videos WHERE (status = 'ready' AND created_at <= ?)
+      OR (status = 'archiving' AND archiving_started_at IS NOT NULL AND archiving_started_at <= ?) ORDER BY created_at, id`),
+    reclaim: db.prepare("UPDATE videos SET archiving_started_at = ? WHERE id = ? AND status = 'archiving' AND archiving_started_at = ?"),
     insert: db.prepare(`INSERT INTO videos
       (id, org_id, practice_date, uploader_user_id, original_name, recorded_at, duration_s, size_bytes, offset_ms, storage,
        r2_key, r2_upload_id, drive_file_id, status, visibility, filmed_from_session_id, target_session_id,
@@ -68,6 +71,8 @@ export function createVideosRepo({ db }) {
     setStatus(id, from, to, extra = {}) {
       const sets = ['status = ?'];
       const args = [to];
+      // archiving を出るときは確保時刻を消す(to が archiving で明示されたときはその値)。
+      if (from === 'archiving' && to !== 'archiving') sets.push('archiving_started_at = NULL');
       for (const [k, col] of Object.entries(EXTRA_COLS)) {
         if (extra[k] !== undefined) { sets.push(`${col} = ?`); args.push(extra[k]); }
       }
@@ -88,7 +93,10 @@ export function createVideosRepo({ db }) {
     // 録画時刻の昇順。
     listByDay: (orgId, date) => q.byDay.all(orgId, date).map(rowOf),
 
-    // ready で、作成から ageMs 以上たった動画(アーカイブ対象)。
-    listArchivable: (nowMs, ageMs) => q.archivable.all(nowMs - ageMs).map(rowOf),
+    // アーカイブ対象: ready で作成から ageMs 以上たった動画、と、archiving のまま staleMs 以上止まった動画(中断の拾い直し)。
+    listArchivable: (nowMs, ageMs, staleMs) => q.archivable.all(nowMs - ageMs, nowMs - (staleMs ?? Infinity)).map(rowOf),
+
+    // 止まった archiving 行の確保し直し(compare-and-set: 確保時刻が oldStartedAt のときだけ)。取れたら true。
+    reclaimArchiving: (id, oldStartedAt, newStartedAt) => Number(q.reclaim.run(newStartedAt, id, oldStartedAt).changes) > 0,
   };
 }

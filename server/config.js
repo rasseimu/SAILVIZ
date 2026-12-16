@@ -34,6 +34,7 @@ export function resolveVideoConfig(env = process.env) {
     targetMarginM: 15,
     targetMaxM: 300,
     archiveAfterMs: 3 * 3600_000,
+    archiveStaleMs: 7_200_000,
     putExpiresS: 43_200,
     getExpiresS: 7_200,
   };

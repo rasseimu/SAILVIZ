@@ -8,7 +8,7 @@ const skip = major >= 24 ? undefined : 'node:sqlite(Node >=24)が要る';
 const MIG_DIR = fileURLToPath(new URL('../server/db/migrations/', import.meta.url));
 const MiB = 1024 * 1024;
 const HOUR = 3600_000;
-const cfg = { archiveAfterMs: 3 * HOUR };
+const cfg = { archiveAfterMs: 3 * HOUR, archiveStaleMs: 2 * HOUR };
 const NOW = 100 * HOUR;
 
 async function mk() {
@@ -64,7 +64,7 @@ test('success: archived, R2 deleted, drive_file_id saved', { skip }, async () =>
   add(videos);
   const r2 = fakeR2({ size: 100 }); const drive = fakeDrive();
   const out = await runArchive({ videos, r2, drive, cfg, now: () => NOW, orgSlug });
-  assert.deepEqual(out, { archived: ['v1'], failed: [], skipped: [], r2DeleteFailed: [] });
+  assert.deepEqual(out, { archived: ['v1'], failed: [], skipped: [], reclaimed: [], r2DeleteFailed: [] });
   const v = videos.get('v1');
   assert.equal(v.status, 'archived'); assert.equal(v.storage, 'drive'); assert.equal(v.driveFileId, 'F1');
   assert.equal(v.archivedAt, NOW); assert.equal(v.r2DeletedAt, NOW);
@@ -99,7 +99,7 @@ test('video newer than 3 h skipped', { skip }, async () => {
   add(videos, { createdAt: NOW - 2 * HOUR });
   const drive = fakeDrive();
   const out = await runArchive({ videos, r2: fakeR2({ size: 100 }), drive, cfg, now: () => NOW, orgSlug });
-  assert.deepEqual(out, { archived: [], failed: [], skipped: [], r2DeleteFailed: [] });
+  assert.deepEqual(out, { archived: [], failed: [], skipped: [], reclaimed: [], r2DeleteFailed: [] });
   assert.equal(drive.starts, 0); assert.equal(videos.get('v1').status, 'ready');
 });
 
@@ -130,4 +130,46 @@ test('r2.del failure after archiving is reported, row stays archived', { skip },
   const out = await runArchive({ videos, r2: fakeR2({ size: 100, delFails: true }), drive: fakeDrive(), cfg, now: () => NOW, orgSlug });
   assert.deepEqual(out.archived, ['v1']); assert.deepEqual(out.r2DeleteFailed, ['v1']);
   assert.equal(videos.get('v1').status, 'archived'); assert.equal(videos.get('v1').r2DeletedAt, null);
+});
+
+const stuck = (videos, ageMs) => {
+  add(videos, { status: 'archiving' });
+  videos.setStatus('v1', 'archiving', 'archiving', { archivingStartedAt: NOW - ageMs });
+};
+
+test('stale archiving row (3 h old) is reclaimed and archived', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  stuck(videos, 3 * HOUR);
+  const r2 = fakeR2({ size: 100 }); const drive = fakeDrive();
+  const out = await runArchive({ videos, r2, drive, cfg, now: () => NOW, orgSlug });
+  assert.deepEqual(out.archived, ['v1']); assert.deepEqual(out.reclaimed, ['v1']);
+  assert.equal(videos.get('v1').status, 'archived'); assert.equal(videos.get('v1').archivingStartedAt, null);
+  assert.deepEqual(r2.deleted, ['videos/o_a/2026-10-26/v1.mp4']);
+});
+
+test('fresh archiving row (10 min old) is left alone', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  stuck(videos, 10 * 60_000);
+  const drive = fakeDrive();
+  const out = await runArchive({ videos, r2: fakeR2({ size: 100 }), drive, cfg, now: () => NOW, orgSlug });
+  assert.deepEqual(out.archived, []); assert.deepEqual(out.reclaimed, []);
+  assert.equal(drive.starts, 0); assert.equal(videos.get('v1').status, 'archiving');
+});
+
+test('two concurrent runs on one stale row upload it once', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  stuck(videos, 3 * HOUR);
+  const drive = fakeDrive();
+  const args = { videos, r2: fakeR2({ size: 100 }), drive, cfg, now: () => NOW, orgSlug };
+  const [a, b] = await Promise.all([runArchive(args), runArchive(args)]);
+  assert.equal(drive.starts, 1);
+  assert.equal(a.archived.length + b.archived.length, 1);
+});
+
+test('failure on a reclaimed row returns it to ready', { skip }, async () => {
+  const { videos, runArchive } = await mk();
+  stuck(videos, 3 * HOUR);
+  const out = await runArchive({ videos, r2: fakeR2({ size: 100 }), drive: fakeDrive({ failAt: 0 }), cfg, now: () => NOW, orgSlug });
+  assert.equal(out.failed.length, 1);
+  assert.equal(videos.get('v1').status, 'ready'); assert.equal(videos.get('v1').archivingStartedAt, null);
 });

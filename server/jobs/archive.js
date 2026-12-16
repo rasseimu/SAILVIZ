@@ -39,10 +39,15 @@ async function transfer({ video, r2, drive, orgSlug }) {
 }
 
 export async function runArchive({ videos, r2, drive, cfg, now, orgSlug }) {
-  const out = { archived: [], failed: [], skipped: [], r2DeleteFailed: [] };
-  for (const video of videos.listArchivable(now(), cfg.archiveAfterMs)) {
-    // 取り合い: 先に ready→archiving にできた 1 つだけが進む。
-    if (!videos.setStatus(video.id, 'ready', 'archiving')) { out.skipped.push(video.id); continue; }
+  const out = { archived: [], failed: [], skipped: [], reclaimed: [], r2DeleteFailed: [] };
+  for (const video of videos.listArchivable(now(), cfg.archiveAfterMs, cfg.archiveStaleMs)) {
+    // 取り合い: 先に確保できた 1 つだけが進む。止まった archiving 行は確保時刻の compare-and-set で拾い直す。
+    const stale = video.status === 'archiving';
+    const claimed = stale
+      ? videos.reclaimArchiving(video.id, video.archivingStartedAt, now())
+      : videos.setStatus(video.id, 'ready', 'archiving', { archivingStartedAt: now() });
+    if (!claimed) { out.skipped.push(video.id); continue; }
+    if (stale) out.reclaimed.push(video.id);
     let fileId;
     try {
       fileId = await transfer({ video, r2, drive, orgSlug });
@@ -60,5 +65,6 @@ export async function runArchive({ videos, r2, drive, cfg, now, orgSlug }) {
       out.r2DeleteFailed.push(video.id); // 行は archived のまま。R2 の 7 日ライフサイクルが後始末する。
     }
   }
+  console.log(`[archive] archived=${out.archived.length} failed=${out.failed.length} reclaimed=${out.reclaimed.length} skipped=${out.skipped.length} r2DeleteFailed=${out.r2DeleteFailed.length}`);
   return out;
 }

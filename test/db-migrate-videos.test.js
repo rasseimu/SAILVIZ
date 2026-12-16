@@ -33,14 +33,14 @@ test('010 は videos を作り、既存の rec_sessions を role=sailing に埋�
   assert.ok(all.find((m) => m.version === 10), '010 がある');
   migrate(db, all.filter((m) => m.version < 10), 1);
   db.prepare("INSERT INTO rec_sessions (id, owner_user_id, kind, boat_no, started_ms, status, visibility, created_at) VALUES ('s1', 'u1', 'practice', '1', 1, 'receiving', 'org', 1)").run();
-  assert.equal(migrate(db, all, 2), 1);
+  assert.equal(migrate(db, all.filter((m) => m.version <= 10), 2), 1);
   assert.equal(db.prepare("SELECT role FROM rec_sessions WHERE id = 's1'").get().role, 'sailing');
   assert.deepEqual(db.prepare('PRAGMA table_info(videos)').all().map((c) => c.name), COLS);
   const idx = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='videos' AND name LIKE 'idx_%' ORDER BY name").all().map((r) => r.name);
   assert.equal(idx.length, 2);
   ins(db, row());
   assert.throws(() => ins(db, row({ id: 'v2' })), /UNIQUE/i, '同じ 4 つ組は入らない');
-  assert.equal(migrate(db, all, 3), 0);
+  assert.equal(migrate(db, all.filter((m) => m.version <= 10), 3), 0);
   db.close();
 });
 
@@ -53,5 +53,14 @@ test('010 の CHECK: role と status', { skip: skipMsg }, () => {
   assert.throws(() => sess('b', 'motorboat'), /constraint|CHECK/i);
   ins(db, row({ id: 'ok1', status: 'archiving' }));
   assert.throws(() => ins(db, row({ id: 'bad', original_name: 'x', status: 'done' })), /constraint|CHECK/i);
+  db.close();
+});
+
+test('011 は videos に archiving_started_at を足す', { skip: skipMsg }, () => {
+  const db = openDb(':memory:');
+  const all = loadMigrations(MIG_DIR);
+  migrate(db, all.filter((m) => m.version <= 10), 1);
+  assert.equal(migrate(db, all, 2), 1);
+  assert.ok(db.prepare('PRAGMA table_info(videos)').all().some((c) => c.name === 'archiving_started_at'));
   db.close();
 });

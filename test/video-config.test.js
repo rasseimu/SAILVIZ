@@ -9,7 +9,7 @@ const DRIVE = { GDRIVE_CLIENT_ID: 'c', GDRIVE_CLIENT_SECRET: 'cs', GDRIVE_REFRES
 test('未設定なら r2・drive・jobToken は null、しきい値は既定', () => {
   assert.deepEqual(resolveVideoConfig({}), {
     r2: null, drive: null, jobToken: null,
-    targetRatio: 1.5, targetMarginM: 15, targetMaxM: 300, archiveAfterMs: 10_800_000, putExpiresS: 43_200, getExpiresS: 7_200,
+    targetRatio: 1.5, targetMarginM: 15, targetMaxM: 300, archiveAfterMs: 10_800_000, archiveStaleMs: 7_200_000, putExpiresS: 43_200, getExpiresS: 7_200,
   });
 });
 

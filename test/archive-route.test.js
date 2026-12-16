@@ -42,6 +42,6 @@ test('200 with summary when authorized', { skip }, async () => withToken(async (
   try {
     const r = await h.call('POST', '/api/jobs/archive', 'job-secret');
     assert.equal(r.status, 200);
-    assert.deepEqual(await r.json(), { archived: [], failed: [], skipped: [], r2DeleteFailed: [] });
+    assert.deepEqual(await r.json(), { archived: [], failed: [], skipped: [], reclaimed: [], r2DeleteFailed: [] });
   } finally { await h.close?.(); }
 }));

@@ -6,9 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       base_url:
-        description: 'Server base URL (staging: https://sailviz-sit-staging.fly.dev)'
+        description: 'Target server'
+        type: choice
         required: false
         default: https://sailviz-sit.fly.dev
+        options:
+          - https://sailviz-sit.fly.dev
+          - https://sailviz-sit-staging.fly.dev
 jobs:
   archive:
     runs-on: ubuntu-latest
