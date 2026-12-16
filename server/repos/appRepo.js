@@ -57,9 +57,9 @@ export function createAppRepo({ db }) {
         }
       } else {
         const pos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM reflections WHERE practice_day_id = ?').get(day.id).p;
-        db.prepare(`INSERT INTO reflections (id, practice_day_id, position, author_user_id, legacy_author_name, session_id, voice_id, visibility, body, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`)
-          .run(`${day.id}_r_${randomBytes(4).toString('hex')}`, day.id, pos, userId, legacyAuthorName, sessionId, visibility, json, now, now);
+        db.prepare(`INSERT INTO reflections (id, created_by_user_id, practice_day_id, position, author_user_id, legacy_author_name, session_id, voice_id, visibility, body, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`)
+          .run(`${day.id}_r_${randomBytes(4).toString('hex')}`, userId, day.id, pos, userId, legacyAuthorName, sessionId, visibility, json, now, now);
       }
       bumpDay(day.id, now);
       return { ok: true, practiceDayId: day.id };
@@ -71,11 +71,13 @@ export function createAppRepo({ db }) {
       .all(userId, limit).map(reflectionJson);
   }
 
+  // 消せたら true、無ければ false。自分に結び付いていても自分が作ったのではない旧データだけなら 'forbidden'。
   function deleteMyReflection(reflId, userId, now) {
     return tx(() => {
       const rows = findReflectionRows(reflId);
-      const mine = rows.filter((r) => r.author_user_id === userId);
-      if (!mine.length) return false;
+      const linked = rows.filter((r) => r.author_user_id === userId);
+      const mine = linked.filter((r) => r.created_by_user_id === userId);
+      if (!mine.length) return linked.length ? 'forbidden' : false;
       for (const r of mine) {
         db.prepare('DELETE FROM reflections WHERE id = ?').run(r.id);
         bumpDay(r.practice_day_id, now);
@@ -165,7 +167,9 @@ export function createAppRepo({ db }) {
       const json = JSON.stringify(milestones);
       const row = db.prepare('SELECT id FROM roadmaps WHERE user_id = ?').get(userId);
       if (row) {
-        db.prepare('UPDATE roadmaps SET goal = ?, milestones = ?, updated_at = ? WHERE id = ?').run(goal, json, now, row.id);
+        // 旧データから結び付いた行も、本人が書き換えたら本人のもの(退会で消す)。id をアプリの形にして見分ける(db/eraseUserData.js)。
+        const id = /^rm_[0-9a-f]{12}$/.test(row.id) ? row.id : `rm_${randomBytes(6).toString('hex')}`;
+        db.prepare('UPDATE roadmaps SET id = ?, goal = ?, milestones = ?, updated_at = ? WHERE id = ?').run(id, goal, json, now, row.id);
       } else {
         db.prepare('INSERT INTO roadmaps (id, user_id, org_id, legacy_name, goal, milestones, extra, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)')
           .run(`rm_${randomBytes(6).toString('hex')}`, userId, orgId ?? null, legacyName, goal, json, now);

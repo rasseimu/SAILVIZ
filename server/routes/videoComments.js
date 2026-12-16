@@ -98,6 +98,7 @@ export function createVideoCommentsRoute({ repo, accounts, store, now = () => Da
 
     if (!canWritePracticeComment(subject, access)) { err(res, 403, 'forbidden', 'コメントを書く権限がありません'); return true; }
     const got = await readCommentBody(req, res); if (!got) return true;
+    if (subject.kind === 'user' && accounts.isGone(subject.userId)) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; } // 本文を待つ間に退会した
     const bad = validateNewPracticeComment(got.body);
     if (bad) { err(res, 422, 'invalid_input', bad); return true; }
     const b = got.body;
@@ -130,6 +131,7 @@ export function createVideoCommentsRoute({ repo, accounts, store, now = () => Da
 
     if (!canEditVideoComment(subject, c)) { err(res, 403, 'forbidden', 'コメントを書き換える権限がありません'); return true; }
     const got = await readCommentBody(req, res); if (!got) return true;
+    if (subject.kind === 'user' && accounts.isGone(subject.userId)) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; } // 本文を待つ間に退会した
     const b = got.body;
     const bad = b && typeof b === 'object' && !Array.isArray(b) ? validateCommentText(b.text) : '本文は { text } です';
     if (bad) { err(res, 422, 'invalid_input', bad); return true; }

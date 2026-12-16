@@ -16,6 +16,7 @@ export function createStore(api) {
     readProjectVideos: (id) => api.apiGetProjectVideos(id),
     appendProjectVideos: (id, videos) => api.apiAppendProjectVideos(id, videos),
     readProgress: () => api.apiGetOverlay('progress'),
+    progressViewer: () => api.progressViewerId(),
     writeProgress: (obj) => api.apiPutOverlay('progress', obj),
     readRoadmap: () => api.apiGetOverlay('roadmap'),
     writeRoadmap: (obj) => api.apiPutOverlay('roadmap', obj),

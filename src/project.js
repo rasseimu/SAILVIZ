@@ -89,6 +89,8 @@ export function deserializeProject(obj) {
       ...(validateVideoTarget(v.target) === null ? { target: { sessionId: v.target.sessionId, source: 'manual' } } : {}),
     })),
     reflections: arr(obj.reflections),
+    // 見えるが自分では消せない反省の ID(サーバが付ける。保存には含めない)。
+    lockedReflections: arr(obj._lockedReflections).map(String),
     practiceDate: typeof obj.practiceDate === 'number' ? obj.practiceDate : null,
     basemap: deserializeBasemap(obj.basemap),
     daySummary: isDaySummaryShape(obj.daySummary) ? obj.daySummary : null,

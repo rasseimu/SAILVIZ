@@ -190,7 +190,10 @@ export async function apiGetOverlay(name) {
   const path = `/api/overlays/${name}`;
   const res = await request(path);
   if (!res.ok) throw new Error(`GET ${path} → ${res.status}`);
-  if (name === 'progress') progressReadAt = res.headers?.get?.('x-sailviz-read-at') || null;
+  if (name === 'progress') {
+    progressReadAt = res.headers?.get?.('x-sailviz-read-at') || null;
+    progressViewer = res.headers?.get?.('x-sailviz-viewer') || null;
+  }
   return res.json();
 }
 export async function apiPutOverlay(name, obj) {
@@ -225,6 +228,10 @@ export async function apiMe() {
   if (!res.ok) return null;
   return res.json();
 }
+
+// 進捗を読んだアカウントの ID。共有ログインは '-'(自分のコメントが分からない)、判定をしないサーバ(ファイル版)は null。
+let progressViewer = null;
+export const progressViewerId = () => progressViewer;
 
 // ===== 閲覧ログイン(データ閲覧ゲート) =====
 export async function apiSession() {

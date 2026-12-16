@@ -124,6 +124,12 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
       err(res, 401, 'unauthorized', 'ログインが必要です');
       return false;
     };
+    // 本文を待つ間に退会していたら 401 を送って true(消したデータを書き戻さない)。
+    const goneNow = () => {
+      if (!accounts.isGone(me.userId)) return false;
+      err(res, 401, 'unauthorized', 'ログインが必要です');
+      return true;
+    };
     // 所有者のセッションだけを返す。それ以外は 404 を送って null。
     const ownSession = (id) => {
       const s = sessions.get(id);
@@ -142,6 +148,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         if (!needUser()) return true;
         let b;
         try { b = await readJson(); } catch { err(res, 422, 'invalid_input', 'JSON を読めません'); return true; }
+        if (goneNow()) return true;
         const role = b.role ?? 'sailing';
         // safety(伴走艇)は艇番・乗員なしで登録できる(boatNo '' ・crew [])。sailing はこれまで通り必須。
         const safety = role === 'safety';
@@ -197,6 +204,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         if (!Number.isSafeInteger(seq) || seq > 100_000) { err(res, 422, 'invalid_input', 'seq が正しくありません'); return true; }
         let buf;
         try { buf = await readRaw(req, MAX_CHUNK); } catch { err(res, 413, 'too_large', 'チャンクが大きすぎます'); return true; }
+        if (goneNow()) return true;
         const hash = createHash('sha256').update(buf).digest('hex');
         const claimed = String(req.headers['x-chunk-sha256'] ?? '').trim().toLowerCase();
         if (claimed && claimed !== hash) { err(res, 422, 'hash_mismatch', 'X-Chunk-Sha256 が本文と一致しません'); return true; }
@@ -219,6 +227,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         const s = ownSession(decodeURIComponent(finM[1])); if (!s) return true;
         let b;
         try { b = await readJson(); } catch { err(res, 422, 'invalid_input', 'JSON を読めません'); return true; }
+        if (goneNow()) return true;
         if (!Number.isSafeInteger(b.chunkCount) || !Number.isFinite(b.endedMs)) {
           err(res, 422, 'invalid_input', 'endedMs と chunkCount が必要です'); return true;
         }
@@ -257,6 +266,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         const s = ownSession(decodeURIComponent(oneM[1])); if (!s) return true;
         let b;
         try { b = await readJson(); } catch { err(res, 422, 'invalid_input', 'JSON を読めません'); return true; }
+        if (goneNow()) return true;
         const patch = {};
         if (b.boatNo !== undefined) {
           patch.boatNo = normalizeBoatNo(b.boatNo);
@@ -292,6 +302,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
       if (oneM && method === 'DELETE') {
         if (!needUser()) return true;
         const s = ownSession(decodeURIComponent(oneM[1])); if (!s) return true;
+        if (s.created_by_user_id !== me.userId) { err(res, 403, 'forbidden', '以前のデータから引き継いだ記録は削除できません'); return true; }
         const dateBefore = sessions.practiceDateOf(s.id);
         sessions.remove(s.id, now());
         retarget(s, [dateBefore]);

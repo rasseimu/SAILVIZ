@@ -111,15 +111,25 @@ test('(3) PUT で管理する反省は、見えて書ける行だけ', () => {
   assert.equal(managedReflectionPredicate(W, 'o_other')({ id: 'a', visibility: 'org', ownerId: null }), false);
 });
 
-test('(3) DELETE: 中身が全部書けるときだけ。見えない項目が混じる器は消さない', () => {
+test('(3) DELETE: 中身を全部本人が作った器だけ。ほかの人・作者不明・瞬間コメントが混じる器、共有ログインは消せない', () => {
+  const by = { createdBy: MEMBER.userId };
+  const own = { orgId: ORG, tracks: [trk('org', by)], reflections: [rfl('r0', 'org', by)] };
+  assert.equal(canDeleteDay(MEMBER, own), true);
+  assert.equal(canDeleteDay(W, own), false, '共有ログイン');
+  assert.equal(canDeleteDay(OUTSIDER, own), false);
+  assert.equal(canDeleteDay(MEMBER, { ...own, commentAuthors: [MEMBER.userId] }), true);
+  assert.equal(canDeleteDay(MEMBER, { ...own, commentAuthors: ['u_other'] }), false);
+  assert.equal(canDeleteDay(MEMBER, { ...own, reflections: [...own.reflections, rfl('r1', 'org', { createdBy: 'u_other' })] }), false);
+  assert.equal(canDeleteDay(MEMBER, { ...own, reflections: [rfl('r1', 'org', { ownerId: MEMBER.userId })] }), false, '名前で結び付いただけ');
+  assert.equal(canDeleteDay(MEMBER, { orgId: ORG, tracks: [], reflections: [], createdBy: MEMBER.userId }), true);
   const ok = { orgId: ORG, tracks: [trk('org')], reflections: [rfl('r0', 'org')] };
   const hidden = { orgId: ORG, tracks: [trk('org')], reflections: [rfl('r0', 'org'), rfl('r1', 'private')] };
-  assert.equal(canDeleteDay(W, ok), true);
+  assert.equal(canDeleteDay(W, ok), false);
   assert.equal(canDeleteDay(W, hidden), false);
-  assert.equal(canDeleteDay(W, { orgId: ORG, tracks: [], reflections: [] }), true);
+  assert.equal(canDeleteDay(W, { orgId: ORG, tracks: [], reflections: [] }), false);
   assert.equal(canDeleteDay(W, { orgId: 'o_other', tracks: [], reflections: [] }), false);
   assert.equal(canDeleteDay(R, ok), false);
-  assert.equal(canDeleteDay(MEMBER, ok), true);
+  assert.equal(canDeleteDay(MEMBER, ok), false);
   assert.equal(canDeleteDay(OUTSIDER, ok), false);
   assert.equal(canDeleteDay(W, null), false);
 });
@@ -216,14 +226,14 @@ test('(e) roadmap 読み取り: 組織メンバーだけ。他組織・組織な
   assert.deepEqual(Object.keys(filterRoadmapRead(anonymous(), RM, RM_ACCESS)), []);
 });
 
-test('(4) roadmap 書き込み: 見えない行は元のまま、新しい名前は追加、incoming に無い自組織の行は消える', () => {
+test('(4) roadmap 書き込み: 見えない行は元のまま、新しい名前は追加、incoming に無い行も残る', () => {
   const out = mergeRoadmapWrite(W, RM, { A: { goal: 'a2' }, C: { goal: '乗っ取り' }, N: { goal: 'new' } }, RM_ACCESS);
   assert.equal(out.A.goal, 'a2');
   assert.equal(out.C.goal, 'c');
   assert.equal(out.D.goal, 'd');
   assert.equal(out.E.goal, 'e');
   assert.equal(out.N.goal, 'new');
-  assert.equal('B' in out, false, '自組織の B は incoming に無いので消える (従来の全置き換え。紐付け済みは DB 側で残る)');
+  assert.deepEqual(out.B, RM.B, '人のロードマップごとは消さない');
 });
 
 test('(4) roadmap 書き込み: トークンの無い共有ログイン・組織未設定は何も変えない', () => {
@@ -266,9 +276,11 @@ test('canPutDay / canDeleteDay: user は表示中の組織の器だけ', () => {
   assert.equal(canPutDay(XA, dayA), true);
   assert.equal(canPutDay(XA, dayB), false, '所属していても表示中でない組織は書かない');
   assert.equal(canPutDay(FORBIDDEN, null), false);
-  assert.equal(canDeleteDay(XA, dayA), true, '作成者でなくても表示中の組織なら消せる');
+  assert.equal(canDeleteDay(XA, dayA), false, '作った人でなければ消せない');
   assert.equal(canDeleteDay(XA, dayB), false);
-  assert.equal(canDeleteDay(XB, dayB), true);
+  const mineB = { orgId: OB, tracks: [], reflections: [rfl('r0', 'org', { createdBy: 'u_x' })] };
+  assert.equal(canDeleteDay(XB, mineB), true);
+  assert.equal(canDeleteDay(XA, mineB), false, '自分のものでも表示中でない組織なら消さない');
   assert.equal(canDeleteDay(XA, { ...dayA, reflections: [rfl('r0', 'private', { ownerId: 'u_y' })] }), false);
   assert.equal(managedReflectionPredicate(XA, OA)({ id: 'a', visibility: 'org', ownerId: null }), true);
   assert.equal(managedReflectionPredicate(XA, OB)({ id: 'a', visibility: 'org', ownerId: null }), false);
@@ -313,7 +325,7 @@ test('filterRoadmapRead / mergeRoadmapWrite: user は表示中の組織の行だ
   assert.deepEqual(Object.keys(filterRoadmapRead(XB, rm, access)), ['b1']);
   const out = mergeRoadmapWrite(XA, rm, { a1: { goal: 'x' }, b1: { goal: '乗っ取り' }, N: { goal: 'new' } }, access);
   assert.equal(out.a1.goal, 'x');
-  assert.equal('a2' in out, false, '表示中の組織の行は全置き換えで消える');
+  assert.deepEqual(out.a2, { goal: '2' }, '送らなくても残る');
   assert.equal(out.b1.goal, '3', '表示中でない組織の行は元のまま');
   assert.equal(out.N.goal, 'new');
   assert.deepEqual(mergeRoadmapWrite(FORBIDDEN, rm, { a1: { goal: 'x' }, N: { goal: 'n' } }, access), rm);

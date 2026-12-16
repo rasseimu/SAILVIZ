@@ -39,6 +39,7 @@ export function createMeRoute({ app, accounts, now = () => Date.now() }) {
         if (e.code === 'too_large') { err(res, 413, 'too_large', '本文が大きすぎます'); return true; }
         err(res, 422, 'invalid_input', 'JSON を読めません'); return true;
       }
+      if (accounts.isGone(me.userId)) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; } // 本文を待つ間に退会した
       if (!validRoadmap(b)) { err(res, 422, 'invalid_input', 'goal / milestones の形が正しくありません'); return true; }
       const orgId = me.activeOrgId ?? null;
       const legacyName = (orgId && orgMemberEntries(accounts, orgId).find((e) => e.userId === me.userId)?.legacyName)
@@ -67,6 +68,7 @@ export function createMeRoute({ app, accounts, now = () => Date.now() }) {
           if (e.code === 'too_large') { err(res, 413, 'too_large', '本文が大きすぎます'); return true; }
           err(res, 422, 'invalid_input', 'JSON を読めません'); return true;
         }
+        if (accounts.isGone(me.userId)) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; } // 本文を待つ間に退会した
         if (!isObj(b)) { err(res, 422, 'invalid_input', '本文がオブジェクトではありません'); return true; }
         if (!VIS.includes(b.visibility)) { err(res, 422, 'invalid_input', 'visibility が正しくありません'); return true; }
         const firstPointMs = practiceDateToMs(b.practice);
@@ -83,7 +85,9 @@ export function createMeRoute({ app, accounts, now = () => Date.now() }) {
         return true;
       }
       if (method === 'DELETE') {
-        if (!app.deleteMyReflection(reflId, me.userId, now())) { err(res, 404, 'not_found', '反省が見つかりません'); return true; }
+        const deleted = app.deleteMyReflection(reflId, me.userId, now());
+        if (deleted === 'forbidden') { err(res, 403, 'forbidden', '以前のデータから引き継いだ反省は削除できません'); return true; }
+        if (!deleted) { err(res, 404, 'not_found', '反省が見つかりません'); return true; }
         res.writeHead(204).end();
         return true;
       }
