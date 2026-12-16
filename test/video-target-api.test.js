@@ -65,3 +65,20 @@ test('target PATCH sets manual/high, null clears, and rejects a session from ano
     assert.equal((await t.call('PATCH', '/api/videos/vid_1/target', outsider.tok, { targetSessionId: null })).status, 404);
   } finally { await t.close(); }
 });
+
+test('deleting the target session retargets auto videos and leaves manual ones', { skip }, async () => {
+  const { t, a, org, hd } = await setup();
+  try {
+    const { s } = await t.recordFull(a, { visibility: 'org' }, hd, T0);
+    t.videos.create(vid(org, a, { id: 'vid_manual', targetSessionId: s.id, targetConfidence: 'high', targetSource: 'manual' }));
+    t.videos.create(vid(org, a, { id: 'vid_auto', originalName: 'IMG_0002.MOV', targetSessionId: s.id, targetConfidence: 'high' }));
+    const r = await t.call('DELETE', `/api/sessions/${s.id}`, a.tok, undefined, hd);
+    assert.equal(r.status, 204);
+    const auto = t.videos.get('vid_auto');
+    assert.equal(auto.targetSessionId, null);
+    assert.equal(auto.targetConfidence, 'none');
+    const manual = t.videos.get('vid_manual');
+    assert.equal(manual.targetSessionId, s.id);
+    assert.equal(manual.targetSource, 'manual');
+  } finally { await t.close(); }
+});
