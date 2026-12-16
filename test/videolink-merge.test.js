@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeVideos, normalizeVideoEntry, setVideoTarget, validateVideoTarget } from '../src/videolink.js';
+import { mergeVideos, normalizeVideoEntry, setVideoTarget, validateVideoTarget, keepManualTargets } from '../src/videolink.js';
 
 const up = (over = {}) => ({
   id: 'v1', originalName: 'IMG_1.MOV', recordedAt: 1000, endAt: 7000, durationS: 6, offsetMs: 500,
@@ -68,4 +68,23 @@ test('validateVideoTarget', () => {
   assert.ok(validateVideoTarget({ sessionId: 3, source: 'manual' }));
   assert.ok(validateVideoTarget({ sessionId: 's', source: 'auto' }));
   assert.ok(validateVideoTarget(null));
+});
+
+test('keepManualTargets: an incoming entry without target keeps the stored manual target', () => {
+  const stored = [
+    { id: 'vid0', name: 'a.mp4', t: 10, durationMs: 1, target: { sessionId: 's_z', source: 'manual' } },
+    { id: 'vid1', name: 'b.mp4', t: 20, durationMs: 1, target: { sessionId: null, source: 'manual' } },
+  ];
+  const incoming = [
+    { id: 'vid0', name: 'a.mp4', t: 10.2, durationMs: 1 },                                   // 旧クライアント: target を知らない
+    { id: 'vid1', name: 'b.mp4', t: 20, durationMs: 1, target: { sessionId: 's_y', source: 'manual' } }, // 明示の変更は通す
+    { id: 'vid2', name: 'c.mp4', t: 30, durationMs: 1 },
+  ];
+  const out = keepManualTargets(stored, incoming);
+  assert.deepEqual(out[0].target, { sessionId: 's_z', source: 'manual' });
+  assert.deepEqual(out[1].target, { sessionId: 's_y', source: 'manual' });
+  assert.equal('target' in out[2], false);
+  assert.equal('target' in incoming[0], false); // 入力は変えない
+  assert.equal(keepManualTargets(stored, undefined), undefined);
+  assert.deepEqual(keepManualTargets(undefined, incoming), incoming);
 });

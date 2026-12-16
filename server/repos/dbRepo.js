@@ -21,7 +21,7 @@ import {
 import { syncRoadmaps } from '../db/roadmapSync.js';
 import { projectLabel } from '../../src/projectfs.js';
 import { jstMidnightMs } from '../sensorimport.js';
-import { appendVideos, setVideoTarget } from '../../src/videolink.js';
+import { appendVideos, setVideoTarget, keepManualTargets } from '../../src/videolink.js';
 import {
   saveUpload, readUpload, renameUpload,
 } from '../storage.js';
@@ -284,6 +284,10 @@ export function createDbRepo({ db, dataDir }) {
       const incoming = { ...obj };
       const incomingRev = incoming._rev; // 消す前に控える(古い画面かの判定に使う)
       delete incoming._rev; // メタは保存しない
+      // 手動の撮影対象は、target を知らない旧クライアントの保存では消さない(§5)。
+      if (Array.isArray(incoming.videos)) {
+        incoming.videos = keepManualTargets(JSON.parse(existing.web_state || '{}').videos, incoming.videos);
+      }
       const now = Date.now();
       db.exec('BEGIN');
       try {

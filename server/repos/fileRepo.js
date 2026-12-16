@@ -12,7 +12,7 @@ import {
   saveUpload, readUpload, renameUpload,
   findReflectionByDate, findProjectByPracticeDate,
 } from '../storage.js';
-import { appendVideos, setVideoTarget } from '../../src/videolink.js';
+import { appendVideos, setVideoTarget, keepManualTargets } from '../../src/videolink.js';
 
 // ファイル版の id はファイル名そのもの(id === name)。DB 版と同じ { id, name, label } の形にそろえる。
 const item = (r) => (r ? { id: r.name, name: r.name, label: r.label } : null);
@@ -47,7 +47,13 @@ export function createFileRepo(dataDir) {
           err.code = 'not_found';
           throw err;
         }
-        await writeProject(dataDir, id, obj);
+        // 手動の撮影対象は、target を知らない旧クライアントの保存では消さない(§5)。
+        let out = obj;
+        if (Array.isArray(obj?.videos)) {
+          const prev = await readProject(dataDir, id).catch(() => null);
+          out = { ...obj, videos: keepManualTargets(prev?.videos, obj.videos) };
+        }
+        await writeProject(dataDir, id, out);
       });
     },
     // 新規作成。name がそのまま id。同名ファイルがあれば code: 'exists'。orgId などは無視。

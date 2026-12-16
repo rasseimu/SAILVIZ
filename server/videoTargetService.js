@@ -4,7 +4,14 @@
 import { detectTarget, pickSafetySession } from './domain/videoTarget.js';
 
 export function createVideoTargetService({ videos, sessions, cfg }) {
-  const pointsOf = (id) => sessions.track(id)?.points ?? [];
+  // 軌跡の読み出しは呼び出しごとに 1 回だけ(retargetDay の動画の数だけ読み直さない)。
+  const trackCache = () => {
+    const memo = new Map();
+    return (id) => {
+      if (!memo.has(id)) memo.set(id, sessions.track(id)?.points ?? []);
+      return memo.get(id);
+    };
+  };
 
   // 判定に使う伴走艇・各艇の記録(その日の finalized 練習)。
   const daySessions = (orgId, date) => {
@@ -16,7 +23,7 @@ export function createVideoTargetService({ videos, sessions, cfg }) {
     };
   };
 
-  const apply = (v, { safety, sailing }) => {
+  const apply = (v, { safety, sailing }, pointsOf) => {
     // 動画の時間窓: offsetMs は動画時刻を GPS 時刻へ合わせるずれ。
     const clipStartMs = v.recordedAt + v.offsetMs;
     const clipEndMs = clipStartMs + v.durationS * 1000;
@@ -37,14 +44,15 @@ export function createVideoTargetService({ videos, sessions, cfg }) {
     retargetVideo(id) {
       const v = videos.get(id);
       if (!v || v.targetSource === 'manual') return v;
-      return apply(v, daySessions(v.orgId, v.practiceDate));
+      return apply(v, daySessions(v.orgId, v.practiceDate), trackCache());
     },
 
     retargetDay(orgId, date) {
       const ctx = daySessions(orgId, date);
+      const pointsOf = trackCache();
       for (const v of videos.listByDay(orgId, date)) {
         if (v.targetSource === 'manual' || v.status === 'uploading' || v.status === 'failed') continue;
-        apply(v, ctx);
+        apply(v, ctx, pointsOf);
       }
     },
   };

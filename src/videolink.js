@@ -34,6 +34,23 @@ export function validateVideoTarget(t) {
   return null;
 }
 
+// 全体の保存(互換 PUT)で、target を持たない入力の項目には、保存済みの同じ動画(name + t)の手動の target を残す
+// (target を知らない旧クライアントの保存で、手で決めた撮影対象を消さない。§5)。target を持つ入力はそのまま。
+// 入力は変更しない。incoming が配列でなければそのまま返す。
+export function keepManualTargets(stored, incoming) {
+  if (!Array.isArray(incoming) || !Array.isArray(stored)) return incoming;
+  const manual = new Map();
+  for (const v of stored) {
+    if (isValidEntry(v) && validateVideoTarget(v.target) === null) manual.set(videoKey(v), v.target);
+  }
+  if (!manual.size) return incoming;
+  return incoming.map((v) => {
+    if (!isValidEntry(v) || v.target !== undefined) return v;
+    const t = manual.get(videoKey(v));
+    return t ? { ...v, target: { sessionId: t.sessionId, source: 'manual' } } : v;
+  });
+}
+
 // name + t が一致する1本の target だけを差し替える(他の項目・他の動画は変えない)。入力は変更しない。
 // 返り値 { videos, updated }。
 export function setVideoTarget(current, key, target) {

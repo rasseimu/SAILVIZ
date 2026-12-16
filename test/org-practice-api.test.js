@@ -43,7 +43,6 @@ test('sessions hides a private session of another member', { skip }, async () =>
     assert.deepEqual(Object.keys(body[0]).sort(), ['boatNo', 'crew', 'endedMs', 'id', 'role', 'startedMs', 'visibility']);
     assert.equal(body[0].id, pub.s.id);
     assert.equal(body[0].endedMs, T0 + 5000);
-    console.log('SAMPLE sessions', JSON.stringify(body));
     // 本人には両方見える。
     assert.equal((await (await t.call('GET', url(org, 'sessions'), a.tok, undefined, hd)).json()).length, 2);
   } finally { await t.close(); }
@@ -64,7 +63,6 @@ test('videos sorted by recordedAt and endAt includes offset', { skip }, async ()
     assert.equal(body[0].endAt, T0 + 600_000 + 120_000 + 2500);
     assert.equal(body[1].status, 'ready');
     assert.deepEqual(body[0].alsoInShot, ['s2']);
-    console.log('SAMPLE videos', JSON.stringify(body.slice(0, 1)));
   } finally { await t.close(); }
 });
 
@@ -77,7 +75,22 @@ test('window spans earliest start to latest end across sailing and safety', { sk
     assert.equal(r.status, 200);
     const body = await r.json();
     assert.deepEqual(body, { startMs: T0 + 10_000, endMs: T0 + 65_000 });
-    console.log('SAMPLE window', JSON.stringify(body));
+  } finally { await t.close(); }
+});
+
+test('a race session and a non-finalized session are excluded from sessions and window', { skip }, async () => {
+  const { t, a, b, org, hd } = await setup();
+  try {
+    const prac = await t.recordFull(a, { visibility: 'org', boatNo: '1111' }, hd, T0 + 60_000);
+    // 同じ練習日に載った、より早いレースと、まだ受信中(finalize 前)の練習。
+    const race = await t.recordFull(a, { visibility: 'org', boatNo: '2222' }, hd, T0);
+    const open = await t.recordFull(b, { visibility: 'org', boatNo: '3333' }, hd, T0 - 30_000);
+    t.db.prepare("UPDATE rec_sessions SET kind = 'race' WHERE id = ?").run(race.s.id);
+    t.db.prepare("UPDATE rec_sessions SET status = 'receiving', ended_ms = ? WHERE id = ?").run(T0 + 999_000, open.s.id);
+    const ss = await (await t.call('GET', url(org, 'sessions'), a.tok, undefined, hd)).json();
+    assert.deepEqual(ss.map((s) => s.id), [prac.s.id]);
+    const w = await (await t.call('GET', url(org, 'window'), a.tok, undefined, hd)).json();
+    assert.deepEqual(w, { startMs: T0 + 60_000, endMs: T0 + 65_000 });
   } finally { await t.close(); }
 });
 

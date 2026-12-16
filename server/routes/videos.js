@@ -86,18 +86,26 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
     }
     if (v.status === 'ready') { send(res, 200, { video: videoJson(v) }); return; } // 再送は成功扱い
     if (v.status !== 'uploading' || !v.r2UploadId) { err(res, 409, 'not_uploading', 'アップロード中の動画ではありません'); return; }
-    // ETag はクライアントの申告ではなく R2 の一覧から取る。
-    const parts = await r2.listParts(keyOf(v), v.r2UploadId);
-    const have = new Set(parts.map((p) => p.partNumber));
-    const n = partCount(v.sizeBytes);
-    if (parts.length !== n || !Array.from({ length: n }, (_, i) => i + 1).every((i) => have.has(i))) {
-      err(res, 409, 'upload_incomplete', '送り終わっていない部分があります'); return;
+    try {
+      // ETag はクライアントの申告ではなく R2 の一覧から取る。
+      const parts = await r2.listParts(keyOf(v), v.r2UploadId);
+      const have = new Set(parts.map((p) => p.partNumber));
+      const n = partCount(v.sizeBytes);
+      if (parts.length !== n || !Array.from({ length: n }, (_, i) => i + 1).every((i) => have.has(i))) {
+        err(res, 409, 'upload_incomplete', '送り終わっていない部分があります'); return;
+      }
+      // 署名付き URL は長さを縛れないので、R2 に載った大きさが申告(sizeBytes)どおりかを確かめる。
+      const sorted = [...parts].sort((a, b) => a.partNumber - b.partNumber);
+      const sizesOk = sorted.every((p, i) => p.size === (i < n - 1 ? PART_SIZE : v.sizeBytes - PART_SIZE * (n - 1)));
+      if (!sizesOk) { err(res, 409, 'upload_size_mismatch', '送られた大きさが申告と合いません'); return; }
+      await r2.complete(keyOf(v), v.r2UploadId, parts);
+    } catch (e) {
+      if (e?.code !== 'NoSuchUpload') throw e;
+      // 前の complete が R2 では通ったが応答が失われた(マルチパートはもう無い)。
+      // できあがったオブジェクトが申告どおりの大きさなら確定、違えば 409(作り直してもらう)。
+      const obj = await r2.head(keyOf(v));
+      if (!obj || obj.size !== v.sizeBytes) { err(res, 409, 'upload_lost', 'アップロードをやり直してください'); return; }
     }
-    // 署名付き URL は長さを縛れないので、R2 に載った大きさが申告(sizeBytes)どおりかを確かめる。
-    const sorted = [...parts].sort((a, b) => a.partNumber - b.partNumber);
-    const sizesOk = sorted.every((p, i) => p.size === (i < n - 1 ? PART_SIZE : v.sizeBytes - PART_SIZE * (n - 1)));
-    if (!sizesOk) { err(res, 409, 'upload_size_mismatch', '送られた大きさが申告と合いません'); return; }
-    await r2.complete(keyOf(v), v.r2UploadId, parts);
     videos.setStatus(v.id, 'uploading', 'ready', { r2UploadId: null });
     // 撮影対象の判定。失敗しても完了は成功のまま(あとの再判定で拾える)。
     try { await onVideoReady(v.id); } catch (e) { log(`[videos] onVideoReady failed for ${v.id}: ${e?.name ?? 'Error'}`); }

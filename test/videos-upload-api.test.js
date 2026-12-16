@@ -8,10 +8,17 @@ const R2 = { accountId: 'acc', bucket: 'bkt', accessKeyId: 'AK', secretAccessKey
 
 // 最小の R2 もどき: multipart の開始・parts 一覧・完了だけ。
 const fakeR2 = () => {
-  const st = { parts: new Map(), sizes: new Map(), completed: null, calls: [] };
+  const st = { parts: new Map(), sizes: new Map(), completed: null, calls: [], gone: false, objectSize: null };
   const fetch = async (url, init = {}) => {
     const u = new URL(url);
     st.calls.push(`${init.method} ${u.pathname}${u.search}`);
+    // gone: 前の complete が R2 では通った(マルチパートはもう無い)。HEAD は objectSize(null なら 404)。
+    if (init.method === 'HEAD') {
+      return st.objectSize == null ? new Response(null, { status: 404 }) : new Response(null, { status: 200, headers: { 'content-length': String(st.objectSize) } });
+    }
+    if (st.gone && u.searchParams.has('uploadId')) {
+      return new Response('<?xml version="1.0"?><Error><Code>NoSuchUpload</Code></Error>', { status: 404 });
+    }
     if (init.method === 'POST' && u.searchParams.has('uploads')) {
       return new Response('<InitiateMultipartUploadResult><UploadId>UP-1</UploadId></InitiateMultipartUploadResult>');
     }
@@ -186,5 +193,36 @@ test('complete with a wrong part size is 409 upload_size_mismatch and stays uplo
     assert.equal(r.status, 409);
     assert.equal(t.videos.get(video.id).status, 'uploading');
     assert.equal(f.st.completed, null);
+  } finally { await t.close(); }
+});
+
+test('complete after a lost R2 complete response: object present at full size -> ready and detection runs', { skip }, async () => {
+  const { t, f, a, body } = await setup();
+  try {
+    const { video } = await (await t.call('POST', '/api/videos', a.tok, body())).json();
+    t.videos.setTarget(video.id, { targetSessionId: 'stale', confidence: 'high', alsoInShot: [], source: 'auto', filmedFromSessionId: null });
+    f.st.gone = true; f.st.objectSize = 20 * MiB;
+    const r = await t.call('POST', `/api/videos/${video.id}/complete`, a.tok);
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).video.status, 'ready');
+    const row = t.videos.get(video.id);
+    assert.equal(row.status, 'ready'); assert.equal(row.r2UploadId, null);
+    assert.equal(row.targetConfidence, 'none'); // onVideoReady が走った
+    assert.ok(f.st.calls.some((c) => c.startsWith('HEAD ')));
+  } finally { await t.close(); }
+});
+
+test('complete after NoSuchUpload with a missing or short object is 409 and stays uploading', { skip }, async () => {
+  const { t, f, a, body } = await setup();
+  try {
+    const { video } = await (await t.call('POST', '/api/videos', a.tok, body())).json();
+    f.st.gone = true; f.st.objectSize = null;
+    let r = await t.call('POST', `/api/videos/${video.id}/complete`, a.tok);
+    assert.equal(r.status, 409);
+    assert.equal((await r.json()).error.code, 'upload_lost');
+    f.st.objectSize = 20 * MiB - 1;
+    r = await t.call('POST', `/api/videos/${video.id}/complete`, a.tok);
+    assert.equal(r.status, 409);
+    assert.equal(t.videos.get(video.id).status, 'uploading');
   } finally { await t.close(); }
 });

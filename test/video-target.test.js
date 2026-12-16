@@ -102,3 +102,30 @@ test('service: retargetDay writes target + filmedFromSessionId, skips manual', a
   svc.retargetVideo('v2');
   assert.equal(vs.get('v2').targetSessionId, undefined);
 });
+
+test('service: retargetDay reads each session track once per call', async () => {
+  const { createVideoTargetService } = await import('../server/videoTargetService.js');
+  const pts = { S: safety, A: boat(() => 20), B: boat(() => 120) };
+  const rows = [
+    { id: 'S', role: 'safety', owner_user_id: 'u1', started_ms: T0, ended_ms: T0 + 59_000 },
+    { id: 'A', role: 'sailing', owner_user_id: 'u2', started_ms: T0, ended_ms: T0 + 59_000 },
+    { id: 'B', role: 'sailing', owner_user_id: 'u3', started_ms: T0, ended_ms: T0 + 59_000 },
+  ];
+  const mkv = (id) => ({ id, orgId: 'o', practiceDate: 'd', uploaderUserId: 'u1', recordedAt: T0, offsetMs: 0, durationS: 59, status: 'ready', targetSource: 'auto' });
+  const vs = new Map(['v1', 'v2', 'v3'].map((id) => [id, mkv(id)]));
+  const videos = {
+    get: (id) => vs.get(id),
+    listByDay: () => [...vs.values()],
+    setTarget: (id, x) => { Object.assign(vs.get(id), x, { targetSource: x.source }); return vs.get(id); },
+  };
+  const reads = [];
+  const sessions = { listByOrgDate: () => rows, track: (id) => { reads.push(id); return { points: pts[id] }; } };
+  const svc = createVideoTargetService({ videos, sessions, cfg: CFG });
+  svc.retargetDay('o', 'd');
+  assert.deepEqual([...reads].sort(), ['A', 'B', 'S']);
+  assert.equal(vs.get('v3').targetSessionId, 'A');
+  // 次の呼び出しは読み直す(記録が増えても古い軌跡を使わない)。
+  reads.length = 0;
+  svc.retargetDay('o', 'd');
+  assert.deepEqual([...reads].sort(), ['A', 'B', 'S']);
+});
