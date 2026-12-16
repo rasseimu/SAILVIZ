@@ -621,6 +621,32 @@ test('動画の追記: 表示中の組織の器なら足せて他の項目は変
   assert.equal((await call(baseA, 'POST', `/api/projects/${id}/videos`, { auth: memberTok, body: { videos: [{ name: 'x.mp4' }] } })).status, 400);
 });
 
+test('動画の target(PATCH): 自分の組織の器なら target だけ変わり rev が上がる。他組織の器・他組織のメンバーは 403、無い器・無い動画は 404、未ログインは 401', { skip }, async () => {
+  const D6 = 'sailviz-20260106-0900.sailviz.json';
+  const { id } = repo.createProject(proj({
+    reflections: [refl('rT', '対象の器')],
+    videos: [{ id: 'vid0', t: 100, name: 'a.mp4', durationMs: 1 }, { id: 'vid1', t: 200, name: 'b.mp4', durationMs: 2 }],
+  }), { name: D6, orgId: ORG });
+  const before = rows('SELECT rev, saved_at, web_state FROM practice_days WHERE id = ?', id)[0];
+  const target = { sessionId: 's_x', source: 'manual' };
+  const body = { name: 'b.mp4', t: 200, target };
+  const ok = await call(baseA, 'PATCH', `/api/projects/${id}/videos`, { auth: memberTok, body });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  assert.deepEqual(ok.json.videos, [{ id: 'vid0', t: 100, name: 'a.mp4', durationMs: 1 }, { id: 'vid1', t: 200, name: 'b.mp4', durationMs: 2, target }]);
+  const after = rows('SELECT rev, saved_at, web_state FROM practice_days WHERE id = ?', id)[0];
+  assert.equal(after.rev, before.rev + 1);
+  assert.equal(after.saved_at, before.saved_at);
+  const { videos: _a, ...restBefore } = JSON.parse(before.web_state);
+  const { videos: _b, ...restAfter } = JSON.parse(after.web_state);
+  assert.deepEqual(restAfter, restBefore);
+  assert.equal((await call(baseA, 'PATCH', `/api/projects/${pid(D3)}/videos`, { auth: memberTok, body })).status, 403, '他組織の器');
+  assert.equal((await call(baseA, 'PATCH', `/api/projects/${id}/videos`, { auth: outsiderTok, body })).status, 403, '他組織のメンバー');
+  assert.equal((await call(baseA, 'PATCH', '/api/projects/pd_0000000000/videos', { auth: memberTok, body })).status, 404);
+  assert.equal((await call(baseA, 'PATCH', `/api/projects/${id}/videos`, { auth: memberTok, body: { ...body, name: 'zz.mp4' } })).status, 404, '無い動画');
+  assert.equal((await call(baseA, 'PATCH', `/api/projects/${id}/videos`, { body })).status, 401);
+  assert.equal((await call(baseA, 'PATCH', `/api/projects/${id}/videos`, { auth: memberTok, body: { ...body, target: { sessionId: 1 } } })).status, 400);
+});
+
 test('動画一覧の GET: 見える器は { videos }、見えない器・無い器は 404、未ログインは 401', { skip }, async () => {
   const got = await call(baseA, 'GET', `/api/projects/${pid('sailviz-20260105-0900.sailviz.json')}/videos`, { auth: memberTok });
   assert.equal(got.status, 200);

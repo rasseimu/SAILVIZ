@@ -90,7 +90,7 @@ function drawMark(ctx, s, mark) {
 }
 
 // 動画バッジ。開始時刻に当たる軌跡点へ 角丸矩形＋白い▶ を描く(クリックで再生)。
-function drawVideoBadge(ctx, s, active = false) {
+function drawVideoBadge(ctx, s, active = false, badge = null) {
   const w = 22, h = 16, r = 4;
   const x = s.px - w / 2, y = s.py - h / 2;
   ctx.beginPath();
@@ -113,6 +113,21 @@ function drawVideoBadge(ctx, s, active = false) {
   ctx.closePath();
   ctx.fillStyle = '#fff';
   ctx.fill();
+  // 撮った艇がはっきりしない動画は右上に「?」(押すと艇を選べる)
+  if (badge) {
+    ctx.beginPath();
+    ctx.arc(s.px + w / 2, s.py - h / 2, 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#f1c40f';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#12283a';
+    ctx.stroke();
+    ctx.fillStyle = '#12283a';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badge, s.px + w / 2, s.py - h / 2 + 0.5);
+  }
 }
 
 // 現在地マーカー横の速度ラベル。白縁取り＋トラック色で明暗どちらの水面でも読める。
@@ -185,7 +200,7 @@ function drawManeuverPin(ctx, s, p, color) {
 }
 
 export function drawScene(ctx, state) {
-  const { transform: T, tracks, events, now, mode, crop, referenceTrack, marks = [], videos = [], activeVideoId = null, vmgWinners = [], maneuverPins = [], basemap = null } = state;
+  const { transform: T, tracks, events, now, mode, crop, referenceTrack, marks = [], videoIcons = [], sessionTracks = [], activeVideoId = null, vmgWinners = [], maneuverPins = [], basemap = null } = state;
   ctx.clearRect(0, 0, T.w, T.h);
   if (!T.proj) return;
 
@@ -210,6 +225,19 @@ export function drawScene(ctx, state) {
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
     strokePolyline(ctx, tr.points, T, inWin); // 範囲内のみ実線
+  }
+
+  // アプリで記録した艇の軌跡(読み取り専用)。安全艇は灰色・半透明・破線で控えめに。
+  for (const tr of sessionTracks) {
+    if (!tr.visible || tr.points.length < 2) continue;
+    const safety = tr.role === 'safety';
+    ctx.strokeStyle = safety ? '#888' : tr.color;
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = safety ? 0.5 : 0.9;
+    ctx.setLineDash(safety ? [6, 4] : []);
+    strokePolyline(ctx, tr.points, T, () => true);
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
   }
 
   // VMGネオン: 実線ポリラインの上、マーク/現在地マーカーの下に勝者区間を発光表示。
@@ -282,12 +310,9 @@ export function drawScene(ctx, state) {
     ctx.fill();
   }
 
-  // 動画バッジ。開始時刻(絶対epoch)を、その時刻を含むトラック(基準優先)で補間した位置に置く。
-  // 午前・午後を別トラックで読み込んでも、各動画は該当する側のトラックに表示される。
-  for (const v of videos) {
-    const pos = positionOnTracksAt(tracks, referenceTrack, v.t);
-    if (!pos) continue;
-    drawVideoBadge(ctx, toScreen(pos.lat, pos.lon, T), v.id === activeVideoId);
+  // 動画バッジ。撮った艇の軌跡上の位置(placeVideoIcon が求めた lat/lon)に置く。置けない動画は描かない(タイムラインのみ)。
+  for (const v of videoIcons) {
+    drawVideoBadge(ctx, toScreen(v.lat, v.lon, T), v.id === activeVideoId, v.badge);
   }
 
   // 帰属表示(背景地図があるときのみ・最前面)。

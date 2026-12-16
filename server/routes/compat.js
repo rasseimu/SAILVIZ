@@ -20,7 +20,7 @@ import {
 } from '../domain/compatAccess.js';
 import { activeOrgOf } from '../domain/policy.js';
 import { rosterForSubject } from '../orgMembers.js';
-import { validateVideoAppend } from '../../src/videolink.js';
+import { validateVideoAppend, validateVideoTargetPatch } from '../../src/videolink.js';
 import { randomBytes } from 'node:crypto';
 
 export async function compatRoute(req, res, ctx) {
@@ -419,10 +419,11 @@ export async function compatRoute(req, res, ctx) {
   }
 
   // 練習の動画一覧だけの読み・追記(動画フォルダの自動取込。練習全体の PUT で他の編集を上書きしないため)。
+  // PATCH 本文 { name, t, target: { sessionId: string|null, source: 'manual' } } → 200 { videos }(その1本の target だけ差し替え。無ければ 404)。
   // GET → { videos }。POST 本文 { videos: [{ id, t, name, durationMs }] } → 200 { videos: 保存後の一覧, added: 足した本数 }。
   // 追記は name + t が未登録のものだけ。権限は練習の GET / PUT と同じ。
   const videosMatch = path.match(/^\/api\/projects\/([^/]+)\/videos$/);
-  if (videosMatch && (method === 'GET' || method === 'POST')) {
+  if (videosMatch && (method === 'GET' || method === 'POST' || method === 'PATCH')) {
     const id = decodeURIComponent(videosMatch[1]);
     if (!isValidProjectId(id)) { send(res, 400, { error: 'bad id' }); return true; }
     if (method === 'GET') {
@@ -442,6 +443,18 @@ export async function compatRoute(req, res, ctx) {
       if (!canPutDay(writer, access)) { send(res, 403, { error: 'forbidden' }); return true; }
     }
     const body = await readBody(req);
+    if (method === 'PATCH') {
+      // 旧(動画フォルダ)の動画1本の target だけを name + t で差し替える。他の項目・他の動画には触れない。
+      const bad = validateVideoTargetPatch(body);
+      if (bad) { send(res, 400, { error: bad }); return true; }
+      try {
+        send(res, 200, await store.setVideoTarget(id, { name: body.name, t: body.t }, body.target));
+      } catch (e) {
+        if (e?.code !== 'not_found') throw e;
+        send(res, 404, { error: 'not found' });
+      }
+      return true;
+    }
     const bad = validateVideoAppend(body?.videos);
     if (bad) { send(res, 400, { error: bad }); return true; }
     try {

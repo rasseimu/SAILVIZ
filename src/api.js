@@ -99,6 +99,30 @@ export async function apiAppendProjectVideos(id, videos) {
   if (!res.ok) throw Object.assign(new Error(`動画の保存に失敗 (${res.status})`), { status: res.status });
   return res.json();
 }
+// 旧(動画フォルダ)の動画1本の撮影対象だけを保存する(練習全体の PUT を使わない)。target = { sessionId|null, source: 'manual' }。
+export async function apiSetLegacyVideoTarget(projectId, { name, t }, target) {
+  const res = await send(`${projectPath(projectId)}/videos`, 'PATCH', { name, t, target });
+  if (!res.ok) throw Object.assign(new Error(`撮影対象の保存に失敗 (${res.status})`), { status: res.status });
+  return res.json();
+}
+// 組織の練習日(JST 'YYYY-MM-DD')のアップロード済み動画・艇の記録。読めない(所属外など)ときは err.status 付きで投げる。
+const dayPath = (orgId, date, what) => `/api/orgs/${encodeURIComponent(orgId)}/practice/${encodeURIComponent(date)}/${what}`;
+async function getOk(path, label) {
+  const res = await request(path);
+  if (!res.ok) throw Object.assign(new Error(`${label}の取得に失敗 (${res.status})`), { status: res.status });
+  return res.json();
+}
+export const apiListDayVideos = (orgId, date) => getOk(dayPath(orgId, date, 'videos'), '動画一覧');
+export const apiListDaySessions = (orgId, date) => getOk(dayPath(orgId, date, 'sessions'), '艇の記録');
+export const apiGetSessionTrack = (sessionId) => getOk(`/api/sessions/${encodeURIComponent(sessionId)}/track`, '軌跡');
+// アップロード済み動画の再生 URL { url, expiresAt }(アーカイブ済みは相対 URL。Cookie で認証する)。
+export const apiGetVideoStream = (videoId) => getOk(`/api/videos/${encodeURIComponent(videoId)}/stream`, '再生URL');
+// アップロード済み動画の撮影対象を手で決める。sessionId = null で解除。
+export async function apiSetVideoTarget(videoId, sessionId) {
+  const res = await send(`/api/videos/${encodeURIComponent(videoId)}/target`, 'PATCH', { targetSessionId: sessionId });
+  if (!res.ok) throw Object.assign(new Error(`撮影対象の保存に失敗 (${res.status})`), { status: res.status });
+  return res.json();
+}
 // 動画の瞬間コメント(②)。練習の全動画ぶんを読む。戻り値 { comments, canWrite }。
 // このサーバでは使えない(ファイル版・503)ときは { comments: [], canWrite: false, unavailable: true }。
 export async function apiListVideoComments(projectId) {

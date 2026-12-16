@@ -12,7 +12,7 @@ import {
   saveUpload, readUpload, renameUpload,
   findReflectionByDate, findProjectByPracticeDate,
 } from '../storage.js';
-import { appendVideos } from '../../src/videolink.js';
+import { appendVideos, setVideoTarget } from '../../src/videolink.js';
 
 // ファイル版の id はファイル名そのもの(id === name)。DB 版と同じ { id, name, label } の形にそろえる。
 const item = (r) => (r ? { id: r.name, name: r.name, label: r.label } : null);
@@ -84,6 +84,17 @@ export function createFileRepo(dataDir) {
         const res = appendVideos(proj.videos, entries);
         if (res.added > 0) await writeProject(dataDir, id, { ...proj, videos: res.videos });
         return res;
+      });
+    },
+    // 動画1本(name + t)の target だけを差し替える。無ければ code: 'not_found'(器も動画も)。返り値 { videos }。
+    setVideoTarget(id, key, target) {
+      return serial(id, async () => {
+        if (!isValidProjectName(id) || !(await exists(dataDir, id))) throw notFound();
+        const proj = await readProject(dataDir, id);
+        const res = setVideoTarget(proj.videos, key, target);
+        if (!res.updated) throw notFound();
+        await writeProject(dataDir, id, { ...proj, videos: res.videos });
+        return { videos: res.videos };
       });
     },
     // opts({ orgId, scopeOrgId })はファイル版では組織を持たないので無視する。
