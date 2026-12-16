@@ -64,7 +64,7 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
       return;
     }
     const id = randomUUID();
-    const r2Key = `videos/${b.orgId}/${b.practiceDate}/${id}`;
+    const r2Key = `videos/${b.orgId}/${b.practiceDate}/${id}.mp4`; // 拡張子が要る(AVPlayer)
     const uploadId = await r2.createMultipart(r2Key);
     const v = videos.create({
       id, orgId: b.orgId, practiceDate: b.practiceDate, uploaderUserId: subject.userId, originalName: b.originalName,

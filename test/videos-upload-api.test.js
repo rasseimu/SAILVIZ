@@ -67,6 +67,7 @@ test('creates a row in uploading with 3 parts for 20 MiB', { skip }, async () =>
     const row = t.videos.get(j.video.id);
     assert.equal(row.status, 'uploading');
     assert.equal(row.r2UploadId, 'UP-1');
+    assert.equal(row.r2Key, `videos/${row.orgId}/2026-10-26/${j.video.id}.mp4`);
     assert.equal(row.uploaderUserId, a.user.id);
     assert.equal(row.sizeBytes, 20 * MiB);
     assert.equal(j.video.status, 'uploading');

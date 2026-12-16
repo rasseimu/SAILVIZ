@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { signRequest, presignUrl } from '../domain/sigv4.js';
 
 const EMPTY_SHA = createHash('sha256').update('').digest('hex');
+const VIDEO_TYPE = 'video/mp4';
 const tag = (xml, name) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml)?.[1] ?? null;
 
 export function createR2Client({ accountId, bucket, accessKeyId, secretAccessKey, fetch: doFetch = globalThis.fetch, now = Date.now }) {
@@ -16,10 +17,10 @@ export function createR2Client({ accountId, bucket, accessKeyId, secretAccessKey
     return `https://${host}${path}${query}`;
   };
 
-  async function send(method, key, query, body) {
+  async function send(method, key, query, body, extraHeaders = {}) {
     const payloadHash = body == null ? EMPTY_SHA : createHash('sha256').update(body, 'utf8').digest('hex');
     const url = urlOf(key, query);
-    const headers = signRequest({ method, url, headers: {}, payloadHash, ...base, now: new Date(now()) });
+    const headers = signRequest({ method, url, headers: extraHeaders, payloadHash, ...base, now: new Date(now()) });
     const res = await doFetch(url, { method, headers, ...(body == null ? {} : { body }) });
     return res;
   }
@@ -32,7 +33,8 @@ export function createR2Client({ accountId, bucket, accessKeyId, secretAccessKey
 
   return {
     async createMultipart(key) {
-      const text = await ok(await send('POST', key, '?uploads='), 'createMultipart');
+      // 完成したオブジェクトの Content-Type は開始時に決まる。AVPlayer は octet-stream を再生しない。
+      const text = await ok(await send('POST', key, '?uploads=', null, { 'content-type': VIDEO_TYPE }), 'createMultipart');
       const id = tag(text, 'UploadId');
       if (!id) throw new Error('R2 createMultipart: no UploadId');
       return id;
@@ -67,7 +69,10 @@ export function createR2Client({ accountId, bucket, accessKeyId, secretAccessKey
       await ok(await send('POST', key, `?uploadId=${encodeURIComponent(uploadId)}`, xml), 'complete');
     },
 
-    presignGet: (key, expiresS) => presignUrl({ method: 'GET', url: urlOf(key), ...base, now: new Date(now()), expiresS }),
+    // 古いオブジェクト(Content-Type なし)でも video/mp4 で返させる。
+    presignGet: (key, expiresS) => presignUrl({
+      method: 'GET', url: urlOf(key, `?response-content-type=${encodeURIComponent(VIDEO_TYPE)}`), ...base, now: new Date(now()), expiresS,
+    }),
 
     async getStream(key) {
       const res = await send('GET', key, '');

@@ -73,3 +73,17 @@ test('complete throws when the 200 Error body has an XML prolog', async () => {
   const { r2 } = mk(() => xml('<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>InternalError</Code></Error>'));
   await assert.rejects(r2.complete('k', 'UP-1', [{ partNumber: 1, etag: '"a"' }]));
 });
+
+test('createMultipart signs content-type video/mp4', async () => {
+  const { r2, calls } = mk(() => xml('<InitiateMultipartUploadResult><UploadId>UP-1</UploadId></InitiateMultipartUploadResult>'));
+  await r2.createMultipart('videos/o/2026-10-26/v1.mp4');
+  assert.equal(calls[0].headers['content-type'], 'video/mp4');
+  assert.match(calls[0].headers.Authorization, /SignedHeaders=[^,]*content-type/);
+});
+
+test('presignGet asks R2 to answer with Content-Type video/mp4', () => {
+  const { r2 } = mk(() => xml(''));
+  const g = new URL(r2.presignGet('videos/o/2026-10-26/v1.mp4', 7200));
+  assert.equal(g.searchParams.get('response-content-type'), 'video/mp4');
+  assert.equal(g.pathname, '/bkt/videos/o/2026-10-26/v1.mp4');
+});
