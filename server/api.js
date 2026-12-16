@@ -20,6 +20,7 @@ import { createVideoCommentsRoute } from './routes/videoComments.js';
 import { createStudyCommentsRoute } from './routes/studyComments.js';
 import { createVideoTargetService } from './videoTargetService.js';
 import { resolveVideoConfig } from './config.js';
+import { createR2Client } from './storage/r2Client.js';
 import { createMailer } from './mail.js';
 import { resolveSubject } from './compatPrincipal.js';
 import { randomBytes } from 'node:crypto';
@@ -31,7 +32,7 @@ import { describeError } from './domain/errorLog.js';
 // mailer / baseUrl は確認・再設定メール用(MAIL_PROVIDER 未設定なら log)。authOptions はテスト用の差し替え。
 export function createApi({
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, videoComments, videos,
+  migrationOrgId, sessions, app, videoComments, videos, r2,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
@@ -51,8 +52,17 @@ export function createApi({
   // 動画の撮影対象の判定(Phase 6)。セッションの確定・更新で練習日ぶんを再判定する。
   const videoTarget = accounts && videos && sessions
     ? createVideoTargetService({ videos, sessions, cfg: resolveVideoConfig(process.env) }) : null;
-  // 練習動画(Phase 6)。今は撮影対象の手動修正だけ。videos・sessions が無ければ 503。
-  const videosRoute = createVideosRoute({ videos: accounts ? videos : null, sessions: accounts ? sessions : null });
+  // R2(動画の保存先)。r2 引数は {accountId,bucket,accessKeyId,secretAccessKey,fetch?}(テスト用の差し替え。null で未設定)。
+  // 省略時は環境変数。未設定なら null で、アップロード系は 503 video_storage_unavailable。
+  const videoCfg = resolveVideoConfig(process.env);
+  const r2cfg = r2 !== undefined ? r2 : videoCfg.r2;
+  const r2Client = r2cfg ? createR2Client({ ...r2cfg, fetch: r2cfg.fetch ?? globalThis.fetch, now: authOptions.now }) : null;
+  // 練習動画(Phase 6)。アップロード(R2 へ直接)・撮影対象の手動修正。videos・sessions が無ければ 503。
+  // アップロード完了で撮影対象を判定する(失敗しても完了は成功)。
+  const videosRoute = createVideosRoute({
+    videos: accounts ? videos : null, sessions: accounts ? sessions : null, r2: r2Client, putExpiresS: videoCfg.putExpiresS,
+    onVideoReady: videoTarget ? (id) => videoTarget.retargetVideo(id) : undefined,
+  });
   // 記録セッション(Phase 3。§10.4)。sessions(sessionsRepo)は STORAGE=db のときだけ。無ければ 503。
   const sessionsRoute = createSessionsRoute({ sessions: accounts ? sessions : null, accounts, now: authOptions.now, videoTarget });
   // アプリ向け API の「自分のもの」(Phase 4。§4)。app(appRepo)は STORAGE=db のときだけ。無ければ 503。
