@@ -1,0 +1,22 @@
+# 夜間アーカイブ(R2 → Google Drive)。Fly は待機中のマシンを止めるので、HTTP で起こして走らせる。
+name: archive-nightly
+on:
+  schedule:
+    - cron: '0 18 * * *' # 03:00 JST
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'Server base URL (staging: https://sailviz-sit-staging.fly.dev)'
+        required: false
+        default: https://sailviz-sit.fly.dev
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Call archive endpoint
+        env:
+          JOB_TOKEN: ${{ secrets.JOB_TOKEN }}
+          BASE_URL: ${{ github.event.inputs.base_url || 'https://sailviz-sit.fly.dev' }}
+        run: |
+          curl -fsS --max-time 1800 -X POST -H "Authorization: Bearer ${JOB_TOKEN}" "${BASE_URL}/api/jobs/archive"

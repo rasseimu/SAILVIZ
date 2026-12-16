@@ -3,7 +3,7 @@
 // ルートは routes/ のモジュールに分割し、ここは順番に試す小さなディスパッチャに徹する。
 // 保存の窓口(repo)・閲覧ゲートの状態・認可ヘルパを ctx にまとめて各ルートへ渡す。
 import { send } from './routes/http.js';
-import { isAuthorized, isViewer } from './auth.js';
+import { isAuthorized, isViewer, extractBearer } from './auth.js';
 import { createFileRepo } from './repos/fileRepo.js';
 import { basemapRoute } from './routes/basemap.js';
 import { aiRoute } from './routes/ai.js';
@@ -24,7 +24,8 @@ import { createR2Client } from './storage/r2Client.js';
 import { createDriveClient } from './storage/driveClient.js';
 import { createMailer } from './mail.js';
 import { resolveSubject } from './compatPrincipal.js';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { runArchive } from './jobs/archive.js';
 import { join } from 'node:path';
 import { DELETED_DIR_NAME, saveDeleted } from './deletedData.js';
 import { describeError } from './domain/errorLog.js';
@@ -132,6 +133,17 @@ export function createApi({
 
     try {
       if (path === '/api/health') { send(res, 200, { ok: true }); return true; }
+
+      // 夜間アーカイブ(R2→Drive)。GitHub Actions の cron が JOB_TOKEN 付きで呼ぶ。
+      if (path === '/api/jobs/archive' && method === 'POST') {
+        const given = extractBearer(req);
+        const a = Buffer.from(given ?? ''); const b = Buffer.from(videoCfg.jobToken ?? '');
+        if (!videoCfg.jobToken || !given || a.length !== b.length || !timingSafeEqual(a, b)) { send(res, 401, { error: 'unauthorized' }); return true; }
+        if (!r2Client || !driveClient || !accounts || !videos) { send(res, 503, { error: 'archive_unavailable' }); return true; }
+        const orgSlug = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, '_');
+        send(res, 200, await runArchive({ videos, r2: r2Client, drive: driveClient, cfg: videoCfg, now: ctx.now, orgSlug }));
+        return true;
+      }
 
       if (await basemapRoute(req, res, ctx)) return true;
       if (await aiRoute(req, res, ctx)) return true;

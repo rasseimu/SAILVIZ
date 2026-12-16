@@ -133,3 +133,7 @@ DB ファイルが無い・未適用のマイグレーションがあるとき�
 
 ## 設計資料
 `docs/2026-08-14-gps-track-viewer-design.md`、`docs/ヨット練習最適化_ハッカソン提案.md`
+
+## Phase 6 secrets（練習動画。名前のみ・値は書かない）
+- Fly（`fly secrets set`）：`JOB_TOKEN`、`R2_ACCOUNT_ID`、`R2_BUCKET`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`GDRIVE_CLIENT_ID`、`GDRIVE_CLIENT_SECRET`、`GDRIVE_REFRESH_TOKEN`
+- GitHub（Actions の secret）：`JOB_TOKEN`（Fly と同じ値。`.github/workflows/archive-nightly.yml` が夜間アーカイブを呼ぶ）
