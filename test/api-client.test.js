@@ -344,3 +344,24 @@ test('api: 勉強動画のコメント作成は POST /api/study-comments。失�
   globalThis.fetch = async () => ({ ok: false, status: 403, json: async () => ({ error: { code: 'forbidden', message: 'コメントを書く権限がありません' } }) });
   await assert.rejects(() => apiCreateStudyComment(b), (e) => e.status === 403 && /権限/.test(e.message));
 });
+
+test('api: 練習日の動画・艇・軌跡・再生URL・撮影対象のパスとメソッド', async () => {
+  const calls = recordFetch(() => okJson([]));
+  const api = await import('../src/api.js');
+  await api.apiListDayVideos('o_1', '2026-03-01');
+  await api.apiListDaySessions('o_1', '2026-03-01');
+  await api.apiGetSessionTrack('s_1');
+  await api.apiGetVideoStream('v_1');
+  await api.apiSetVideoTarget('v_1', 's_2');
+  await api.apiSetLegacyVideoTarget('pd_0123456789', { name: 'a.mp4', t: 5 }, { sessionId: 's_2', source: 'manual' });
+  assert.deepEqual(calls.map((c) => [c.init.method ?? 'GET', c.url]), [
+    ['GET', '/api/orgs/o_1/practice/2026-03-01/videos'],
+    ['GET', '/api/orgs/o_1/practice/2026-03-01/sessions'],
+    ['GET', '/api/sessions/s_1/track'],
+    ['GET', '/api/videos/v_1/stream'],
+    ['PATCH', '/api/videos/v_1/target'],
+    ['PATCH', '/api/projects/pd_0123456789/videos'],
+  ]);
+  assert.deepEqual(JSON.parse(calls[4].init.body), { targetSessionId: 's_2' });
+  assert.deepEqual(JSON.parse(calls[5].init.body), { name: 'a.mp4', t: 5, target: { sessionId: 's_2', source: 'manual' } });
+});

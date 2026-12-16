@@ -369,3 +369,15 @@ test('appendVideos / readVideos は無い ID で not_found を投げ、トラン
     assert.equal(repo.appendVideos(id, [{ t: 1, name: 'a.mp4' }]).added, 1);
   } finally { db.close(); await rm(dataDir, { recursive: true, force: true }); }
 });
+
+test('互換 PUT: target を知らない旧クライアントの動画一覧でも、手動の撮影対象は残る', { skip: skipMsg }, async () => {
+  const { repo, dataDir } = await freshRepo();
+  const v = { id: 'vid0', name: 'IMG_0001.MOV', t: 1000, durationMs: 5000 };
+  const id = (await repo.createProject(baseProj({ videos: [v] }), { name: 'sailviz-20260901-0900.sailviz.json' })).id;
+  repo.setVideoTarget(id, { name: v.name, t: v.t }, { sessionId: 's_manual', source: 'manual' });
+  await repo.writeProject(id, baseProj({ videos: [v], events: [{ t: 1, label: 'x' }] }));
+  const got = await repo.readProject(id);
+  assert.deepEqual(got.videos[0].target, { sessionId: 's_manual', source: 'manual' });
+  assert.equal(got.events.length, 1);
+  await rm(dataDir, { recursive: true, force: true });
+});

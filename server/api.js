@@ -3,22 +3,29 @@
 // ルートは routes/ のモジュールに分割し、ここは順番に試す小さなディスパッチャに徹する。
 // 保存の窓口(repo)・閲覧ゲートの状態・認可ヘルパを ctx にまとめて各ルートへ渡す。
 import { send } from './routes/http.js';
-import { isAuthorized, isViewer } from './auth.js';
+import { isAuthorized, isViewer, extractBearer } from './auth.js';
 import { createFileRepo } from './repos/fileRepo.js';
 import { basemapRoute } from './routes/basemap.js';
 import { aiRoute } from './routes/ai.js';
 import { compatRoute } from './routes/compat.js';
 import { createAuthRoute, unavailableRoute } from './routes/auth.js';
 import { createOrgsRoute } from './routes/orgs.js';
+import { createOrgPracticeRoute } from './routes/orgPractice.js';
 import { createSessionsRoute } from './routes/sessions.js';
 import { createMeRoute } from './routes/me.js';
 import { createReflectionExtrasRoute } from './routes/reflectionExtras.js';
 import { createPracticeDaysRoute } from './routes/practiceDays.js';
+import { createVideosRoute } from './routes/videos.js';
 import { createVideoCommentsRoute } from './routes/videoComments.js';
 import { createStudyCommentsRoute } from './routes/studyComments.js';
+import { createVideoTargetService } from './videoTargetService.js';
+import { resolveVideoConfig } from './config.js';
+import { createR2Client } from './storage/r2Client.js';
+import { createDriveClient } from './storage/driveClient.js';
 import { createMailer } from './mail.js';
 import { resolveSubject } from './compatPrincipal.js';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { runArchive } from './jobs/archive.js';
 import { join } from 'node:path';
 import { DELETED_DIR_NAME, saveDeleted } from './deletedData.js';
 import { describeError } from './domain/errorLog.js';
@@ -27,7 +34,7 @@ import { describeError } from './domain/errorLog.js';
 // mailer / baseUrl は確認・再設定メール用(MAIL_PROVIDER 未設定なら log)。authOptions はテスト用の差し替え。
 export function createApi({
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, videoComments,
+  migrationOrgId, sessions, app, videoComments, videos, r2, drive,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
@@ -42,8 +49,28 @@ export function createApi({
       accounts, writeToken: token, now: authOptions.now, baseUrl: baseUrl || 'http://localhost:8000', migrationOrgId,
     })
     : async () => false;
+  // 組織の練習日ごとの艇・動画・時間窓(Phase 6)。sessions・videos が無ければ 503。
+  const orgPracticeRoute = createOrgPracticeRoute({ sessions: accounts ? sessions : null, videos: accounts ? videos : null });
+  // 動画の撮影対象の判定(Phase 6)。セッションの確定・更新で練習日ぶんを再判定する。
+  const videoTarget = accounts && videos && sessions
+    ? createVideoTargetService({ videos, sessions, cfg: resolveVideoConfig(process.env) }) : null;
+  // R2(動画の保存先)。r2 引数は {accountId,bucket,accessKeyId,secretAccessKey,fetch?}(テスト用の差し替え。null で未設定)。
+  // 省略時は環境変数。未設定なら null で、アップロード系は 503 video_storage_unavailable。
+  const videoCfg = resolveVideoConfig(process.env);
+  const r2cfg = r2 !== undefined ? r2 : videoCfg.r2;
+  const r2Client = r2cfg ? createR2Client({ ...r2cfg, fetch: r2cfg.fetch ?? globalThis.fetch, now: authOptions.now }) : null;
+  // Drive(アーカイブ済みの動画)。drive 引数は {clientId,clientSecret,refreshToken,fetch?}(テスト用。null で未設定)。省略時は環境変数。
+  const driveCfg = drive !== undefined ? drive : videoCfg.drive;
+  const driveClient = driveCfg ? createDriveClient({ ...driveCfg, fetch: driveCfg.fetch ?? globalThis.fetch, now: authOptions.now }) : null;
+  // 練習動画(Phase 6)。アップロード(R2 へ直接)・撮影対象の手動修正。videos・sessions が無ければ 503。
+  // アップロード完了で撮影対象を判定する(失敗しても完了は成功)。
+  const videosRoute = createVideosRoute({
+    videos: accounts ? videos : null, sessions: accounts ? sessions : null, r2: r2Client, drive: driveClient, getExpiresS: videoCfg.getExpiresS, now: authOptions.now, putExpiresS: videoCfg.putExpiresS,
+    onVideoReady: videoTarget ? (id) => videoTarget.retargetVideo(id) : undefined,
+    onOffsetChanged: videoTarget ? (id) => videoTarget.retargetVideo(id) : undefined,
+  });
   // 記録セッション(Phase 3。§10.4)。sessions(sessionsRepo)は STORAGE=db のときだけ。無ければ 503。
-  const sessionsRoute = createSessionsRoute({ sessions: accounts ? sessions : null, accounts, now: authOptions.now });
+  const sessionsRoute = createSessionsRoute({ sessions: accounts ? sessions : null, accounts, now: authOptions.now, videoTarget });
   // アプリ向け API の「自分のもの」(Phase 4。§4)。app(appRepo)は STORAGE=db のときだけ。無ければ 503。
   const meRoute = createMeRoute({ app: accounts ? app : null, accounts, now: authOptions.now });
   // 反省の進捗とコメント(Phase 4。§6)。app が無ければ /api/reflections/* は 503。
@@ -107,10 +134,42 @@ export function createApi({
     try {
       if (path === '/api/health') { send(res, 200, { ok: true }); return true; }
 
+      // 夜間アーカイブ(R2→Drive)。GitHub Actions の cron が JOB_TOKEN 付きで呼ぶ。
+      if (path === '/api/jobs/archive' && method === 'POST') {
+        const given = extractBearer(req);
+        const a = Buffer.from(given ?? ''); const b = Buffer.from(videoCfg.jobToken ?? '');
+        if (!videoCfg.jobToken || !given || a.length !== b.length || !timingSafeEqual(a, b)) { send(res, 401, { error: 'unauthorized' }); return true; }
+        if (!r2Client || !driveClient || !accounts || !videos) { send(res, 503, { error: 'archive_unavailable' }); return true; }
+        const orgSlug = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, '_');
+        // 1 本ずつ 1 行で流す(1 本の長い無言リクエストにしない)。Actions のログは公開なので、
+        // 本文は件数と結果だけ(動画 id・理由は書かない。id と理由はサーバのログにだけ出す)。
+        // 最後の行が summary。status=ok 以外なら workflow が失敗にする。
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+        let n = 0;
+        let out = null;
+        try {
+          out = await runArchive({
+            videos, r2: r2Client, drive: driveClient, cfg: videoCfg, now: ctx.now, orgSlug,
+            onProgress: ({ outcome }) => { n += 1; res.write(`video ${n} ${outcome}\n`); },
+          });
+        } catch (e) {
+          console.error(`[archive] run aborted: ${e?.name ?? 'Error'}`);
+        }
+        if (!out) { res.end('summary status=error\n'); return true; }
+        for (const f of out.failed) console.warn(`[archive] failed ${f.id}: ${f.reason}`);
+        for (const id of out.r2DeleteFailed) console.warn(`[archive] r2 delete failed ${id}`);
+        const bad = out.failed.length > 0 || out.r2DeleteFailed.length > 0;
+        res.end(`summary archived=${out.archived.length} failed=${out.failed.length} skipped=${out.skipped.length}`
+          + ` reclaimed=${out.reclaimed.length} r2DeleteFailed=${out.r2DeleteFailed.length} status=${bad ? 'fail' : 'ok'}\n`);
+        return true;
+      }
+
       if (await basemapRoute(req, res, ctx)) return true;
       if (await aiRoute(req, res, ctx)) return true;
       if (await authRoute(req, res, ctx)) return true;
       if (await orgsRoute(req, res, ctx)) return true;
+      if (await orgPracticeRoute(req, res, ctx)) return true;
+      if (await videosRoute(req, res, ctx)) return true;
       if (await sessionsRoute(req, res, ctx)) return true;
       if (await meRoute(req, res, ctx)) return true;
       if (await reflectionExtrasRoute(req, res, ctx)) return true;

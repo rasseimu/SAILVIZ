@@ -234,3 +234,15 @@ test('serialize/deserialize: maneuverExclusions が保持され、旧データ(�
   delete obj.tracks[0].maneuverExclusions;
   assert.deepEqual(deserializeProject(obj).tracks[0].maneuverExclusions, []);
 });
+
+test('旧動画の target は保存・読込で残り、sessionId つきのトラックは保存しない', () => {
+  const st = sampleState();
+  st.videos[0].target = { sessionId: 's_1', source: 'manual' };
+  st.tracks.push({ id: 's_1', name: '101', sessionId: 's_1', visible: true, points: [], bounds: null });
+  const saved = serializeProject(st, { savedAt: 's' });
+  assert.deepEqual(saved.videos[0].target, { sessionId: 's_1', source: 'manual' });
+  assert.deepEqual(saved.tracks.map((t) => t.id), ['a.csv']);
+  assert.deepEqual(deserializeProject(saved).videos[0].target, { sessionId: 's_1', source: 'manual' });
+  st.videos[0].target = undefined;
+  assert.equal('target' in serializeProject(st, { savedAt: 's' }).videos[0], false);
+});

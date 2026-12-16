@@ -57,26 +57,31 @@ test('renderer draws a real track without throwing and strokes the polyline', ()
   assert.ok(ctx.calls.arc > 0, 'current-position marker drawn');
 });
 
-test('renderer draws a video badge at the interpolated reference-track position', () => {
+test('renderer draws video icons only where placeVideoIcon put them (none -> nothing; ? badge adds fills)', () => {
   const track = loadTrack('Location0807.csv', '#1c72b8');
   const T = fitTransform(track.bounds, 800, 600);
   const range = globalRange([track], 'absolute');
-  const midT = (track.tRange.start + track.tRange.end) / 2;
+  const p = track.points[Math.floor(track.points.length / 2)];
+  const draw = (videoIcons) => {
+    const ctx = mockCtx();
+    drawScene(ctx, {
+      transform: T, tracks: [track], events: [], marks: [], videoIcons,
+      now: range.start, mode: 'absolute', crop: range, referenceTrack: track,
+    });
+    return ctx.calls.fill || 0;
+  };
+  const none = draw([]);
+  const plain = draw([{ id: 'v0', lat: p.lat, lon: p.lon, badge: null }]);
+  const unsure = draw([{ id: 'v0', lat: p.lat, lon: p.lon, badge: '?' }]);
+  assert.ok(plain > none, 'icon adds fills');
+  assert.ok(unsure > plain, '? badge adds a fill');
+  // 旧の videos を渡しても基準トラックには置かない(ランダムな艇に置かない)
   const ctx = mockCtx();
   drawScene(ctx, {
-    transform: T, tracks: [track], events: [], marks: [],
-    videos: [{ id: 'v0', t: midT, url: 'blob:x', name: 'clip.mp4' }],
+    transform: T, tracks: [track], events: [], marks: [], videos: [{ id: 'v0', t: p.t, name: 'clip.mp4' }],
     now: range.start, mode: 'absolute', crop: range, referenceTrack: track,
   });
-  const withBadge = ctx.calls.fill || 0;
-  // 動画時刻がどのトラックの範囲にも無ければバッジは描かれない
-  const ctx2 = mockCtx();
-  drawScene(ctx2, {
-    transform: T, tracks: [track], events: [], marks: [],
-    videos: [{ id: 'v0', t: track.tRange.end + 1e7, url: 'blob:x', name: 'clip.mp4' }],
-    now: range.start, mode: 'absolute', crop: range, referenceTrack: track,
-  });
-  assert.ok(withBadge > (ctx2.calls.fill || 0), 'video badge adds fills when a track contains the time');
+  assert.equal(ctx.calls.fill || 0, none);
 });
 
 test('renderer pins a lat/lon-less tag via reference-track interpolation', () => {

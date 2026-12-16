@@ -21,7 +21,7 @@ import {
 import { syncRoadmaps } from '../db/roadmapSync.js';
 import { projectLabel } from '../../src/projectfs.js';
 import { jstMidnightMs } from '../sensorimport.js';
-import { appendVideos } from '../../src/videolink.js';
+import { appendVideos, setVideoTarget, keepManualTargets } from '../../src/videolink.js';
 import {
   saveUpload, readUpload, renameUpload,
 } from '../storage.js';
@@ -284,6 +284,10 @@ export function createDbRepo({ db, dataDir }) {
       const incoming = { ...obj };
       const incomingRev = incoming._rev; // 消す前に控える(古い画面かの判定に使う)
       delete incoming._rev; // メタは保存しない
+      // 手動の撮影対象は、target を知らない旧クライアントの保存では消さない(§5)。
+      if (Array.isArray(incoming.videos)) {
+        incoming.videos = keepManualTargets(JSON.parse(existing.web_state || '{}').videos, incoming.videos);
+      }
       const now = Date.now();
       db.exec('BEGIN');
       try {
@@ -367,6 +371,26 @@ export function createDbRepo({ db, dataDir }) {
         }
         db.exec('COMMIT');
         return res;
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    },
+
+    // 動画1本(name + t)の target だけを差し替える(1トランザクション)。器か動画が無ければ code: 'not_found'。
+    // 変えたら web_state・rev・updated_at を更新する(saved_at は変えない)。返り値 { videos }。
+    setVideoTarget(id, key, target) {
+      db.exec('BEGIN');
+      try {
+        const row = db.prepare('SELECT web_state FROM practice_days WHERE id = ?').get(id);
+        if (!row) throw Object.assign(new Error('not found'), { code: 'not_found' });
+        const ws = JSON.parse(row.web_state || '{}');
+        const res = setVideoTarget(ws.videos, key, target);
+        if (!res.updated) throw Object.assign(new Error('not found'), { code: 'not_found' });
+        db.prepare('UPDATE practice_days SET web_state = ?, rev = rev + 1, updated_at = ? WHERE id = ?')
+          .run(JSON.stringify({ ...ws, videos: res.videos }), Date.now(), id);
+        db.exec('COMMIT');
+        return { videos: res.videos };
       } catch (e) {
         db.exec('ROLLBACK');
         throw e;
