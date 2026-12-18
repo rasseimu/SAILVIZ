@@ -285,10 +285,17 @@ function validIntervalsDetailed(track, windSeries, o) {
     const last = intervals[intervals.length - 1];
     if (last && last[1] === lo) last[1] = hi; else intervals.push([lo, hi]);
   };
-  const drop = (lo, hi, code) => {
+  const drop = (lo, hi, code, infoOnly = false) => {
     if (!(hi > lo)) return;
     const last = excluded[excluded.length - 1];
-    if (last && last.hi === lo && last.code === code) last.hi = hi; else excluded.push({ lo, hi, code });
+    // code・_infoOnly が同じ隣接区間は結合する（B3-P3-1: infoOnly 区間も drop() と同様に結合）
+    if (last && last.hi === lo && last.code === code && !!last._infoOnly === infoOnly) {
+      last.hi = hi;
+    } else {
+      const entry = { lo, hi, code };
+      if (infoOnly) entry._infoOnly = true;
+      excluded.push(entry);
+    }
   };
 
   // 読込時に点を除いた時間帯(track.excludedIntervals)。項目のない旧データは、除いた点の跡を
@@ -304,11 +311,13 @@ function validIntervalsDetailed(track, windSeries, o) {
     if (!(dt > 0)) continue; // 同時刻・逆順は区間を作らない
     const code = subIntervalFailure(a, b, dt, o) ?? (dt > gapLimit ? 'record-gap' : null);
     if (code) { drop(a.t, b.t, code); continue; }
-    // 風軸: 系列端から windTolMs 以内の時刻だけを残す(小区間の途中で切る)。
-    const lo = Math.max(a.t, wLo), hi = Math.min(b.t, wHi);
-    if (lo > a.t) drop(a.t, Math.min(lo, b.t), 'wind-out-of-range');
-    if (hi > lo) keep(lo, hi);
-    if (hi < b.t) drop(Math.max(hi, a.t), b.t, 'wind-out-of-range');
+    // B3方針: wind-out-of-range は「明らかな異常」でないため比較区間から除外しない。
+    // 信頼度情報としてのみ記録する(excludedMs に加算しないよう _infoOnly フラグを付ける)。
+    // 風向はクランプ値(windFromAt の端点クランプ)を使うため VMG 計算は動作する。
+    keep(a.t, b.t);
+    const roLo = Math.max(a.t, wLo), roHi = Math.min(b.t, wHi);
+    if (roLo > a.t) drop(a.t, Math.min(roLo, b.t), 'wind-out-of-range', true);
+    if (roHi < b.t) drop(Math.max(roHi, a.t), b.t, 'wind-out-of-range', true);
   }
   if (!recorded || recorded.length === 0) return { intervals, excluded };
 
@@ -431,6 +440,7 @@ export function assessComparison(tracks, windSeriesByTrack, opts = {}) {
   const noWind = [];
   const validByTrack = new Map();
   const excludedMs = new Map(); // code -> 生の重なり時間内で除外された ms
+  const infoOnlyMs = new Map(); // _infoOnly な理由(wind-out-of-range 等) → 主理由選択に使わず信頼度情報として添える
   for (const t of withData) {
     const ws = wsOf(t);
     if (ws.length === 0) { noWind.push(t); continue; }
@@ -439,7 +449,13 @@ export function assessComparison(tracks, windSeriesByTrack, opts = {}) {
     validByTrack.set(t, d.intervals);
     for (const e of d.excluded) {
       const ms = sumMs(intersectIntervals([[e.lo, e.hi]], rawOverlapIvs));
-      if (ms > 0) excludedMs.set(e.code, (excludedMs.get(e.code) ?? 0) + ms);
+      if (ms <= 0) continue;
+      if (e._infoOnly) {
+        // wind-out-of-range 等の情報のみ理由: 主理由の選択には使わず、情報として reasons に添える
+        infoOnlyMs.set(e.code, (infoOnlyMs.get(e.code) ?? 0) + ms);
+      } else {
+        excludedMs.set(e.code, (excludedMs.get(e.code) ?? 0) + ms);
+      }
     }
   }
 
@@ -578,7 +594,8 @@ export function assessComparison(tracks, windSeriesByTrack, opts = {}) {
     }
   }
   for (const [code, fmt] of Object.entries(EXCLUSION_MESSAGES)) {
-    if (code !== primaryCode && excludedMs.get(code) > 0) reasons.push(reason(code, fmt(o, false)));
+    const hasExcluded = excludedMs.get(code) > 0 || infoOnlyMs.get(code) > 0;
+    if (code !== primaryCode && hasExcluded) reasons.push(reason(code, fmt(o, false)));
   }
   if (primaryCode !== 'no-same-point-of-sail' && anyPosMs > samePosPreMs) {
     reasons.push(reason('no-same-point-of-sail', '走種が異なる時間帯は比較から除外しました'));

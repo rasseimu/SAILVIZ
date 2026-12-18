@@ -1,12 +1,13 @@
 // src/progress.js
 // #progress-screen に「横タブ(全て＋名簿) × 目標変化/課題進捗(3段階)/風速別発見/解決量推移グラフ」を描画。
 // 反省(真実源)は全練習ファイルから集め、進捗段階は sailviz.progress オーバーレイで持つ。
-import { memberList } from './members.js';
+import { memberList, memberLabel } from './members.js';
 import {
   loadProgress, saveProgress, setIssueStage, setGoalDone, setTextOverride,
-  addComment, removeComment, hasAiComment, summarize, setCardDeleted,
+  addComment, removeComment, hasAiComment, summarize, setCardDeleted, commentName,
 } from './progressstore.js';
 import { renderChart } from './chartview.js';
+import { icon } from './icons.js';
 import { generateAiComments } from './aicomment.js';
 import { generatePeerComments } from './peerlearning.js';
 import { geminiGenerate } from './gemini.js';
@@ -45,6 +46,7 @@ function fmtDateTime(ms) {
   }).format(new Date(ms));
 }
 const HIDE_COMMENTS_KEY = 'sailviz.progress.hideComments';
+const COMMENT_NAME_KEY = 'sailviz.progress.commentName'; // 前に選んだコメントの名前(このブラウザだけ)
 
 // loadProgressData/saveProgressData を注入すると保存フォルダのファイルへ永続化できる。
 // 未指定時は従来どおり localStorage のみ(単体でも動く)。
@@ -65,12 +67,18 @@ export function createProgress({
   let goalView = 'changes'; // 目標の変化枠の表示 'changes'(目標の変化) | 'roadmap'(現在地ステッパー・一時状態)
   let entriesLoading = false; // 練習(反省)読込中=true。軽量なロードマップ枠を先に描画するための一時状態。
   const selectedCards = new Set(); // AIコメント対象に選んだカード `${reflId}:${field}`(一時的・保存しない)
+  const savedCommentName = () => { try { return globalThis.localStorage?.getItem(COMMENT_NAME_KEY) ?? null; } catch { return null; } };
   let hideComments = (() => { try { return globalThis.localStorage?.getItem(HIDE_COMMENTS_KEY) === '1'; } catch { return false; } })();
 
-  // 進捗の保存はUIを止めないよう非同期・投げっぱなし(失敗はログのみ。
-  // saveProgressData 側で localStorage ミラーも行うため最低限は残る)。
+  // 進捗の保存はUIを止めないよう非同期・投げっぱなし。失敗(名簿外の名前で断られた等)は画面に出し、
+  // サーバの内容を読み直す(手元の内容のままだと以後の保存も断られ続け、再読込で編集が消えるため)。
   function persist() {
-    Promise.resolve(saveProgressData(progress)).catch((e) => console.error('進捗の保存に失敗', e));
+    Promise.resolve(saveProgressData(progress)).catch((e) => {
+      console.error('進捗の保存に失敗', e);
+      const st = $('progress-save-status');
+      if (st) st.textContent = `保存できませんでした(${e?.message || e})。読み直しました`;
+      render().catch((err) => console.error('進捗の読み直しに失敗', err));
+    });
   }
 
   // 全エントリの反省を平坦化。id で重複排除(先勝ち)＝保存済みファイルと
@@ -90,7 +98,7 @@ export function createProgress({
 
   function renderNav() {
     const nav = $('progress-nav');
-    const items = [{ key: 'all', label: '全て' }, ...memberList().map((m) => ({ key: m.fullName, label: m.fullName }))];
+    const items = [{ key: 'all', label: '全て' }, ...memberList().map((m) => ({ key: m.fullName, label: m.displayName ?? m.fullName }))];
     nav.innerHTML = items.map((it) =>
       `<button type="button" class="dashboard-nav-item${it.key === selected ? ' active' : ''}" data-key="${esc(it.key)}">${esc(it.label)}</button>`
     ).join('');
@@ -117,7 +125,7 @@ export function createProgress({
     const childBreakdownHtml = (ms) => {
       const rows = ms.filter((m) => (m.children || []).length).map((m) => {
         const items = m.children.map((c) =>
-          `<li class="pq-rm-child${c.done ? ' pq-rm-child-done' : ''}">${c.done ? '✓' : '▢'} ${esc(c.title)}</li>`).join('');
+          `<li class="pq-rm-child${c.done ? ' pq-rm-child-done' : ''}">${icon(c.done ? 'check-square' : 'square')} ${esc(c.title)}</li>`).join('');
         return `<div class="pq-rm-stage"><div class="pq-rm-stage-title">${esc(m.title)}</div><ul class="pq-rm-childlist">${items}</ul></div>`;
       }).join('');
       return rows ? `<div class="pq-rm-children">${rows}</div>` : '';
@@ -125,9 +133,9 @@ export function createProgress({
     const one = (name, withName) => {
       const e = roadmapData[name] || {};
       const ms = e.milestones || [];
-      const goal = e.goal ? `<span class="pq-rm-goal">🎯 ${esc(e.goal)}</span>` : '';
+      const goal = e.goal ? `<span class="pq-rm-goal">${icon('target')} ${esc(e.goal)}</span>` : '';
       const head = withName
-        ? `<div class="pq-rm-name">${esc(name)}${goal}</div>`
+        ? `<div class="pq-rm-name">${esc(memberLabel(name))}${goal}</div>`
         : (goal ? `<div class="pq-rm-name">${goal}</div>` : '');
       // 単一部員表示のみ小目標の内訳を出す(全員表示は俯瞰のステッパーのみ)。
       const breakdown = withName ? '' : childBreakdownHtml(ms);
@@ -142,14 +150,14 @@ export function createProgress({
 
   // 名前接頭辞＋編集可能テキスト(表示 or 入力)を返す。field ∈ {goal,issue,discovery}。
   function editable(field, reflId, name, text) {
-    const prefix = selected === 'all' ? `<span class="et-name">${esc(name)}：</span>` : '';
+    const prefix = selected === 'all' ? `<span class="et-name">${esc(memberLabel(name))}：</span>` : '';
     if (editing === `${reflId}:${field}`) {
       return `${prefix}<textarea class="edit-input" rows="1" data-refl="${esc(reflId)}" data-field="${field}">${esc(text)}</textarea>`
         + `<button class="edit-save writes-json" data-refl="${esc(reflId)}" data-field="${field}">保存</button>`
         + '<button class="edit-cancel">取消</button>';
     }
     return `${prefix}<span class="et-text">${esc(text)}</span>`
-      + `<button class="edit-btn" data-refl="${esc(reflId)}" data-field="${field}" title="編集">✎</button>`;
+      + `<button class="edit-btn" data-refl="${esc(reflId)}" data-field="${field}" title="編集" aria-label="編集">${icon('edit-2')}</button>`;
   }
 
   // カード要素の属性(選択キー＋選択中クラス)。field ∈ {goal,issue,discovery}。
@@ -172,14 +180,23 @@ export function createProgress({
   // コメント吹き出しアイコン。クリックで入力欄を開く。非表示設定時は出さない。
   function commentIcon(field, reflId) {
     if (hideComments) return '';
-    return `<button class="comment-btn" data-cfield="${field}" data-crefl="${esc(reflId)}" title="コメント">💬</button>`;
+    return `<button class="comment-btn" data-cfield="${field}" data-crefl="${esc(reflId)}" title="コメント" aria-label="コメント">${icon('message-square')}</button>`;
   }
 
   // カード内容の下に積むコメント一覧＋(入力中なら)入力欄。field ∈ {goal,issue,discovery}。
+  // コメントの名前の選択(名簿から。前に選んだ名前が名簿にあれば初期値)。入力中の欄にだけ出す。
+  function commentNameSelect() {
+    const roster = memberList();
+    const name = commentName(roster, savedCommentName());
+    const placeholder = roster.length ? '名前' : '名簿に名前がありません';
+    return `<select class="comment-name" aria-label="名前"><option value="">${placeholder}</option>${
+      roster.map((m) => `<option value="${esc(m.fullName)}"${m.fullName === name ? ' selected' : ''}>${esc(m.displayName ?? m.fullName)}</option>`).join('')}</select>`;
+  }
+
   function commentSection(field, reflId, comments) {
     if (hideComments) return '';
     const list = (comments || []).map((c, i) => {
-      const badge = c.ai ? '<span class="comment-ai-badge" title="AI生成">🤖</span>' : '';
+      const badge = c.ai ? `<span class="comment-ai-badge" title="AI生成">${icon('cpu')}</span>` : '';
       // 出典: 新形式は refs 配列(複数可)、旧形式は単一 link/title。
       const refs = c.refs || (c.ai && (c.link || c.title) ? [{ link: c.link || null, title: c.title }] : []);
       let link = '';
@@ -189,11 +206,12 @@ export function createProgress({
           : `<span class="comment-ref-src">${esc(r.title || '参考')}</span>`));
         link = ` <span class="comment-refs">（出典: ${parts.join('、')}）</span>`;
       }
+      const who = c.author ? `<span class="comment-author">${esc(memberLabel(c.author))}</span>` : '';
       return `<div class="comment-row${c.ai ? ' comment-ai' : ''}"><span class="comment-when">${fmtDateTime(c.ts)}<button class="comment-del writes-json" data-cfield="${field}" data-crefl="${esc(reflId)}" data-cidx="${i}" title="削除">×</button></span>`
-        + `${badge}<span class="comment-text">${esc(c.text)}${link}</span></div>`;
+        + `${badge}${who}<span class="comment-text">${esc(c.text)}${link}</span></div>`;
     }).join('');
     const input = commenting === `${reflId}:${field}`
-      ? `<div class="comment-input-row"><textarea class="comment-input" rows="1" data-cfield="${field}" data-crefl="${esc(reflId)}" placeholder="コメントを入力"></textarea>`
+      ? `<div class="comment-input-row">${commentNameSelect()}<textarea class="comment-input" rows="1" data-cfield="${field}" data-crefl="${esc(reflId)}" placeholder="コメントを入力"></textarea>`
         + `<button class="comment-save writes-json" data-cfield="${field}" data-crefl="${esc(reflId)}">追加</button>`
         + '<button class="comment-cancel">取消</button></div>'
       : '';
@@ -233,11 +251,11 @@ export function createProgress({
       + `<button class="pq-gv-btn${goalView === 'roadmap' ? ' active' : ''}" data-goalview="roadmap">ロードマップ</button></span>`;
     const goalBody = goalView === 'roadmap'
       ? `<div class="pq-roadmap">${roadmapPanelHtml()}</div>`
-        + '<div class="pq-roadmap-edit"><button type="button" class="pq-roadmap-edit-btn" data-roadmap-edit>🎯 目標ロードマップを変更</button></div>'
+        + `<div class="pq-roadmap-edit"><button type="button" class="pq-roadmap-edit-btn" data-roadmap-edit>${icon('target')} 目標ロードマップを変更</button></div>`
       : `<div class="goal-cards">${goalsHtml || '<p>(目標なし)</p>'}</div>`;
 
     const loadingBanner = entriesLoading
-      ? '<div class="pq-loading">練習データを集計中…</div>' : '';
+      ? '<div class="pq-loading"><span class="pq-spinner"></span>練習データを集計中…</div>' : '';
     content.innerHTML =
       loadingBanner
       + `<section class="progress-section pq-goals"><div class="pq-goals-head"><h3>目標の変化</h3>${goalToggle}</div>${goalBody}</section>`
@@ -260,10 +278,10 @@ export function createProgress({
     const rows = items.map((t) =>
       `<li class="trash-row"><span class="trash-kind">${FIELD_LABEL[t.field] || ''}</span>`
       + `<span class="trash-when">${fmtDate(t.dateMs)}</span>`
-      + (selected === 'all' ? `<span class="et-name">${esc(t.name)}：</span>` : '')
+      + (selected === 'all' ? `<span class="et-name">${esc(memberLabel(t.name))}：</span>` : '')
       + `<span class="trash-text">${esc(t.text)}</span>`
       + `<button class="card-restore" data-restore-field="${t.field}" data-restore-refl="${esc(t.reflId)}">復元</button></li>`).join('');
-    el.innerHTML = `<div class="pq-trash"><h3>🗑 ゴミ箱 (${items.length})</h3><ul class="trash-list">${rows}</ul></div>`;
+    el.innerHTML = `<div class="pq-trash"><h3>${icon('trash-2')} ゴミ箱 (${items.length})</h3><ul class="trash-list">${rows}</ul></div>`;
     el.querySelectorAll('.card-restore').forEach((btn) =>
       btn.addEventListener('click', () => {
         progress = setCardDeleted(progress, btn.dataset.restoreRefl, btn.dataset.restoreField, false);
@@ -345,9 +363,14 @@ export function createProgress({
         const input = content.querySelector('.comment-input');
         if (input) { input.focus(); autogrow(input); }
       }));
+    // 名前(名簿から選ぶ)が無ければ追加しない。選んだ名前は次の入力の初期値に覚える。
     const addC = (input) => {
+      const sel = content.querySelector('.comment-name');
+      const author = sel?.value || '';
+      if (!author) { sel?.classList.add('comment-name-missing'); sel?.focus(); return; }
+      try { globalThis.localStorage?.setItem(COMMENT_NAME_KEY, author); } catch { /* noop */ }
       const ms = Date.now();
-      progress = addComment(progress, input.dataset.crefl, input.dataset.cfield, input.value, ms);
+      progress = addComment(progress, input.dataset.crefl, input.dataset.cfield, input.value, ms, { author });
       persist();
       commenting = null;
       renderBody();
@@ -357,6 +380,8 @@ export function createProgress({
         const input = content.querySelector('.comment-input');
         if (input) addC(input);
       }));
+    content.querySelectorAll('.comment-name').forEach((sel) =>
+      sel.addEventListener('change', () => sel.classList.remove('comment-name-missing')));
     content.querySelectorAll('.comment-cancel').forEach((btn) =>
       btn.addEventListener('click', () => { commenting = null; renderBody(); }));
     content.querySelectorAll('.comment-input').forEach((input) => {
@@ -583,6 +608,8 @@ export function createProgress({
   async function render() {
     // 1st pass: 軽量オーバーレイ(進捗・ロードマップ)を先に取得し、骨組みを即描画。
     // 保存済み全練習の読込(重い)を待たずにロードマップ枠が見えるようにする。
+    const content = $('progress-content');
+    if (content) content.innerHTML = '<div class="pq-loading pq-loading-full"><span class="pq-spinner"></span>読み込み中…</div>';
     progress = await loadProgressData();
     roadmapData = await loadRoadmapData();
     reflections = [];

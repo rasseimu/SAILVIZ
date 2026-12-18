@@ -6,9 +6,15 @@ export function createStore(api) {
   return {
     listProjects: () => api.apiListProjects(),
     listSummaries: () => api.apiListSummaries(),
-    readProject: (name) => api.apiGetProject(name),
-    writeProject: (name, obj) => api.apiPutProject(name, obj),
-    deleteProject: (name) => api.apiDeleteProject(name),
+    listReflections: () => api.apiListReflections(),
+    // 練習は ID で読み書きする。新規だけ名前(採番済みのファイル名)を渡して作り、{ id, name } を受け取る。
+    createProject: (name, obj) => api.apiCreateProject(name, obj),
+    readProject: (id) => api.apiGetProject(id),
+    writeProject: (id, obj) => api.apiPutProject(id, obj),
+    deleteProject: (id) => api.apiDeleteProject(id),
+    // 動画一覧だけの読み・追記(練習全体の PUT を使わない)。
+    readProjectVideos: (id) => api.apiGetProjectVideos(id),
+    appendProjectVideos: (id, videos) => api.apiAppendProjectVideos(id, videos),
     readProgress: () => api.apiGetOverlay('progress'),
     writeProgress: (obj) => api.apiPutOverlay('progress', obj),
     readRoadmap: () => api.apiGetOverlay('roadmap'),
@@ -19,7 +25,22 @@ export function createStore(api) {
     async lock() { await api.apiLock(); unlocked = false; },
     session: () => api.apiSession(),
     login: (user, pw) => api.apiLogin(user, pw),
-    logout: () => api.apiLogout(),
+    // ランディングのログイン: 部内共有のログインを先に試し、だめでメールアドレスの形ならアカウントで試す。
+    // 戻り値 { ok, kind: 'shared' | 'account', error }。共有ログインが無効なサーバーは共有ログインを 401 で断る。
+    async loginAny(id, pw) {
+      const shared = await api.apiLogin(id, pw);
+      if (shared.ok) return { ok: true, kind: 'shared' };
+      if (!String(id).includes('@')) return { ok: false, error: shared.error };
+      const account = await api.apiAccountLogin(id, pw);
+      return account.ok ? { ok: true, kind: 'account' } : { ok: false, error: account.error };
+    },
+    // 共有ログインとアカウントのセッションの両方を失効させる。片方が失敗しても他方は呼ぶ。
+    // 共有ログアウトの失敗は従来どおり呼び出し側へ投げる。
+    async logout() {
+      const [shared] = await Promise.allSettled([api.apiLogout(), api.apiAccountLogout()]);
+      if (shared.status === 'rejected') throw shared.reason;
+    },
+    me: () => api.apiMe(),
   };
 }
 

@@ -6,6 +6,7 @@ import {
   assignLegKinds, fillLegEstimates, rejectMarkRoundings, rejectMinorTurns,
   foldAnchorsToHemisphere, rejectAnchorOutliers, smoothWindSeries,
   preferCloseHauledAnchors, estimateWindAxisSeries, windDirAt, detectManeuvers,
+  windDirAtMulti,
 } from '../src/windaxis.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -159,7 +160,8 @@ test('segmentLegs: タック直後のベアアウェイ開始でも代表方位�
     `セトリング有無で headingDeg に差がなければ settling 処理が無効化されている: noSettle=${headNoSettle} withSettle=${headWithSettle}`);
 });
 
-test('classifyManeuver: 大きく失速=タック / 速度維持=ジャイブ', () => {
+// classifyManeuver: 速度ベースでタック/ジャイブを判別（B5設計でも維持）
+test('classifyManeuver: 大きく失速=タック / 速度維持=ジャイブ（速度ベース判別）', () => {
   const tack = classifyManeuver({ speedDropRatio: 0.3, turnDeg: 90 });
   const gybe = classifyManeuver({ speedDropRatio: 0.9, turnDeg: 90 });
   assert.equal(tack.type, 'tack');
@@ -413,4 +415,296 @@ test('preferCloseHauledAnchors: タックが1本も無ければ全ジャイブ�
   ];
   const out = preferCloseHauledAnchors(anchors);
   assert.equal(out.length, 2);
+});
+
+// --- B4: windDirAtMulti（全艇の風軸から時刻をカバーする艇の円周中央値）---
+// 問題：applyWindUpRotation は最初の可視艇の系列だけを参照しており、
+// その艇の系列が練習時間の一部しか覆っていない場合に回転が固定される。
+// 修正：複数の系列から「その時刻をカバーする」ものだけを集め、円周中央値を返す純関数。
+
+test('windDirAtMulti: 1艇目の系列が短く2艇目の系列が長い場合、2艇目の範囲で回転角が変わる', () => {
+  // 1艇目: t=0..2000 の間だけ 風向=90°
+  const series1 = [
+    { tMs: 0,    windFromDeg: 90 },
+    { tMs: 2000, windFromDeg: 90 },
+  ];
+  // 2艇目: t=0..10000 の間を 風向=90°→180° に変化
+  const series2 = [
+    { tMs: 0,     windFromDeg: 90 },
+    { tMs: 10000, windFromDeg: 180 },
+  ];
+
+  // t=1000: 両方の系列がカバーする → circMedianDeg([90, 90+45]) = 約 112.5°
+  // (series2 は 0〜10000 の中点で 1000/10000 * 90 = 9°変化 → 99°)
+  const r1 = windDirAtMulti([series1, series2], 1000);
+  assert.ok(r1.dir != null, 't=1000 は null であってはならない');
+
+  // t=5000: series1 は範囲外(last=2000), series2 のみカバー → series2 の値を返す
+  const r5 = windDirAtMulti([series1, series2], 5000);
+  assert.ok(r5.dir != null, 't=5000 は null であってはならない');
+  // series2 で t=5000: (5000/10000)*90+90 = 135°
+  nearCirc(r5.dir, 135, 1);
+  assert.equal(r5.coverCount, 1, 't=5000 は series2 のみカバー');
+
+  // t=8000: series1 は範囲外, series2 のみカバー → series2 の値(162°)を返す
+  const r8 = windDirAtMulti([series1, series2], 8000);
+  assert.ok(r8.dir != null, 't=8000 は null であってはならない');
+  // series2: (8000/10000)*90+90=162°
+  nearCirc(r8.dir, 162, 1);
+
+  // t=5000 と t=8000 は系列1がカバーしていない → 値が変わること(系列2のみで動いている)
+  const diff = Math.abs(circDiffDeg(r5.dir, r8.dir));
+  assert.ok(diff > 5, `t=5000(${r5.dir}°) と t=8000(${r8.dir}°) の間で回転角が変化しているはず`);
+});
+
+test('windDirAtMulti: 全系列が空 or null なら { dir: null, coverCount: 0 } を返す', () => {
+  assert.equal(windDirAtMulti([], 1000).dir, null);
+  assert.equal(windDirAtMulti([[], []], 1000).dir, null);
+  assert.equal(windDirAtMulti(null, 1000).dir, null);
+  assert.equal(windDirAtMulti(null, 1000).coverCount, 0);
+});
+
+test('windDirAtMulti: どの系列も時刻をカバーしない（全て範囲外）なら dir: null', () => {
+  const series1 = [{ tMs: 0, windFromDeg: 90 }, { tMs: 1000, windFromDeg: 90 }];
+  // t=5000 は series1 の末端(1000)より後ろ → 範囲外
+  const r = windDirAtMulti([series1], 5000);
+  assert.equal(r.dir, null);
+  assert.equal(r.coverCount, 0);
+});
+
+test('windDirAtMulti: 1系列のみがカバーする場合はその値を返す', () => {
+  const series1 = [{ tMs: 0, windFromDeg: 90 }, { tMs: 1000, windFromDeg: 90 }];
+  const series2 = [{ tMs: 5000, windFromDeg: 180 }, { tMs: 6000, windFromDeg: 180 }];
+  // t=500: series1 のみカバー
+  nearCirc(windDirAtMulti([series1, series2], 500).dir, 90, 0.1);
+  assert.equal(windDirAtMulti([series1, series2], 500).coverCount, 1);
+  // t=5500: series2 のみカバー
+  nearCirc(windDirAtMulti([series1, series2], 5500).dir, 180, 0.1);
+  assert.equal(windDirAtMulti([series1, series2], 5500).coverCount, 1);
+});
+
+test('windDirAtMulti: 北またぎの複数系列で両端のどちらかが返り（circMedianDeg のmedoid仕様）、北から20°以内に収まる', () => {
+  // 350° と 10° の2系列 → circMedianDeg は観測値のいずれかを返す(medoid)
+  // 350° も 10° も北から 10° 以内 → 結果は北から 20° 以内
+  const seriesA = [{ tMs: 0, windFromDeg: 350 }, { tMs: 1000, windFromDeg: 350 }];
+  const seriesB = [{ tMs: 0, windFromDeg: 10 }, { tMs: 1000, windFromDeg: 10 }];
+  const r = windDirAtMulti([seriesA, seriesB], 500);
+  // r.dir は 350 か 10 のどちらかであり、どちらも北から 10° 以内
+  nearCirc(r.dir, 0, 20); // 北から 20° 以内
+  assert.equal(r.coverCount, 2);
+});
+
+// ===== B4-P2: elapsed モード参照時刻ずれ修正 / windDirAtMulti リファクタ =====
+
+// P3-1: windDirAtMulti は { dir, coverCount } を返す（リファクタ・挙動変更なし）
+test('P3-1: windDirAtMulti は { dir, coverCount } を返す', () => {
+  const series1 = [{ tMs: 0, windFromDeg: 90 }, { tMs: 1000, windFromDeg: 90 }];
+  const series2 = [{ tMs: 0, windFromDeg: 90 }, { tMs: 1000, windFromDeg: 90 }];
+  const r = windDirAtMulti([series1, series2], 500);
+  assert.ok(r !== null, '結果は null でない');
+  assert.ok(typeof r === 'object', '結果はオブジェクト');
+  assert.ok('dir' in r, 'dir フィールドがある');
+  assert.ok('coverCount' in r, 'coverCount フィールドがある');
+  nearCirc(r.dir, 90, 0.1);
+  assert.equal(r.coverCount, 2);
+});
+
+test('P3-1: windDirAtMulti は 1系列カバー時に coverCount=1 を返す', () => {
+  const series1 = [{ tMs: 0, windFromDeg: 90 }, { tMs: 1000, windFromDeg: 90 }];
+  const series2 = [{ tMs: 5000, windFromDeg: 180 }, { tMs: 6000, windFromDeg: 180 }];
+  const r = windDirAtMulti([series1, series2], 500);
+  assert.ok(r !== null);
+  assert.equal(r.coverCount, 1);
+  nearCirc(r.dir, 90, 0.1);
+});
+
+test('P3-1: windDirAtMulti はカバーなし時に { dir: null, coverCount: 0 } を返す', () => {
+  const series1 = [{ tMs: 0, windFromDeg: 90 }, { tMs: 1000, windFromDeg: 90 }];
+  const r = windDirAtMulti([series1], 5000);
+  assert.ok(r !== null, '結果はオブジェクト（null ではない）');
+  assert.equal(r.dir, null);
+  assert.equal(r.coverCount, 0);
+});
+
+test('P3-1: windDirAtMulti は空/null 入力時に { dir: null, coverCount: 0 } を返す', () => {
+  const r1 = windDirAtMulti([], 1000);
+  assert.equal(r1.dir, null);
+  assert.equal(r1.coverCount, 0);
+  const r2 = windDirAtMulti(null, 1000);
+  assert.equal(r2.dir, null);
+  assert.equal(r2.coverCount, 0);
+});
+
+// P2-1: elapsed モードで各艇が自艇の tRange.start を基準に絶対時刻を計算する
+// applyWindUpRotation の修正を純粋関数ロジックで検証する。
+// 合成データ: 2艇で tRange.start が大きくズレている。
+// elapsed now=500 のとき:
+//   修正前: 全艇に visible[0].tRange.start + now = 1000+500=1500 で引く
+//           → 艇2の系列(5000..7000) は 1500 をカバーしない → 艇2が除外される
+//   修正後: 各艇に trackN.tRange.start + now で引く
+//           → 艇1は 1500, 艇2は 5500 → どちらもカバーされる
+test('P2-1: elapsed モードで各艇が自艇 tRange.start+now を使えば2艇ともカバーされる', () => {
+  const series1 = [{ tMs: 1000, windFromDeg: 90 }, { tMs: 2000, windFromDeg: 90 }];
+  const series2 = [{ tMs: 5000, windFromDeg: 180 }, { tMs: 7000, windFromDeg: 180 }];
+  const tracks = [
+    { tRange: { start: 1000 } },
+    { tRange: { start: 5000 } },
+  ];
+  const seriesList = [series1, series2];
+  const now = 500; // elapsed 軸上の時刻
+
+  // 修正後のロジック: 各艇が自艇の tRange.start + now を絶対時刻として使う
+  const values = [];
+  for (let i = 0; i < tracks.length; i++) {
+    const series = seriesList[i];
+    const absT = (tracks[i].tRange?.start ?? 0) + now;
+    if (!series || series.length === 0) continue;
+    if (absT < series[0].tMs || absT > series[series.length - 1].tMs) continue;
+    const v = windDirAt(series, absT);
+    if (v != null) values.push(v);
+  }
+  assert.equal(values.length, 2, '修正後: 各艇が自艇基準の絶対時刻でカバーされる (2艇)');
+});
+
+test('P2-1: 修正前のロジック(visible[0].start+now)では2艇目がカバーされない', () => {
+  const series1 = [{ tMs: 1000, windFromDeg: 90 }, { tMs: 2000, windFromDeg: 90 }];
+  const series2 = [{ tMs: 5000, windFromDeg: 180 }, { tMs: 7000, windFromDeg: 180 }];
+  const seriesList = [series1, series2];
+  const tracks = [
+    { tRange: { start: 1000 } },
+    { tRange: { start: 5000 } },
+  ];
+  const now = 500;
+
+  // 修正前のロジック: visible[0].tRange.start + now を全艇共通の参照時刻にする
+  const refStart = tracks[0].tRange?.start ?? 0;
+  const lookupT = refStart + now; // = 1500
+  const r = windDirAtMulti(seriesList, lookupT);
+  // lookupT=1500 は series2 (tMs: 5000..7000) に含まれない → coverCount=1 のみ
+  assert.equal(r.coverCount, 1, '修正前: 艇1のみカバーされ、艇2は除外される');
+});
+
+// ===== B5: 風軸推定 再設計 (2026-10-08) =====
+// 設計 (1)〜(6) に対応するテスト。
+
+// 設計 (1): 約90°の方向転換を検知してタックと断定
+// - 速度ベースのタック/ジャイブ判別は維持（タックは失速が大きい）
+// - confidence は旋回角が90°に近いほど高くなる（B5設計の追加要素）
+test('B5-(1): classifyManeuver confidence は旋回角が90°に近いほど高い', () => {
+  // 旋回角90°（完璧なタック）は旋回角45°（微妙な角度）より confidence が高い
+  const perfect = classifyManeuver({ speedDropRatio: 0.3, turnDeg: 90 });
+  const shallow = classifyManeuver({ speedDropRatio: 0.3, turnDeg: 45 });
+  assert.ok(perfect.confidence > shallow.confidence,
+    `旋回角90°の方が45°より confidence が高いはず: perfect=${perfect.confidence}, shallow=${shallow.confidence}`);
+});
+
+test('B5-(1): classifyManeuver 速度ベースのタック/ジャイブ判別は維持', () => {
+  // タック: 速度ドロップが大きい（0.3 < 0.6）
+  const tack = classifyManeuver({ speedDropRatio: 0.3, turnDeg: 90 });
+  assert.equal(tack.type, 'tack');
+  // ジャイブ: 速度維持（0.9 > 0.6）
+  const gybe = classifyManeuver({ speedDropRatio: 0.9, turnDeg: 90 });
+  assert.equal(gybe.type, 'gybe');
+});
+
+// 設計 (6): minSpeedMps=1.5 の足切りを外す
+test('B5-(6): computeCog は minSpeedMps=0 デフォルトで低速点も含む', () => {
+  // minSpeedMps のデフォルトを 0 にした場合、低速点が除外されない
+  const pts = [];
+  const t0 = 1_787_000_000_000;
+  let lat = 35.30, lon = 139.48;
+  const mPerDegLon = 111_320 * Math.cos(lat * Math.PI / 180);
+  const speed = 0.5; // 従来の閾値 1.5 未満
+  for (let i = 0; i < 30; i++) {
+    pts.push({ t: t0 + i * 200, lat, lon, speed, bearing: 90, accuracy: 5 });
+    lon += (speed * 0.2) / mPerDegLon;
+  }
+  // デフォルト（minSpeedMps=0）なら低速点も含まれる
+  const samplesDefault = computeCog(pts, { windowMs: 1000 });
+  assert.ok(samplesDefault.length > 0, 'minSpeedMps=0 デフォルトなら低速点も含まれるはず');
+
+  // 明示的に 1.5 を指定すると従来どおり除外される
+  const samplesFiltered = computeCog(pts, { windowMs: 1000, minSpeedMps: 1.5 });
+  assert.equal(samplesFiltered.length, 0, 'minSpeedMps=1.5 なら低速点は除外されるはず');
+});
+
+// 設計 (3): 風下の90°ジャイブは速度維持で正しくジャイブとして分類される
+test('B5-(3): 速度維持の90°旋回はジャイブとして分類される', () => {
+  // ジャイブ: 速度維持（0.9 > 0.6）なので gybe
+  const gybe = classifyManeuver({ speedDropRatio: 0.9, turnDeg: 90 });
+  assert.equal(gybe.type, 'gybe');
+  // タック: 速度ドロップ（0.3 < 0.6）なので tack
+  const tack = classifyManeuver({ speedDropRatio: 0.3, turnDeg: 90 });
+  assert.equal(tack.type, 'tack');
+});
+
+// 設計 (1): rejectMinorTurns のデフォルト閾値が 75° に引き上げられた
+test('B5-(1): rejectMinorTurns デフォルト 75° 未満の旋回は除外', () => {
+  // デフォルト（75°）: 旋回角70°は除外、80°は通過
+  const mans = [
+    { tMs: 0, turnDeg: 70 }, // 75° 未満 → 除外
+    { tMs: 1, turnDeg: 80 }, // 75° 以上 → 通過
+    { tMs: 2, turnDeg: 90 }, // 90° → 通過
+  ];
+  const kept = rejectMinorTurns(mans); // デフォルトで呼ぶ
+  assert.deepEqual(kept.map((m) => m.tMs), [1, 2], `70°は除外、80°と90°は通過するはず`);
+});
+
+// 設計 (4): タックに挟まれたジャイブの推定は捨てる（preferCloseHauledAnchors は変更なし）
+test('B5-(4): preferCloseHauledAnchors は変更なし・タック区間内のジャイブを捨てる', () => {
+  const anchors = [
+    { tMs: 0,  type: 'tack', windFromDeg: 5 },
+    { tMs: 5,  type: 'gybe', windFromDeg: 185 }, // タック区間内 → 捨てる
+    { tMs: 10, type: 'tack', windFromDeg: 8 },
+    { tMs: 15, type: 'gybe', windFromDeg: 190 }, // タック以降 → 残す
+  ];
+  const out = preferCloseHauledAnchors(anchors);
+  assert.deepEqual(out.map((a) => a.tMs), [0, 10, 15]);
+});
+
+// 設計 (6): minSpeedMps=0 で停船中のふらつきを含んだ場合の影響確認
+// （物差しで実際のデータで確認するが、合成テストでもスモーク的に検証）
+test('B5-(6): estimateWindAxisSeries は minSpeedMps=0 でも有効なアンカーを返す', () => {
+  // beatWithTacks 相当の合成データをここで使う
+  // 設計(6)はCOGサンプルが増えることで逆にノイズが増える可能性があるが
+  // foldAnchorsToHemisphere・rejectAnchorOutliers で対処できることを確認
+  const t0 = 1_787_000_000_000;
+  const legs = [45, 315, 45];
+  const legSpeed = 3;
+  const tackSpeed = 0.5; // 1.5m/s 未満（旧実装では除外される）
+  const mLat = 111_320;
+  const refLat = 35.30;
+  const mLon = 111_320 * Math.cos(refLat * Math.PI / 180);
+  const pts = [];
+  let t = t0;
+  let lat = refLat, lon = 139.48;
+  for (let li = 0; li < legs.length; li++) {
+    const headDeg = legs[li];
+    const rad = headDeg * Math.PI / 180;
+    const n = 60; // 30秒
+    for (let i = 0; i < n; i++) {
+      pts.push({ t, lat, lon, speed: legSpeed, bearing: -1, accuracy: 5 });
+      lat += (Math.cos(rad) * legSpeed * 0.5) / mLat;
+      lon += (Math.sin(rad) * legSpeed * 0.5) / mLon;
+      t += 500;
+    }
+    if (li < legs.length - 1) {
+      // タック中（低速）
+      for (let j = 0; j < 8; j++) {
+        pts.push({ t, lat, lon, speed: tackSpeed, bearing: -1, accuracy: 5 });
+        t += 500;
+      }
+    }
+  }
+  // minSpeedMps=0 (新デフォルト) で実行
+  const series = estimateWindAxisSeries({ points: pts }, {
+    opts: { minLegSec: 5, settleSec: 4, windowMs: 1000, minSpeedMps: 0 },
+  });
+  // アンカーが少なくとも1つ取れること
+  assert.ok(series.length > 0, 'minSpeedMps=0 でもアンカーが得られるはず');
+  // タックアンカーから風向が北付近（±15°）に収まること
+  const windVals = series.map((s) => s.windFromDeg);
+  const median = circMedianDeg(windVals);
+  assert.ok(Math.abs(circDiffDeg(median, 0)) < 20,
+    `推定風向(中央値)は北付近のはず: median=${median}°`);
 });

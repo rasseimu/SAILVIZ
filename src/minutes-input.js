@@ -1,13 +1,16 @@
 // スマホ議事録入力ページの画面ロジック(DOM グルー)。純ロジックは import 先で検証済み。
-import { apiAuthStatus, apiUnlock, apiCommitMinutes } from './api.js';
+import { apiAuthStatus, apiUnlock, apiCommitMinutes, lockActiveOrg } from './api.js';
+import { getActiveOrgId } from './activeorg.js';
 import { geminiGenerate } from './gemini.js';
 import { buildMinutesSystemPrompt, parseAiMinutes, parseMinutes, parseMinutesDate } from './minutes.js';
 import { aiToRows, blocksToRows, toCommitRows } from './minutes-rows.js';
 import { memberList } from './members.js';
+import { loadMemberRoster } from './memberroster.js';
 import { jstWallToMs, msToJstWall } from './time.js';
 
 const $ = (id) => document.getElementById(id);
-const roster = memberList();
+// メンバー候補。ロック解除後にサーバーの名簿(GET /api/members)を読み込んでから画面を出す(読み込み前に整形されない)
+let roster = memberList();
 let rows = []; // Row[]（minutes-rows の形状）
 
 function setStatus(msg) { $('mn-status').textContent = msg || ''; }
@@ -54,7 +57,7 @@ function renderPreview() {
     sel.appendChild(none);
     for (const m of roster) {
       const o = document.createElement('option');
-      o.value = m.fullName; o.textContent = m.fullName;
+      o.value = m.fullName; o.textContent = m.displayName ?? m.fullName;
       if (m.fullName === row.fullName) o.selected = true;
       sel.appendChild(o);
     }
@@ -129,6 +132,7 @@ async function doCommit() {
 
 async function refreshLock() {
   const unlocked = await apiAuthStatus().catch(() => false);
+  if (unlocked && await loadMemberRoster()) roster = memberList();
   $('mn-lock').classList.toggle('hidden', unlocked);
   $('mn-app').classList.toggle('hidden', !unlocked);
 }
@@ -147,6 +151,8 @@ function init() {
   $('mn-commit-btn').addEventListener('click', doCommit);
   $('mn-date').value = todayJstDate();
   renderPreview();
+  // このページの組織は開いた時点の表示中の組織で固定する(途中で切り替わっても別組織へ送らない)。
+  lockActiveOrg(getActiveOrgId());
   refreshLock();
 }
 
