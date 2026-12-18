@@ -8,7 +8,8 @@ import { globalRange, remapEventsToAxis } from './timeaxis.js';
 import { positionOnTracksAt } from './interpolate.js';
 import { parseMp4TimesFromFile, embeddedStartMs } from './videometa.js';
 import { scanFolderVideos, findPracticeDayFolders, planFolderImport, fileSignature } from './folderimport.js';
-import { videoKey, normalizeVideoEntry, mergeUnknownRemote, nextVideoSeq } from './videolink.js';
+import { videoKey, normalizeVideoEntry, mergeUnknownRemote, nextVideoSeq, mergeVideos, canDeleteUploaded, deleteSucceeded, withoutDeleted } from './videolink.js';
+import { placeVideoIcon, chooserCandidates, candidateLabel, videoSpan } from './videoplace.js';
 import {
   videoRootSupported, loadVideoRoot, chooseVideoRoot, queryVideoRootPermission, requestVideoRootPermission,
   videoRootButtonState,
@@ -43,6 +44,7 @@ import { pathFor, routeFromLocation } from './routes.js';
 import {
   lockActiveOrg, apiListVideoComments, apiCreateVideoComment, apiUpdateVideoComment, apiDeleteVideoComment,
   apiVideoCommentsAvailable,
+  apiListDayVideos, apiListDaySessions, apiGetSessionTrack, apiGetVideoStream, apiSetVideoTarget, apiDeleteVideo, apiSetLegacyVideoTarget,
 } from './api.js';
 import { createVideoComments } from './videocomments.js';
 import { createStudyView } from './studyview.js';
@@ -91,6 +93,7 @@ const state = {
   events: [],
   marks: [],
   videos: [],
+  sessionTracks: [], // アプリで記録した艇の軌跡(読み取り専用。練習には保存しない)
   pins: [], // タイムライン上に自由に刺すピン(絶対時刻)。クリックでcrop開始を移動。
   reflections: loadReflections(),
   practiceDate: null,      // ページ(練習)の日時(絶対ms)。ダイアログで取得。保存対象。
@@ -128,7 +131,7 @@ const timeline = createTimeline($('timeline'), {
     if (currentVideo) seekVideoToAxisTime(t);
     else playback.seek(t);
   },
-  onVideoClick: (id) => { const v = state.videos.find((x) => x.id === id); if (v) openVideoPanel(v); },
+  onVideoClick: (id) => { const x = displayVideos().find((d) => d.v.id === id); if (x) openVideoPanel(x.v); },
   onPinAdd: (axisT) => { state.pins.push(axisT + currentBase()); draw(); },
   onPinRemove: (idx) => { state.pins.splice(idx, 1); draw(); },
   onContextMenu: (info) => openTimelineMenu(info),
@@ -705,11 +708,8 @@ function draw() {
   const refTrack = state.tracks.find((t) => t.visible) || null;
   const base = currentBase();
   const axisEvents = remapEventsToAxis(state.events, state.mode, base);
-  // 動画を [開始, 開始+長さ] の区間としてタイムライン軸に変換(長さ不明なら点)
-  const axisVideos = remapEventsToAxis(
-    state.videos.map((v) => ({ id: v.id, t: v.t, tEnd: v.durationMs != null ? v.t + v.durationMs : null })),
-    state.mode, base,
-  );
+  // 動画を [開始, 開始+長さ](ずれ offsetMs 込み)の区間としてタイムライン軸に変換(長さ不明なら点)
+  const axisVideos = remapEventsToAxis(displayVideos().map(({ v }) => videoSpan(v)), state.mode, base);
   // ピンを軸時刻へ変換(タグ/動画と同様、絶対時刻で保持)
   const axisPins = remapEventsToAxis(state.pins.map((t) => ({ t })), state.mode, base).map((e) => e.t);
 
@@ -718,7 +718,8 @@ function draw() {
 
   drawScene(mapCtx, {
     transform: state.transform, tracks: state.tracks, events: state.events,
-    marks: state.marks, videos: state.videos, activeVideoId: currentVideo?.id,
+    marks: state.marks, sessionTracks: state.sessionTracks, activeVideoId: currentVideo?.id,
+    videoIcons: videoPlacements().map(({ v, pos }) => ({ id: v.id, lat: pos.lat, lon: pos.lon, badge: pos.badge })),
     now, mode: state.mode, crop: state.crop, referenceTrack: refTrack,
     vmgWinners, maneuverPins: vmgOn ? maneuverPins : [], basemap: state.basemap,
   });
@@ -773,7 +774,7 @@ async function loadFiles(fileList) {
     daySummaryAfterGpsLoad(currentDaySummary(), state.tracks, tracksBefore, daySummaryOpts()));
   if (ds.autoOpen) openDaySummary(ds.summary);
   // GPS が増えたら、動画フォルダからその日の動画を自動で取り込む(待たない)。
-  if (state.tracks.length > tracksBefore) autoLinkPracticeVideos();
+  if (state.tracks.length > tracksBefore) { autoLinkPracticeVideos(); loadPracticeDayMedia(); }
 }
 
 // ドロップされた動画を、その瞬間の再生位置(絶対時刻)に紐付けて登録。
@@ -791,6 +792,76 @@ function mergeRemoteVideos(remote) {
   for (const v of added) knownVideoKeys.add(videoKey(v));
   videoSeq = Math.max(videoSeq, nextVideoSeq(state.videos));
   return added.length;
+}
+// ---- 練習日のアップロード済み動画と、アプリで記録した艇の軌跡(サーバーから読むだけ) ----
+let uploadedApi = [];      // GET /api/orgs/:orgId/practice/:date/videos
+let daySessions = [];      // GET /api/orgs/:orgId/practice/:date/sessions
+let dayMediaGen = 0;
+const deletedUploadIds = new Set();  // この画面で消した動画(読み込み中の一覧が後から届いても戻さない)
+const uploadedPlayables = new Map(); // uploadId → 再生用の項目(url は開くたびに取り直す)
+
+function clearDayMedia() {
+  dayMediaGen++;
+  uploadedApi = []; daySessions = []; state.sessionTracks = [];
+}
+// 開いている練習の日付(JST 'YYYY-MM-DD')。分からなければ null。
+function practiceDateString() {
+  const ms = state.practiceDate ?? state.tracks[0]?.tRange?.start ?? null;
+  const ymd = jstYmd(ms);
+  if (!ymd) return null;
+  return `${ymd.year}-${String(ymd.month).padStart(2, '0')}-${String(ymd.day).padStart(2, '0')}`;
+}
+// その日のアップロード済み動画と艇の記録を読む。読めない(所属外・未ログイン・通信失敗)ときは黙ってスキップして一行だけ出す。
+async function loadPracticeDayMedia() {
+  const gen = ++dayMediaGen;
+  const orgId = getActiveOrgId();
+  const date = practiceDateString();
+  if (!orgId || !date) { uploadedApi = []; daySessions = []; state.sessionTracks = []; draw(); renderSidebar(); return; }
+  try {
+    const [vids, sessions] = await Promise.all([apiListDayVideos(orgId, date), apiListDaySessions(orgId, date)]);
+    const loaded = await Promise.all(sessions.map(async (se, i) => {
+      try {
+        const tr = await apiGetSessionTrack(se.id);
+        if (!Array.isArray(tr?.points) || !tr.points.length) return null;
+        const safety = se.role === 'safety';
+        return {
+          id: `session:${se.id}`, name: safety ? '安全艇' : (se.boatNo || se.id), sessionId: se.id, role: se.role,
+          color: PALETTE[i % PALETTE.length], visible: true, points: tr.points,
+          tRange: tr.tRange ?? { start: tr.points[0].t, end: tr.points[tr.points.length - 1].t },
+        };
+      } catch { return null; }
+    }));
+    if (gen !== dayMediaGen) return;
+    uploadedApi = withoutDeleted(vids, deletedUploadIds);
+    daySessions = Array.isArray(sessions) ? sessions : [];
+    state.sessionTracks = loaded.filter(Boolean);
+  } catch {
+    if (gen !== dayMediaGen) return;
+    uploadedApi = []; daySessions = []; state.sessionTracks = [];
+    statusEl.textContent = 'この日のアップロード動画・艇の記録は読み込めませんでした';
+  }
+  draw(); renderSidebar();
+}
+// 表示する動画 [{ m: mergeVideos の1件, v: 再生・コメント用の項目 }]。旧は state.videos の項目そのもの。
+function displayVideos() {
+  return mergeVideos(state.videos, uploadedApi).map((m) => {
+    if (m.source === 'legacy') return { m, v: state.videos.find((x) => x.id === m.id) };
+    let v = uploadedPlayables.get(m.id);
+    if (!v) { v = { id: `up:${m.id}`, uploadId: m.id, url: null }; uploadedPlayables.set(m.id, v); }
+    Object.assign(v, { name: m.name, t: m.t, durationMs: m.durationMs, offsetMs: m.offsetMs, canDelete: canDeleteUploaded(m) });
+    return { m, v };
+  }).filter((x) => x.v);
+}
+// アイコンを置く: 撮った艇の軌跡(sessionId つき)の上だけ。置けない動画はタイムラインのみ。
+function videoPlacements() {
+  const bySession = {};
+  for (const tr of state.sessionTracks) bySession[tr.sessionId] = tr;
+  const out = [];
+  for (const { m, v } of displayVideos()) {
+    const pos = placeVideoIcon(m, bySession);
+    if (pos) out.push({ m, v, pos });
+  }
+  return out;
 }
 function firstVisibleTrack() { return state.tracks.find((t) => t.visible) || null; }
 function nowAbsolute() {
@@ -915,6 +986,7 @@ async function loadPractice(id, name = id) {
   for (const v of state.videos) knownVideoKeys.add(videoKey(v));
   videoSeq = Math.max(videoSeq, nextVideoSeq(state.videos)); // 読み込んだ vidN と新しい動画の id を重ねない
   state.reflections = data.reflections;
+  state.lockedReflections = new Set(data.lockedReflections);
   state.practiceDate = data.practiceDate ?? null;
   // 保存済み練習を開いても自動表示しない。サマリが無い(機能追加前)・GPSと食い違うときは
   // 黙って作り直す(次の保存で永続化)。
@@ -938,6 +1010,7 @@ async function loadPractice(id, name = id) {
     ? `読込: ${name}。動画${n}本は未リンク（動画フォルダ取込で再リンク）`
     : `読込: ${name}`;
   autoLinkPracticeVideos(); // 動画フォルダからその日の動画を自動で取り込む(待たない)
+  loadPracticeDayMedia(); // アップロード済み動画と艇の記録(待たない)
   // 動画の瞬間コメントを先に読んでおく(待たない)。前の練習の分は捨てる。
   videoComments.clear();
   videoComments.preload(practiceCommentSource(id));
@@ -1191,7 +1264,8 @@ function resetState() {
   closeVideoPanel();
   for (const v of state.videos) if (v.url) URL.revokeObjectURL(v.url);
   state.tracks = []; state.events = []; state.marks = []; state.pins = [];
-  state.videos = []; state.reflections = [];
+  state.videos = []; state.reflections = []; state.lockedReflections = new Set();
+  clearDayMedia();
   autoLinkGen++;
   knownVideoKeys.clear();
   state.crop = { start: 0, end: 0 };
@@ -1292,12 +1366,12 @@ async function renderHome() {
       } catch (err) {
         // 一覧では状態表示(#status)が隠れているので、ダイアログで知らせる。
         window.alert(err.status === 403
-          ? `練習「${label}」は削除できません。ほかの人の非公開の反省・記録が含まれているか、削除の権限がありません。`
+          ? `練習「${label}」は削除できません。消せるのは、中身がすべて自分で作ったものの練習だけです。`
           : `練習「${label}」の削除に失敗しました: ${err.message}`);
       }
     });
     wrap.appendChild(card);
-    wrap.appendChild(del);
+    if (it.canDelete !== false) wrap.appendChild(del); // 全部自分が作った練習だけ消せる(サーバが判定)
     // 保存済みサマリがある練習だけ「サマリ」を出す。本体を読まずにモーダルを開く。
     // 一覧APIで検証済みだが、表示側は形を前提にするのでここでも確かめる。
     if (isDaySummaryShape(it.daySummary)) {
@@ -1605,22 +1679,27 @@ function renderSidebar() {
     }));
 
   const vl = $('video-list'); vl.innerHTML = '';
-  state.videos.forEach((v, i) => {
+  const shown = displayVideos();
+  shown.forEach(({ m, v }, i) => {
     const row = document.createElement('div');
     row.className = v === currentVideo ? 'track-row active' : 'track-row'; // 再生中はオレンジ
+    // 旧の動画は ×(delvid は state.videos の番号)。アップロード済みは canDelete のときだけ「動画を削除」(サーバーから消す)。
     row.innerHTML =
       `${icon('play')}<span class="vid-name" data-play="${i}">${escapeHtml(v.name)}</span>` +
-      `<button data-delvid="${i}">×</button>`;
+      (m.source === 'legacy' ? `<button data-delvid="${state.videos.indexOf(v)}">×</button>` : '') +
+      (canDeleteUploaded(m) ? `<button data-deluploaded="${escapeHtml(m.id)}">動画を削除</button>` : '');
     vl.appendChild(row);
   });
   vl.querySelectorAll('span[data-play]').forEach((s) =>
     s.addEventListener('click', (e) => {
-      const v = state.videos[+e.target.dataset.play];
+      const v = shown[+e.target.dataset.play].v;
       // 反省エディタが開いていれば「クリックで動画をメンション」、そうでなければ再生。
       if (editorOpen) insertVideoMention(v); else openVideoPanel(v);
     }));
   vl.querySelectorAll('button[data-delvid]').forEach((b) =>
     b.addEventListener('click', (e) => deleteVideo(+e.target.dataset.delvid)));
+  vl.querySelectorAll('button[data-deluploaded]').forEach((b) =>
+    b.addEventListener('click', (e) => deleteUploadedVideo(e.target.dataset.deluploaded)));
 
   renderReflectionList();
 }
@@ -1655,6 +1734,26 @@ function deleteVideo(index) {
   knownVideoKeys.add(videoKey(v)); // 消した動画は既知のまま(保存の直前にサーバーから戻さない)
   URL.revokeObjectURL(v.url);
   statusEl.textContent = `動画「${v.name}」を削除しました`;
+  draw(); renderSidebar();
+}
+
+// アップロード済みの動画をサーバーから消す(本人・組織の管理者)。プロジェクトの保存・マージの経路(state.videos)には書き戻さない。
+async function deleteUploadedVideo(id) {
+  const x = displayVideos().find((d) => d.m.id === id);
+  if (!x || !canDeleteUploaded(x.m)) return;
+  if (!window.confirm('この動画を削除しますか？ 組織の全員が見られなくなり、元に戻せません。')) return;
+  try {
+    await apiDeleteVideo(id);
+  } catch (e) {
+    if (!deleteSucceeded(e)) { statusEl.textContent = `動画を削除できませんでした: ${e.message}`; return; }
+    // 404 = もう無い(誰かが先に消した)。画面からは消す。
+  }
+  deletedUploadIds.add(id);
+  if (x.v === currentVideo) closeVideoPanel(); // 再生を止めてパネルを閉じる
+  closeTargetChooser();
+  uploadedApi = uploadedApi.filter((u) => u.id !== id);
+  uploadedPlayables.delete(id);
+  statusEl.textContent = `動画「${x.m.name}」を削除しました`;
   draw(); renderSidebar();
 }
 
@@ -2030,25 +2129,68 @@ function pickTrackTime(px, py) {
   }
   return best ? best.time : null;
 }
+// 動画アイコンの当たり判定。置いた位置は描画と同じ videoPlacements。「?」の丸は onBadge。
 function pickVideo(px, py) {
   const T = state.transform;
-  const ref = firstVisibleTrack();
   if (!T.proj) return null;
-  for (const v of state.videos) {
-    // 描画(renderer)と同じロジックで位置を求める。時刻を含むトラック(基準優先)に
-    // 配置されるので、午前・午後を別トラックで読み込んでもバッジをクリックできる。
-    const pos = positionOnTracksAt(state.tracks, ref, v.t);
-    if (!pos) continue;
-    const s = worldToScreen(project(pos.lat, pos.lon, T.proj), T);
-    if (Math.abs(s.px - px) <= 14 && Math.abs(s.py - py) <= 12) return v;
+  for (const p of videoPlacements()) {
+    const s = worldToScreen(project(p.pos.lat, p.pos.lon, T.proj), T);
+    if (p.pos.badge && Math.hypot(s.px + 11 - px, s.py - 8 - py) <= 8) return { ...p, onBadge: true, s };
+    if (Math.abs(s.px - px) <= 14 && Math.abs(s.py - py) <= 12) return { ...p, onBadge: false, s };
   }
   return null;
 }
+// 「?」の動画の艇を手で選ぶ小さなメニュー。選択肢は pure の chooserCandidates。
+let chooserEl = null;
+function closeTargetChooser() { chooserEl?.remove(); chooserEl = null; }
+function openTargetChooser(hit) {
+  closeTargetChooser();
+  const cands = chooserCandidates(hit.m, daySessions);
+  const el = document.createElement('div');
+  el.className = 'target-chooser';
+  el.style.cssText = `position:absolute;left:${hit.s.px}px;top:${hit.s.py + 12}px;z-index:20;background:#fff;color:#12283a;border:1px solid #12283a;border-radius:6px;padding:4px;font-size:13px;box-shadow:0 2px 8px #0004`;
+  const title = document.createElement('div');
+  title.textContent = '撮った艇は?';
+  title.style.cssText = 'font-weight:600;padding:2px 6px';
+  el.appendChild(title);
+  const add = (label, sessionId) => {
+    const b = document.createElement('button');
+    b.textContent = label; b.style.cssText = 'display:block;width:100%;text-align:left;margin:2px 0';
+    b.addEventListener('click', () => { closeTargetChooser(); setVideoTarget(hit, sessionId); });
+    el.appendChild(b);
+  };
+  for (const se of cands) add(candidateLabel(se), se.id);
+  if (!cands.length) { const n = document.createElement('div'); n.textContent = '候補の艇がありません'; n.style.padding = '2px 6px'; el.appendChild(n); }
+  add('閉じる', undefined);
+  el.lastChild.addEventListener('click', closeTargetChooser);
+  mapCanvas.parentElement.appendChild(el);
+  chooserEl = el;
+}
+// 撮った艇を決める。アップロード済み = PATCH /api/videos/:id/target、旧 = その項目の target(練習の動画だけの PATCH)。
+async function setVideoTarget({ m, v }, sessionId) {
+  if (sessionId === undefined) return;
+  try {
+    if (m.source === 'uploaded') {
+      await apiSetVideoTarget(m.id, sessionId);
+      const u = uploadedApi.find((x) => x.id === m.id);
+      if (u) Object.assign(u, { targetSessionId: sessionId, targetConfidence: 'high', targetSource: 'manual' });
+    } else {
+      v.target = { sessionId, source: 'manual' };
+      if (state.currentProjectId) await apiSetLegacyVideoTarget(state.currentProjectId, { name: v.name, t: v.t }, v.target);
+    }
+    statusEl.textContent = '撮った艇を設定しました';
+  } catch (e) {
+    statusEl.textContent = `撮った艇を保存できませんでした: ${e.message}`;
+  }
+  draw();
+}
 function handleMapClick(px, py) {
-  const v = pickVideo(px, py); // 動画バッジ優先
-  if (v) {
-    if (v === currentVideo) closeVideoPanel(); // 開いている動画なら閉じる（トグル）
-    else openVideoPanel(v); // 別動画/未開なら開く（自動で差し替え）
+  closeTargetChooser();
+  const hit = pickVideo(px, py); // 動画バッジ優先
+  if (hit) {
+    if (hit.onBadge) openTargetChooser(hit);
+    else if (hit.v === currentVideo) closeVideoPanel(); // 開いている動画なら閉じる（トグル）
+    else openVideoPanel(hit.v); // 別動画/未開なら開く（自動で差し替え）
     return;
   }
   const t = pickTrackTime(px, py);
@@ -2092,7 +2234,7 @@ function syncFromVideo() {
   if (!currentVideo) return;
   const r = firstVisibleTrack();
   const base = state.mode === 'elapsed' && r ? (r.tRange?.start ?? 0) : 0;
-  playback.seek(currentVideo.t + $('video-el').currentTime * 1000 - base);
+  playback.seek(currentVideo.t + (currentVideo.offsetMs ?? 0) + $('video-el').currentTime * 1000 - base);
 }
 // syncFromVideo の逆算。軸時刻 t を動画の currentTime(秒) に直して動画をシーク。
 // seeked イベント → syncFromVideo が playhead を追従させる。
@@ -2102,7 +2244,7 @@ function seekVideoToAxisTime(t) {
   const r = firstVisibleTrack();
   const base = state.mode === 'elapsed' && r ? (r.tRange?.start ?? 0) : 0;
   const max = Number.isFinite(vid.duration) ? vid.duration : Infinity;
-  vid.currentTime = Math.max(0, Math.min((t + base - currentVideo.t) / 1000, max));
+  vid.currentTime = Math.max(0, Math.min((t + base - currentVideo.t - (currentVideo.offsetMs ?? 0)) / 1000, max));
 }
 // 動画の瞬間コメント欄(②)。動画パネルの動画の下。一覧から選ぶと動画をシークし、GPS は seeked → syncFromVideo で追従する。
 const videoComments = createVideoComments({
@@ -2134,9 +2276,14 @@ function showVideoComments(v) {
 }
 // コメント欄の表示・伸び縮みなどでステージの大きさが変わったら、動画の寸法を合わせ直す(操作バーを切らない)。
 new ResizeObserver(() => { if (!$('video-panel').classList.contains('hidden')) applyVideoRotation(); }).observe($('video-stage'));
-function openVideoPanel(v) {
+async function openVideoPanel(v) {
+  if (v.uploadId) {
+    // アップロード済みは再生 URL を開くたびに取り直す(期限つき)。取れなければ開かない。
+    try { v.url = (await apiGetVideoStream(v.uploadId)).url; } catch (e) { statusEl.textContent = `動画を再生できません: ${e.message}`; return; }
+  }
   const vid = $('video-el');
   $('video-name').textContent = v.name;
+  $('video-delete').classList.toggle('hidden', !!v.uploadId && !v.canDelete); // アップロード済みは canDelete のときだけ
   vid.src = v.url;
   $('video-panel').classList.remove('hidden');
   // 動画をmasterにするので app のクロックは止める
@@ -2309,7 +2456,11 @@ window.addEventListener('pointerdown', (e) => {
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { hideMenu(); hideColorMenu(); cancelPending(); closeVideoPanel(); closeDaySummary(); } });
 $('video-close').addEventListener('click', closeVideoPanel);
 $('video-rotate').addEventListener('click', () => { videoRotation = nextRotation(videoRotation); applyVideoRotation(); });
-$('video-delete').addEventListener('click', () => { if (currentVideo) deleteVideo(state.videos.indexOf(currentVideo)); });
+$('video-delete').addEventListener('click', () => {
+  if (!currentVideo) return;
+  if (currentVideo.uploadId) deleteUploadedVideo(currentVideo.uploadId);
+  else deleteVideo(state.videos.indexOf(currentVideo));
+});
 // 再生中はrAFで毎フレーム同期(滑らか)。停止/スクラブ時はtimeupdate/seekedで追従。
 function videoTickLoop() {
   const vid = $('video-el');
@@ -2376,9 +2527,10 @@ const dashboard = createDashboard({
 // 反省 id で重複排除するため、保存済みと現在練習が同一でも二重計上しない(progress.js 側)。
 // 集計に使うのは反省だけなので、軌跡(点列)を含む練習全体ではなく反省だけの一覧を読む(軽い)。
 const progress = createProgress({
+  viewer: () => store.progressViewer(),
   loadEntries: async () => {
     const entries = (await store.listReflections())
-      .map(({ id, name, reflections }) => ({ id, name, project: { reflections: Array.isArray(reflections) ? reflections : [] } }));
+      .map(({ id, name, reflections, locked }) => ({ id, name, project: { reflections: Array.isArray(reflections) ? reflections : [] }, locked }));
     if (state.reflections.length) {
       entries.push({ name: '(現在の練習・未保存)', project: { reflections: state.reflections } });
     }
@@ -2488,7 +2640,8 @@ function renderReflectionList() {
     row.innerHTML =
       `<span class="refl-snippet" data-edit="${i}">${escapeHtml(snippet)}`
       + `<div class="refl-meta">${meta}</div></span>`
-      + `<button class="refl-del" data-delrefl="${i}" title="削除">×</button>`;
+      // 消せるのは自分が作った反省だけ(サーバも同じ判定で残す)。
+      + (state.lockedReflections?.has(String(r.id)) ? '' : `<button class="refl-del" data-delrefl="${i}" title="削除">×</button>`);
     list.appendChild(row);
   });
   list.querySelectorAll('span[data-edit]').forEach((s) =>

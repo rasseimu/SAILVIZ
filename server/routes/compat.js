@@ -14,13 +14,13 @@ import {
 import { practiceSummary } from '../../src/summary.js';
 import { parseSensorCsv, jstStamp, buildTrack } from '../sensorimport.js';
 import {
-  isCompatWriter, canPutDay, canDeleteDay, canSeeProject, filterProject, managedReflectionPredicate,
+  isCompatWriter, canPutDay, canDeleteDay, canSeeProject, filterProject, managedReflectionPredicate, deletableReflectionPredicate, lockedReflectionIds, protectProgress,
   buildReflectionIndex, filterProgressRead, mergeProgressWrite, filterRoadmapRead, mergeRoadmapWrite,
   commentAuthorError, commentableBy,
 } from '../domain/compatAccess.js';
 import { activeOrgOf } from '../domain/policy.js';
 import { rosterForSubject } from '../orgMembers.js';
-import { validateVideoAppend } from '../../src/videolink.js';
+import { validateVideoAppend, validateVideoTargetPatch } from '../../src/videolink.js';
 import { randomBytes } from 'node:crypto';
 
 export async function compatRoute(req, res, ctx) {
@@ -62,17 +62,22 @@ export async function compatRoute(req, res, ctx) {
   const rosterOf = (s) => (s === true || !s ? rosterForSubject(null, null, null) : rosterForSubject(accounts, s, activeOrgOf(s)));
   // 既存の器の書き込み(無ければ repo が code: 'not_found' を投げる)。
   // ポリシー有効時は見えない・書けない反省には触らない。
+  // 作ったアカウント(共有ログインは分からないので null)。
+  const creatorOf = (s) => (s?.kind === 'user' ? s.userId : null);
   const putProject = (id, proj, s) => {
     if (!policyOn) return store.writeProject(id, proj);
     const access = store.getProjectAccess(id);
+    const orgId = access ? access.orgId : activeOrgOf(s);
     return store.writeProject(id, proj, {
-      managedReflection: managedReflectionPredicate(s, access ? access.orgId : activeOrgOf(s)),
+      managedReflection: managedReflectionPredicate(s, orgId),
+      deletableReflection: deletableReflectionPredicate(s, orgId),
+      createdBy: creatorOf(s),
     });
   };
   // 新しい器を作り { id, name } を返す。ポリシー有効時は表示中の組織の器にする(設計書 §5.5)。
   // ファイル版は同名があれば code: 'exists' を投げる。
   const createNewProject = (name, proj, s) => (policyOn
-    ? store.createProject(proj, { name, orgId: activeOrgOf(s) })
+    ? store.createProject(proj, { name, orgId: activeOrgOf(s), createdBy: creatorOf(s) })
     : store.createProject(proj, { name }));
   // ロードマップは表示中の組織の行だけを読み書きする(設計書 §5.6)。両方に同じ値を渡す
   // (orgId だけ・scopeOrgId だけだと新しい行が範囲の外に入る)。
@@ -334,7 +339,7 @@ export async function compatRoute(req, res, ctx) {
         // DB 版は軌跡の点列を読まない(要約に使うのは軌跡の件数と開始時刻だけ)。
         const { project, access } = policyOn ? await store.readSummaryWithAccess(id) : await loadWithAccess(id);
         const proj = policyOn ? filterProject(subject, project, access) : project;
-        if (proj) rows.push({ id, name, ...practiceSummary(proj, { name }) });
+        if (proj) rows.push({ id, name, ...practiceSummary(proj, { name }), ...(policyOn ? { canDelete: canDeleteDay(subject, access) } : {}) });
       } catch { /* 壊れたファイルは飛ばす */ }
     }
     send(res, 200, rows); return true;
@@ -350,7 +355,7 @@ export async function compatRoute(req, res, ctx) {
         if (policyOn) {
           const { project, access } = await store.readReflectionsWithAccess(id);
           const proj = filterProject(subject, project, access);
-          if (proj) rows.push({ id, name, reflections: proj.reflections });
+          if (proj) rows.push({ id, name, reflections: proj.reflections, locked: lockedReflectionIds(subject, access) });
         } else {
           const project = await store.readProject(id);
           rows.push({ id, name, reflections: Array.isArray(project.reflections) ? project.reflections : [] });
@@ -371,7 +376,7 @@ export async function compatRoute(req, res, ctx) {
         // 見えない器は存在も伏せて 404。見える器は見える中身だけ返す。
         const proj = policyOn ? filterProject(subject, project, access) : project;
         if (!proj) { send(res, 404, { error: 'not found' }); return true; }
-        send(res, 200, proj);
+        send(res, 200, policyOn ? { ...proj, _lockedReflections: lockedReflectionIds(subject, access) } : proj);
       } catch { send(res, 404, { error: 'not found' }); }
       return true;
     }
@@ -395,7 +400,7 @@ export async function compatRoute(req, res, ctx) {
     }
     if (method === 'DELETE') {
       const writer = gateWrite(); if (!writer) return true;
-      // 見えない・書けない中身が混じる器は消さない(巻き込んで消すため)。
+      // 本人が作ったのではない中身が混じる器は消さない(ほかの人・以前のデータを巻き込むため)。
       if (policyOn) {
         const access = store.getProjectAccess(id);
         if (access && !canDeleteDay(writer, access)) { send(res, 403, { error: 'forbidden' }); return true; }
@@ -419,10 +424,11 @@ export async function compatRoute(req, res, ctx) {
   }
 
   // 練習の動画一覧だけの読み・追記(動画フォルダの自動取込。練習全体の PUT で他の編集を上書きしないため)。
+  // PATCH 本文 { name, t, target: { sessionId: string|null, source: 'manual' } } → 200 { videos }(その1本の target だけ差し替え。無ければ 404)。
   // GET → { videos }。POST 本文 { videos: [{ id, t, name, durationMs }] } → 200 { videos: 保存後の一覧, added: 足した本数 }。
   // 追記は name + t が未登録のものだけ。権限は練習の GET / PUT と同じ。
   const videosMatch = path.match(/^\/api\/projects\/([^/]+)\/videos$/);
-  if (videosMatch && (method === 'GET' || method === 'POST')) {
+  if (videosMatch && (method === 'GET' || method === 'POST' || method === 'PATCH')) {
     const id = decodeURIComponent(videosMatch[1]);
     if (!isValidProjectId(id)) { send(res, 400, { error: 'bad id' }); return true; }
     if (method === 'GET') {
@@ -442,6 +448,18 @@ export async function compatRoute(req, res, ctx) {
       if (!canPutDay(writer, access)) { send(res, 403, { error: 'forbidden' }); return true; }
     }
     const body = await readBody(req);
+    if (method === 'PATCH') {
+      // 旧(動画フォルダ)の動画1本の target だけを name + t で差し替える。他の項目・他の動画には触れない。
+      const bad = validateVideoTargetPatch(body);
+      if (bad) { send(res, 400, { error: bad }); return true; }
+      try {
+        send(res, 200, await store.setVideoTarget(id, { name: body.name, t: body.t }, body.target));
+      } catch (e) {
+        if (e?.code !== 'not_found') throw e;
+        send(res, 404, { error: 'not found' });
+      }
+      return true;
+    }
     const bad = validateVideoAppend(body?.videos);
     if (bad) { send(res, 400, { error: bad }); return true; }
     try {
@@ -463,7 +481,7 @@ export async function compatRoute(req, res, ctx) {
       if (name === 'progress') {
         // 読んだ時刻を返す。Web は保存のときに送り返し、それより前からあるコメントを消せる(mergeProgressWrite の readAt)。
         send(res, 200, filterProgressRead(subject, await store.readOverlay(name), buildReflectionIndex(store.listReflectionAccess())),
-          { 'x-sailviz-read-at': String(now()) });
+          { 'x-sailviz-read-at': String(now()), 'x-sailviz-viewer': creatorOf(subject) ?? '-' });
       } else {
         const scope = roadmapScope(subject);
         send(res, 200, filterRoadmapRead(subject, await store.readOverlay(name, scope), store.listRoadmapAccess(scope)));
@@ -489,7 +507,7 @@ export async function compatRoute(req, res, ctx) {
       // 全置き換えのうち、見えない・書けない項目は元のまま残す。
       if (name === 'progress') {
         // 進捗は全件を読み、表示中の組織の反省の項目だけを入れ替えて全件を書く(§5.7)。
-        await store.writeOverlay(name, mergeProgressWrite(writer, cur, incoming, reflIndex, { readAt }));
+        await store.writeOverlay(name, protectProgress(writer, cur, mergeProgressWrite(writer, cur, incoming, reflIndex, { readAt }), reflIndex));
       } else {
         // ロードマップは表示中の組織の行だけを読み、その範囲だけを置き換える(他組織の行に触らない)。
         const scope = roadmapScope(writer);

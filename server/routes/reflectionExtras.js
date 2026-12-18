@@ -56,6 +56,7 @@ export function createReflectionExtrasRoute({ app, accounts, now = () => Date.no
       if (e.code === 'too_large') { err(res, 413, 'too_large', '本文が大きすぎます'); return true; }
       err(res, 422, 'invalid_input', 'JSON を読めません'); return true;
     }
+    if (subject.kind === 'user' && accounts.isGone(subject.userId)) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; } // 本文を待つ間に退会した
     if (kind === 'progress') {
       if (!validProgress(b)) { err(res, 422, 'invalid_input', 'issueStage / goalDone の形が正しくありません'); return true; }
       const patch = {};

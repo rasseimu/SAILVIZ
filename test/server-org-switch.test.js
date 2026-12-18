@@ -186,9 +186,9 @@ test('進捗 PUT は表示中の組織の反省だけを変える', { skip }, as
   const put = await call('PUT', '/api/overlays/progress', { auth: xTok, org: B, body: { rB: { issueStage: 5 }, rA: { issueStage: 9 } } });
   assert.equal(put.status, 200);
   assert.deepEqual(repo.readOverlay('progress'), { rA: { issueStage: 1 }, rB: { issueStage: 5 } });
-  // A を表示中に、空で送ると A の項目だけが消える
+  // A を表示中に空で送っても、ほかの人の反省の進捗は消えない
   assert.equal((await call('PUT', '/api/overlays/progress', { auth: xTok, org: A, body: {} })).status, 200);
-  assert.deepEqual(repo.readOverlay('progress'), { rB: { issueStage: 5 } });
+  assert.deepEqual(repo.readOverlay('progress'), { rA: { issueStage: 1 }, rB: { issueStage: 5 } });
 });
 
 test('取込み: 応答に id が入り、ユーザーの取込みは表示中の組織の器を使う', { skip }, async () => {

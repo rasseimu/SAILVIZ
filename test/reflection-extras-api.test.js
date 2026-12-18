@@ -233,7 +233,7 @@ test('互換の進捗: Web は名簿の名前付きでコメントを足せて�
   // 名簿の名前は旧氏名(反省の people[0] '乗員1')
   const c = { text: 'Web から', ts: clock + 50_001, author: '乗員1' };
   assert.equal((await kPut(u, { ...cur.body, [id]: { comments: { issue: [c] } } }, cur.readAt)).status, 200);
-  assert.deepEqual((await k.repo.readOverlay('progress'))[id].comments.issue, [c]);
+  assert.deepEqual((await k.repo.readOverlay('progress'))[id].comments.issue, [{ ...c, byUserId: u.user.id }]);
   t = clock + 60_000;
   const cur2 = await kGet(u);
   assert.equal((await kPut(u, { ...cur2.body, [id]: { comments: {} } }, cur2.readAt)).status, 200);

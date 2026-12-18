@@ -119,6 +119,14 @@ export function canWrite(subject, target) {
   }
 }
 
+// 削除。2026-12-16 利用者決定: アカウントが消せるのは自分が作った記録・反省・コメントだけ(書き換えは canWrite のまま)。
+// target.createdBy は作ったアカウント。分からない(null)もの = 以前のデータ・共有ログインで作ったものは、だれも消せない。
+// 所有者(ownerId)は旧名簿の名前の一致でも付くので見ない。共有ログインは本人が分からないので何も消せない。
+export function canDelete(subject, target) {
+  return !!target && subject?.kind === 'user' && subject.userId != null && !subject.orgForbidden
+    && target.createdBy === subject.userId;
+}
+
 // 反省の進捗・コメントは、その反省を見られる人が見られる。
 export function canReadReflectionExtras(subject, reflection) {
   return !!reflection && reflection.kind === 'reflection' && canRead(subject, reflection);

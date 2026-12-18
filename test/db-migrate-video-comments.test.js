@@ -27,14 +27,14 @@ test('009 は video_comments を作り、008 までの表と行はそのまま',
   assert.ok(all.find((m) => m.version === 9), '009 がある');
   migrate(db, all.filter((m) => m.version < 9), 1);
   db.prepare("INSERT INTO practice_days (id, org_id, date, rev) VALUES ('pd_0000000001', 'o_a', '2026-10-26', 0)").run();
-  assert.equal(migrate(db, all, 2), 1);
+  assert.equal(migrate(db, all.filter((m) => m.version <= 9), 2), 1);
   assert.equal(db.prepare('SELECT COUNT(*) c FROM practice_days').get().c, 1);
   const cols = db.prepare('PRAGMA table_info(video_comments)').all().map((c) => c.name);
   assert.deepEqual(cols, COLS.split(', '));
   const idx = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='video_comments' AND name LIKE 'idx_%' ORDER BY name").all().map((r) => r.name);
   assert.deepEqual(idx, ['idx_video_comments_day', 'idx_video_comments_org']);
   // 冪等
-  assert.equal(migrate(db, all, 3), 0);
+  assert.equal(migrate(db, all.filter((m) => m.version <= 9), 3), 0);
   db.close();
 });
 

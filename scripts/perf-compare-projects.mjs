@@ -145,8 +145,8 @@ async function measure(storage, dataDir, name, orgId = null) {
 const canon = (v) => Array.isArray(v) ? v.map(canon) : (v && typeof v === 'object')
   ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v;
 const hash = (t) => createHash('sha256').update(JSON.stringify(canon(JSON.parse(t)))).digest('hex').slice(0, 16);
-// DB 版は互換 PUT 用に最上位へ `_rev` を足す仕様(Phase 1)。それだけは差として許す。
-const stripRev = (t) => { const o = JSON.parse(t); delete o._rev; return JSON.stringify(o); };
+// DB 版は最上位へ `_rev`(互換 PUT 用。Phase 1)と `_lockedReflections`(消せない反省の ID)を足す仕様。それだけは差として許す。
+const stripRev = (t) => { const o = JSON.parse(t); delete o._rev; delete o._lockedReflections; return JSON.stringify(o); };
 const fmt = (r) => `${r.storage.padEnd(4)} status=${r.status} bytes=${r.bytes} n=${r.n} min=${r.min.toFixed(1)} median=${r.median.toFixed(1)} mean=${r.mean.toFixed(1)} p95=${r.p95.toFixed(1)} max=${r.max.toFixed(1)} (ms)`;
 
 function diffsOf(fBody, dBody) {

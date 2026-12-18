@@ -19,9 +19,10 @@ import {
   decomposeProgress, assembleProgress, decomposeRoadmap, assembleRoadmap,
 } from '../domain/overlayRows.js';
 import { syncRoadmaps } from '../db/roadmapSync.js';
+import { erasedKey, DELETED_NAME } from '../db/eraseUserData.js';
 import { projectLabel } from '../../src/projectfs.js';
 import { jstMidnightMs } from '../sensorimport.js';
-import { appendVideos } from '../../src/videolink.js';
+import { appendVideos, setVideoTarget, keepManualTargets } from '../../src/videolink.js';
 import {
   saveUpload, readUpload, renameUpload,
 } from '../storage.js';
@@ -65,7 +66,12 @@ function trackFingerprint(points) {
   return `${a.length}|${f.t},${f.lat},${f.lon}|${l.t},${l.lat},${l.lon}`;
 }
 
+// 退会で消したロードマップと同じ名前の行を、Web の保存で作り直させない期間(開いたままの古い画面の対策)。
+// 過ぎたら、同じ名前の別の人のロードマップを Web で作れる。
+const ERASED_ROADMAP_MS = 7 * 24 * 60 * 60 * 1000;
+
 export function createDbRepo({ db, dataDir }) {
+  const erasedAt = (...parts) => db.prepare('SELECT erased_at FROM erased_keys WHERE key_hash = ?').get(erasedKey(...parts))?.erased_at ?? null;
   // 練習は ID(practice_days.id)で引く。名前(legacy_name)は表示用で重複してよい(設計書 §5.5.1)。
   const getPd = db.prepare('SELECT * FROM practice_days WHERE id = ?');
   const item = (r) => ({ id: r.id, name: r.name, label: projectLabel(r.name) });
@@ -89,24 +95,28 @@ export function createDbRepo({ db, dataDir }) {
     const crewOf = db.prepare('SELECT user_id FROM session_crew WHERE session_id = ? AND user_id IS NOT NULL');
     return {
       orgId: pd.org_id ?? null,
+      createdBy: pd.created_by_user_id ?? null,
+      // 練習動画の瞬間コメントを書いた人(練習を消すと読めなくなるので、消してよいかの判定に使う)。
+      commentAuthors: db.prepare('SELECT DISTINCT author_user_id AS u FROM video_comments WHERE practice_day_id = ?').all(pd.id).map((r) => r.u),
       tracks: ordered.tracks.map((tr) => {
         const s = sessById.get(tr.session_id) || {};
         return {
-          kind: s.kind, visibility: s.visibility, ownerId: s.owner_user_id ?? null,
+          kind: s.kind, visibility: s.visibility, ownerId: s.owner_user_id ?? null, createdBy: s.created_by_user_id ?? null,
           crewIds: crewOf.all(tr.session_id).map((c) => c.user_id),
         };
       }),
       reflections: ordered.reflections.map((r) => ({
-        id: bodyId(r), visibility: r.visibility, ownerId: r.author_user_id ?? null,
+        id: bodyId(r), visibility: r.visibility, ownerId: r.author_user_id ?? null, createdBy: r.created_by_user_id ?? null,
       })),
     };
   }
 
-  function insertAll(rows) {
-    insertRow(db, 'practice_days', rows.practiceDay);
-    for (const s of rows.sessions) insertRow(db, 'rec_sessions', s);
+  function insertAll(rows, createdBy = null) {
+    const by = { created_by_user_id: createdBy };
+    insertRow(db, 'practice_days', { ...rows.practiceDay, ...by });
+    for (const s of rows.sessions) insertRow(db, 'rec_sessions', { ...s, ...by });
     for (const t of rows.tracks) insertRow(db, 'tracks', t);
-    for (const r of rows.reflections) insertRow(db, 'reflections', r);
+    for (const r of rows.reflections) insertRow(db, 'reflections', { ...r, ...by });
   }
 
   function isAppRow(r) {
@@ -122,9 +132,10 @@ export function createDbRepo({ db, dataDir }) {
   //    本文に authorUserId がある incoming も無視する(アプリが消した/別の日へ移した反省を Web が読み返しただけ)
   //  - incoming に無い managed 行: 削除。managed でない行(見えない・書けない)は触らない
   //    ただし keepAppRows のとき、作者がいて origin が app/voice の行は消さない(Web の古い画面からの保存対策)
-  function syncManagedReflections(pdId, incomingRows, isManaged, { keepAppRows = false } = {}) {
+  function syncManagedReflections(pdId, incomingRows, isManaged, { keepAppRows = false, isDeletable = () => true, createdBy = null } = {}) {
     const rows = db.prepare('SELECT * FROM reflections WHERE practice_day_id = ?').all(pdId);
-    const managed = rows.filter((r) => isManaged({ id: bodyId(r), visibility: r.visibility, ownerId: r.author_user_id ?? null }));
+    const rowOf = (r) => ({ id: bodyId(r), visibility: r.visibility, ownerId: r.author_user_id ?? null, createdBy: r.created_by_user_id ?? null });
+    const managed = rows.filter((r) => isManaged(rowOf(r)));
     const managedSet = new Set(managed);
     const hiddenIds = new Set(rows.filter((r) => !managedSet.has(r)).map((r) => bodyId(r)).filter((x) => x != null));
     const queue = new Map(); // 旧 id -> [行,…](同 id は順に消費)。id の無い行は '' に集める
@@ -149,12 +160,13 @@ export function createDbRepo({ db, dataDir }) {
       } else if (bodyHasAuthor(r)) {
         // 作者付きの本文(アプリの反省)で、この日に行が無い: 消された/移されたものなので戻さない
       } else {
-        insertRow(db, 'reflections', { ...r, id: `${pdId}_r_${randomBytes(4).toString('hex')}` });
+        insertRow(db, 'reflections', { ...r, created_by_user_id: createdBy, id: `${pdId}_r_${randomBytes(4).toString('hex')}` });
       }
     }
     for (const m of managed) {
       if (matched.has(m.id)) continue;
       if (keepAppRows && isAppRow(m)) continue;
+      if (!isDeletable(rowOf(m))) continue; // ほかの人・以前のデータは、Web で消しても残す
       db.prepare('DELETE FROM reflections WHERE id = ?').run(m.id);
     }
   }
@@ -238,10 +250,10 @@ export function createDbRepo({ db, dataDir }) {
     // 進捗の認可用: 全反省の(旧 JSON の)ID・公開範囲・作者・器の組織。
     listReflectionAccess() {
       return db.prepare(
-        `SELECT r.body AS body, r.visibility AS visibility, r.author_user_id AS author, pd.org_id AS org_id
+        `SELECT r.body AS body, r.visibility AS visibility, r.author_user_id AS author, r.created_by_user_id AS by, pd.org_id AS org_id
            FROM reflections r JOIN practice_days pd ON pd.id = r.practice_day_id`,
       ).all().map((r) => ({
-        id: bodyId(r), visibility: r.visibility, ownerId: r.author ?? null, orgId: r.org_id ?? null,
+        id: bodyId(r), visibility: r.visibility, ownerId: r.author ?? null, orgId: r.org_id ?? null, createdBy: r.by ?? null,
       })).filter((r) => r.id != null);
     },
 
@@ -253,15 +265,16 @@ export function createDbRepo({ db, dataDir }) {
 
     // 新しい器を作る。name は表示用の名前(重複してよい)、orgId は器の組織。返り値の id で以後引く。
     // (managedReflection は既存行が無いので使わない。)
-    createProject(obj, { name, orgId = null } = {}) {
+    createProject(obj, { name, orgId = null, createdBy = null } = {}) {
       const incoming = { ...obj };
       delete incoming._rev; // メタは保存しない
+      delete incoming._lockedReflections;
       const pdId = genId('pd');
       db.exec('BEGIN');
       try {
         const rows = decomposeProject(incoming, { legacyName: name, pdId, now: Date.now(), orgId });
         rows.practiceDay.rev = 1;
-        insertAll(rows);
+        insertAll(rows, createdBy);
         db.exec('COMMIT');
       } catch (e) {
         db.exec('ROLLBACK');
@@ -284,6 +297,11 @@ export function createDbRepo({ db, dataDir }) {
       const incoming = { ...obj };
       const incomingRev = incoming._rev; // 消す前に控える(古い画面かの判定に使う)
       delete incoming._rev; // メタは保存しない
+      delete incoming._lockedReflections;
+      // 手動の撮影対象は、target を知らない旧クライアントの保存では消さない(§5)。
+      if (Array.isArray(incoming.videos)) {
+        incoming.videos = keepManualTargets(JSON.parse(existing.web_state || '{}').videos, incoming.videos);
+      }
       const now = Date.now();
       db.exec('BEGIN');
       try {
@@ -314,10 +332,13 @@ export function createDbRepo({ db, dataDir }) {
             // ③ 点列は書き換えず view(表示設定)だけ反映。position は配列順。
             db.prepare('UPDATE tracks SET view = ? WHERE session_id = ?').run(decomp.tracks[i].view, matchId);
             db.prepare('UPDATE rec_sessions SET position = ? WHERE id = ?').run(i, matchId);
+          } else if (typeof t.source?.sessionId === 'string'
+            && !db.prepare('SELECT 1 FROM rec_sessions WHERE id = ?').get(t.source.sessionId)) {
+            // アプリの記録だったが、もう無い(本人が消した・退会した)。古い画面からの保存で戻さない。
           } else {
             // 新規トラック: 既存 ID と衝突しない一意 ID で点列込み挿入。
             const newId = `${pdId}_t_${randomBytes(4).toString('hex')}`;
-            insertRow(db, 'rec_sessions', { ...decomp.sessions[i], id: newId });
+            insertRow(db, 'rec_sessions', { ...decomp.sessions[i], id: newId, created_by_user_id: opts.createdBy ?? null });
             insertRow(db, 'tracks', { ...decomp.tracks[i], session_id: newId });
           }
         });
@@ -325,7 +346,9 @@ export function createDbRepo({ db, dataDir }) {
         if (typeof opts.managedReflection === 'function') {
           // _rev が今の rev と一致しない(無い・古い)ときは、アプリから送った反省を残す
           const keepAppRows = !(Number.isInteger(incomingRev) && incomingRev === existing.rev);
-          syncManagedReflections(pdId, decomp.reflections, opts.managedReflection, { keepAppRows });
+          syncManagedReflections(pdId, decomp.reflections, opts.managedReflection, {
+            keepAppRows, isDeletable: opts.deletableReflection, createdBy: opts.createdBy,
+          });
         } else {
           // 反省: incoming で置き換え
           const incomingReflIds = new Set(decomp.reflections.map((r) => r.id));
@@ -373,6 +396,26 @@ export function createDbRepo({ db, dataDir }) {
       }
     },
 
+    // 動画1本(name + t)の target だけを差し替える(1トランザクション)。器か動画が無ければ code: 'not_found'。
+    // 変えたら web_state・rev・updated_at を更新する(saved_at は変えない)。返り値 { videos }。
+    setVideoTarget(id, key, target) {
+      db.exec('BEGIN');
+      try {
+        const row = db.prepare('SELECT web_state FROM practice_days WHERE id = ?').get(id);
+        if (!row) throw Object.assign(new Error('not found'), { code: 'not_found' });
+        const ws = JSON.parse(row.web_state || '{}');
+        const res = setVideoTarget(ws.videos, key, target);
+        if (!res.updated) throw Object.assign(new Error('not found'), { code: 'not_found' });
+        db.prepare('UPDATE practice_days SET web_state = ?, rev = rev + 1, updated_at = ? WHERE id = ?')
+          .run(JSON.stringify({ ...ws, videos: res.videos }), Date.now(), id);
+        db.exec('COMMIT');
+        return { videos: res.videos };
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    },
+
     // 削除の直前に一時保管(server/deletedData.js)へ書き出す中身。DB の行をそのまま(作者・公開範囲・点列を含む)。
     // 器が無ければ null。{ name, data: { practiceDay, sessions, tracks, reflections, sessionCrew } }
     exportForTrash(id) {
@@ -400,7 +443,9 @@ export function createDbRepo({ db, dataDir }) {
       db.exec('BEGIN');
       try {
         const sessIds = db.prepare('SELECT id FROM rec_sessions WHERE practice_day_id = ?').all(pd.id).map((r) => r.id);
-        for (const sid of sessIds) db.prepare('DELETE FROM tracks WHERE session_id = ?').run(sid);
+        for (const sid of sessIds) {
+          for (const t of ['tracks', 'chunks', 'session_crew']) db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid);
+        }
         db.prepare('DELETE FROM rec_sessions WHERE practice_day_id = ?').run(pd.id);
         db.prepare('DELETE FROM reflections WHERE practice_day_id = ?').run(pd.id);
         db.prepare('DELETE FROM practice_days WHERE id = ?').run(pd.id);
@@ -434,15 +479,27 @@ export function createDbRepo({ db, dataDir }) {
         if (name === 'progress') {
           db.exec('DELETE FROM reflection_comments; DELETE FROM reflection_progress;');
           const { progress, comments } = decomposeProgress(obj, { now });
-          for (const r of progress) insertRow(db, 'reflection_progress', r);
-          for (const c of comments) insertRow(db, 'reflection_comments', c);
+          // 退会した人の反省の進捗・コメントと、退会した人の名前は、古い画面から戻さない。
+          const erased = new Set(progress.map((r) => r.reflection_id).filter((id) => erasedAt('reflection', id) != null));
+          const isDeleted = db.prepare('SELECT 1 FROM users WHERE id = ? AND deleted_at IS NOT NULL');
+          for (const r of progress) if (!erased.has(r.reflection_id)) insertRow(db, 'reflection_progress', r);
+          for (const c of comments) {
+            if (erased.has(c.reflection_id)) continue;
+            const gone = c.author_user_id != null && isDeleted.get(c.author_user_id);
+            insertRow(db, 'reflection_comments', gone ? { ...c, extra: JSON.stringify({ ...JSON.parse(c.extra ?? '{}'), author: DELETED_NAME }) } : c);
+          }
         } else if (name === 'roadmap') {
           // 全消しにしない: 名簿照合で付け替え済みの user_id・org_id を保つ(S2.6-P5)。
-          const { roadmaps } = decomposeRoadmap(obj, { now });
+          const decomposed = decomposeRoadmap(obj, { now }).roadmaps;
           // 新しい行だけ opts.orgId を入れる。既存行は現在の org_id を渡して、COALESCE で組織が
           // 付け替わらないようにする(他組織・組織なしの行を取り込まない)。
           // 範囲(scopeOrgId)があれば、突き合わせは (組織, 名前) で行う。
           const orgOf = new Map(selectRoadmaps('legacy_name, org_id', opts.scopeOrgId).map((r) => [r.legacy_name, r.org_id ?? null]));
+          const roadmaps = decomposed.filter((r) => {
+            if (orgOf.has(r.legacy_name)) return true;
+            const at = erasedAt('roadmap', opts.orgId ?? opts.scopeOrgId ?? null, r.legacy_name);
+            return at == null || now - at > ERASED_ROADMAP_MS;
+          });
           for (const r of roadmaps) r.org_id = orgOf.has(r.legacy_name) ? orgOf.get(r.legacy_name) : (opts.orgId ?? null);
           syncRoadmaps(db, roadmaps, opts.scopeOrgId === undefined ? {} : { scopeOrgId: opts.scopeOrgId });
         }

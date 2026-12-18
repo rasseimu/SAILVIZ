@@ -264,3 +264,29 @@ test('file: 同時に動画を追記しても重複せず、どちらの動画�
   assert.deepEqual(saved.videos.map((v) => v.name).sort(), ['a.mp4', 'b.mp4', 'c.mp4']);
   assert.equal(new Set(saved.videos.map((v) => v.id)).size, 3);
 });
+
+test('file: PATCH /videos は name + t の1本の target だけを差し替え、他の項目はそのまま。401 / 400 / 404', async () => {
+  const name = 'sailviz-20260304-0900.sailviz.json';
+  const bearer = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' };
+  const proj = { version: 1, tracks: [], reflections: [{ id: 'r1', text: 'メモ' }],
+    videos: [{ id: 'vid0', t: 1000, name: 'a.mp4', durationMs: 5 }, { id: 'vid1', t: 2000, name: 'b.mp4', durationMs: 6 }] };
+  await fetch(`${base}/api/projects`, { method: 'POST', headers: bearer, body: JSON.stringify({ name, project: proj }) });
+  const url = `${base}/api/projects/${name}/videos`;
+  const patch = (body, headers = bearer) => fetch(url, { method: 'PATCH', headers, body: JSON.stringify(body) });
+  const target = { sessionId: 's_a', source: 'manual' };
+  assert.equal((await patch({ name: 'b.mp4', t: 2000, target }, { 'content-type': 'application/json' })).status, 401);
+  assert.equal((await patch({ name: 'b.mp4', t: 2000, target: { sessionId: 5, source: 'manual' } })).status, 400);
+  assert.equal((await patch({ name: 'nope.mp4', t: 1, target })).status, 404);
+  const ok = await patch({ name: 'b.mp4', t: 2000, target });
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.deepEqual(body.videos[0], proj.videos[0]);
+  assert.deepEqual(body.videos[1], { ...proj.videos[1], target });
+  const saved = JSON.parse(await readFileP(join(dataDir, 'projects', name), 'utf8'));
+  assert.deepEqual(saved.reflections, proj.reflections);
+  assert.deepEqual(saved.videos, body.videos);
+  // null に戻せる
+  const clear = await (await patch({ name: 'b.mp4', t: 2000, target: { sessionId: null, source: 'manual' } })).json();
+  assert.equal(clear.videos[1].target.sessionId, null);
+  assert.equal((await fetch(`${base}/api/projects/sailviz-20260399-0900.sailviz.json/videos`, { method: 'PATCH', headers: bearer, body: JSON.stringify({ name: 'a', t: 1, target }) })).status, 404);
+});

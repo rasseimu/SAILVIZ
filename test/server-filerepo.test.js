@@ -122,3 +122,14 @@ test('writeProject / createProject の失敗(not_found・exists)は投げ、後�
   await repo.writeProject('repo-videos-put.sailviz.json', { version: 3 });
   assert.equal((await repo.readProject('repo-videos-put.sailviz.json')).version, 3);
 });
+
+test('writeProject: target を知らない旧クライアントの保存でも、手動の撮影対象は残る', async () => {
+  const name = 'repo-manual-target.sailviz.json';
+  const v = { id: 'vid0', t: 100, name: 'a.mp4', durationMs: null };
+  await repo.createProject({ version: 1, reflections: [], videos: [v] }, { name });
+  await repo.setVideoTarget(name, { name: v.name, t: v.t }, { sessionId: 's_manual', source: 'manual' });
+  await repo.writeProject(name, { version: 1, reflections: [{ id: 'r1' }], videos: [v] });
+  const saved = await repo.readProject(name);
+  assert.deepEqual(saved.videos[0].target, { sessionId: 's_manual', source: 'manual' });
+  assert.deepEqual(saved.reflections, [{ id: 'r1' }]);
+});

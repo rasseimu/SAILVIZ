@@ -13,11 +13,13 @@
 import { createHash } from 'node:crypto';
 import { send } from './http.js';
 import { canRead } from '../domain/policy.js';
+import { describeError } from '../domain/errorLog.js';
 
 const MAX_JSON = 64 * 1024;
 const MAX_CHUNK = 4 * 1024 * 1024; // 300 点で約 20KB(§7.3)。余裕を見て 4MB
 const KINDS = ['practice', 'race'];
 const VIS = ['private', 'org', 'public'];
+const ROLES = ['sailing', 'safety'];
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 const err = (res, status, code, message) => send(res, status, { error: { code, message } });
@@ -51,6 +53,7 @@ export const sessionJson = (sessions, s, { withOrg = false } = {}) => ({
   id: s.id,
   ownerUserId: s.owner_user_id ?? null,
   kind: s.kind,
+  role: s.role ?? 'sailing',
   visibility: s.visibility,
   boatNo: s.boat_no ?? '',
   crew: sessions.crewOf(s.id),
@@ -75,7 +78,7 @@ export const sessionTarget = (sessions, s) => ({
 
 const normalizeBoatNo = (b) => (typeof b === 'string' && b.trim() && b.trim().length <= 20 ? b.trim() : null);
 
-export function createSessionsRoute({ sessions, accounts, now = () => Date.now() }) {
+export function createSessionsRoute({ sessions, accounts, now = () => Date.now(), videoTarget = null }) {
   // DB(STORAGE=db)でないときは記録セッションを扱えない。
   if (!sessions) {
     return async (req, res, ctx) => {
@@ -84,6 +87,17 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
       return true;
     };
   }
+
+  // 動画の撮影対象を、その練習日ぶん判定し直す。失敗しても記録の応答は失敗させない。
+  const retarget = (s, dates) => {
+    if (!videoTarget || !s.org_id) return;
+    try {
+      for (const d of new Set(dates)) if (d) videoTarget.retargetDay(s.org_id, d);
+    } catch (e) {
+      const { name, frames } = describeError(e);
+      console.error(`[videoTarget] retargetDay failed: ${name}\n${frames}`);
+    }
+  };
 
   const toJson = (s, opts) => sessionJson(sessions, s, opts);
   const target = (s) => sessionTarget(sessions, s);
@@ -110,6 +124,12 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
       err(res, 401, 'unauthorized', 'ログインが必要です');
       return false;
     };
+    // 本文を待つ間に退会していたら 401 を送って true(消したデータを書き戻さない)。
+    const goneNow = () => {
+      if (!accounts.isGone(me.userId)) return false;
+      err(res, 401, 'unauthorized', 'ログインが必要です');
+      return true;
+    };
     // 所有者のセッションだけを返す。それ以外は 404 を送って null。
     const ownSession = (id) => {
       const s = sessions.get(id);
@@ -128,15 +148,20 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         if (!needUser()) return true;
         let b;
         try { b = await readJson(); } catch { err(res, 422, 'invalid_input', 'JSON を読めません'); return true; }
-        const boatNo = normalizeBoatNo(b.boatNo);
-        const crew = normalizeCrew(b.crew);
+        if (goneNow()) return true;
+        const role = b.role ?? 'sailing';
+        // safety(伴走艇)は艇番・乗員なしで登録できる(boatNo '' ・crew [])。sailing はこれまで通り必須。
+        const safety = role === 'safety';
+        const boatNo = safety ? '' : normalizeBoatNo(b.boatNo);
+        const crew = safety ? [] : normalizeCrew(b.crew);
         const bad = !ID_RE.test(String(b.id ?? '')) ? 'id'
           : !KINDS.includes(b.kind) ? 'kind'
-            : !boatNo ? 'boatNo'
-              : !crew ? 'crew'
-                : !Number.isFinite(b.startedMs) ? 'startedMs'
-                  : (b.visibility != null && !VIS.includes(b.visibility)) ? 'visibility'
-                    : (b.device != null && typeof b.device !== 'object') ? 'device' : null;
+            : !ROLES.includes(role) ? 'role'
+              : (!safety && !boatNo) ? 'boatNo'
+                : !crew ? 'crew'
+                  : !Number.isFinite(b.startedMs) ? 'startedMs'
+                    : (b.visibility != null && !VIS.includes(b.visibility)) ? 'visibility'
+                      : (b.device != null && typeof b.device !== 'object') ? 'device' : null;
         if (bad) { err(res, 422, 'invalid_input', `${bad} が正しくありません`); return true; }
         const existing = sessions.get(b.id);
         if (existing) {
@@ -150,12 +175,12 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
           return true;
         }
         const def = accounts.getUser(me.userId)?.default_visibility;
-        const visibility = b.kind === 'race' ? 'public' : (b.visibility ?? (VIS.includes(def) ? def : 'private'));
+        const visibility = b.kind === 'race' ? 'public' : (b.visibility ?? (safety ? 'org' : (VIS.includes(def) ? def : 'private')));
         const device = b.device ? {
           platform: String(b.device.platform ?? ''), osVersion: String(b.device.osVersion ?? ''), app: String(b.device.app ?? ''),
         } : null;
         const s = sessions.create({
-          id: b.id, ownerUserId: me.userId, orgId, kind: b.kind, boatNo, crew, visibility,
+          id: b.id, ownerUserId: me.userId, orgId, kind: b.kind, role, boatNo, crew, visibility,
           startedMs: b.startedMs, device, now: now(),
         });
         send(res, 200, { session: toJson(s) });
@@ -179,6 +204,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         if (!Number.isSafeInteger(seq) || seq > 100_000) { err(res, 422, 'invalid_input', 'seq が正しくありません'); return true; }
         let buf;
         try { buf = await readRaw(req, MAX_CHUNK); } catch { err(res, 413, 'too_large', 'チャンクが大きすぎます'); return true; }
+        if (goneNow()) return true;
         const hash = createHash('sha256').update(buf).digest('hex');
         const claimed = String(req.headers['x-chunk-sha256'] ?? '').trim().toLowerCase();
         if (claimed && claimed !== hash) { err(res, 422, 'hash_mismatch', 'X-Chunk-Sha256 が本文と一致しません'); return true; }
@@ -201,11 +227,13 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         const s = ownSession(decodeURIComponent(finM[1])); if (!s) return true;
         let b;
         try { b = await readJson(); } catch { err(res, 422, 'invalid_input', 'JSON を読めません'); return true; }
+        if (goneNow()) return true;
         if (!Number.isSafeInteger(b.chunkCount) || !Number.isFinite(b.endedMs)) {
           err(res, 422, 'invalid_input', 'endedMs と chunkCount が必要です'); return true;
         }
         const r = sessions.finalize({ id: s.id, endedMs: b.endedMs, chunkCount: b.chunkCount, now: now() });
         if (!r.ok) { err(res, 422, r.code, r.message); return true; }
+        retarget(s, [sessions.practiceDateOf(s.id)]);
         send(res, 200, r.result);
         return true;
       }
@@ -238,6 +266,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         const s = ownSession(decodeURIComponent(oneM[1])); if (!s) return true;
         let b;
         try { b = await readJson(); } catch { err(res, 422, 'invalid_input', 'JSON を読めません'); return true; }
+        if (goneNow()) return true;
         const patch = {};
         if (b.boatNo !== undefined) {
           patch.boatNo = normalizeBoatNo(b.boatNo);
@@ -250,6 +279,10 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
             err(res, 422, 'crew_not_member', '乗員に、記録した組織のメンバーでない人が含まれています'); return true;
           }
         }
+        if (b.role !== undefined) {
+          if (!ROLES.includes(b.role)) { err(res, 422, 'invalid_input', 'role が正しくありません'); return true; }
+          patch.role = b.role;
+        }
         if (b.kind !== undefined) {
           if (!KINDS.includes(b.kind)) { err(res, 422, 'invalid_input', 'kind が正しくありません'); return true; }
           patch.kind = b.kind;
@@ -259,7 +292,9 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
           // レースは常に全体公開(§5.4)。
           if ((patch.kind ?? s.kind) !== 'race') patch.visibility = b.visibility;
         }
+        const dateBefore = sessions.practiceDateOf(s.id);
         const updated = sessions.update(s.id, patch, now());
+        retarget(s, [dateBefore, sessions.practiceDateOf(s.id)]);
         send(res, 200, { session: toJson(updated) });
         return true;
       }
@@ -267,7 +302,10 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
       if (oneM && method === 'DELETE') {
         if (!needUser()) return true;
         const s = ownSession(decodeURIComponent(oneM[1])); if (!s) return true;
+        if (s.created_by_user_id !== me.userId) { err(res, 403, 'forbidden', '以前のデータから引き継いだ記録は削除できません'); return true; }
+        const dateBefore = sessions.practiceDateOf(s.id);
         sessions.remove(s.id, now());
+        retarget(s, [dateBefore]);
         res.writeHead(204, { 'cache-control': 'no-store' });
         res.end();
         return true;

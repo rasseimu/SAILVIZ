@@ -4,6 +4,7 @@
 // トークンは呼び出し側がハッシュにした値(tokenHash)だけを受け取り、平文は扱わない。
 import { randomBytes } from 'node:crypto';
 import { inviteStatus, generateInviteCode } from '../domain/invites.js';
+import { eraseUserData } from '../db/eraseUserData.js';
 
 const genId = (prefix) => `${prefix}${randomBytes(5).toString('hex')}`;
 const normEmail = (e) => (typeof e === 'string' ? e.trim().toLowerCase() : e);
@@ -75,6 +76,13 @@ export function createAccountsRepo({ db }) {
       if (!sets.length) return;
       db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...vals, userId);
     },
+    // 退会した人か(いない id も true)。本文を読み終えるまでに退会していないかの確認に使う。
+    isGone(userId) {
+      const u = this.getUser(userId);
+      return !u || u.deleted_at != null;
+    },
+    // 退会: 本人の記録・反省・ロードマップなどを消す(server/db/eraseUserData.js)。withTx の中で呼ぶ。
+    eraseUserData: (args) => eraseUserData(db, args),
     markUserDeleted(userId, now = Date.now()) {
       db.prepare('UPDATE users SET deleted_at = ? WHERE id = ?').run(now, userId);
     },

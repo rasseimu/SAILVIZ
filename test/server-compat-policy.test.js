@@ -214,11 +214,11 @@ test('(3) PUT で既存の反省の公開範囲・作者が初期化されない
   db.prepare("UPDATE reflections SET visibility = 'org', author_user_id = NULL WHERE id = ?").run(r0.id);
 });
 
-test('(3) PUT で反省を送らなかった(消した)場合、見える反省だけが消える', { skip }, async () => {
+test('(3) 共有ログインの PUT で反省を送らなくても、何も消えない', { skip }, async () => {
   const body = proj({ tracks: [trk('a', 1000)], reflections: [refl('rOrg', 'もう一度')] });
   await call(baseA, 'PUT', `/api/projects/${pid(D1)}`, { ck: cookie, body });
   const own = (await call(baseA, 'GET', `/api/projects/${pid(D1)}`, { auth: ownerTok })).json.reflections;
-  assert.deepEqual(own.map((r) => r.id).sort(), ['rOrg', 'rPriv'], 'rNew は消え、見えない rPriv は残る');
+  assert.deepEqual(own.map((r) => r.id).sort(), ['rNew', 'rOrg', 'rPriv']);
 });
 
 test('(3) 互換 PUT は他組織の器・見えない private の器の軌跡も壊さない: 他組織の器への PUT は 403', { skip }, async () => {
@@ -251,14 +251,17 @@ test('(3) 閲覧ゲート無効でもアカウント機能がある版は、未�
   } finally { await new Promise((r) => s.close(r)); }
 });
 
-test('(3) DELETE: 見えない中身がある器は 403、全部見える器は消せる', { skip }, async () => {
+test('(3) DELETE: 見えない中身がある器は 403、全部見える器も共有ログインでは消せない', { skip }, async () => {
   assert.equal((await call(baseA, 'DELETE', `/api/projects/${pid(D1)}`, { ck: cookie })).status, 403);
   assert.equal((await call(baseA, 'DELETE', `/api/projects/${pid(D3)}`, { ck: cookie })).status, 403);
   assert.equal(rows('SELECT 1 FROM practice_days WHERE legacy_name = ?', D1).length, 1);
   const c = await call(baseA, 'POST', '/api/projects', { ck: cookie, body: { name: 'sailviz-20260110-0900.sailviz.json', project: proj({ reflections: [refl('rDel', 'x')] }) } });
   assert.equal(c.status, 201);
-  assert.equal((await call(baseA, 'DELETE', `/api/projects/${c.json.id}`, { ck: cookie })).status, 200);
-  assert.equal(rows("SELECT 1 FROM practice_days WHERE legacy_name = 'sailviz-20260110-0900.sailviz.json'").length, 0);
+  assert.equal((await call(baseA, 'DELETE', `/api/projects/${c.json.id}`, { ck: cookie })).status, 403);
+  assert.equal((await call(baseA, 'DELETE', `/api/projects/${c.json.id}`, { auth: ownerTok })).status, 403, '作った人の分からないものは、だれも消せない');
+  assert.equal(rows("SELECT 1 FROM practice_days WHERE legacy_name = 'sailviz-20260110-0900.sailviz.json'").length, 1);
+  db.prepare('DELETE FROM reflections WHERE practice_day_id = ?').run(c.json.id);
+  db.prepare('DELETE FROM practice_days WHERE id = ?').run(c.json.id);
 });
 
 // ---- (4) オーバーレイ ----
@@ -364,11 +367,11 @@ test('P1: 閲覧 Cookie とアカウントの sailviz_session Cookie が両方�
   assert.equal((await call(baseA, 'PUT', `/api/projects/${pid(D4)}`, { ck: both, body: proj({ reflections: [refl('rAll', '全部見える')] }) })).status, 200);
   // ユーザーも書けるようになった(§5.4)ので、どちらの主体かは「作成者の private が見えるか」で見分ける。
   const reflIds = async (opts) => (await call(baseA, 'GET', `/api/projects/${pid(D1)}`, opts)).json.reflections.map((r) => r.id).sort();
-  assert.deepEqual(await reflIds({ ck: both }), ['rOrg'], '両方の Cookie は共有ログイン(private は見えない)');
+  assert.deepEqual(await reflIds({ ck: both }), ['rNew', 'rOrg'], '両方の Cookie は共有ログイン(private は見えない)');
   // セッション Cookie だけなら user(作成者なので private も見える)
-  assert.deepEqual(await reflIds({ ck: `sailviz_session=${ownerTok}` }), ['rOrg', 'rPriv']);
+  assert.deepEqual(await reflIds({ ck: `sailviz_session=${ownerTok}` }), ['rNew', 'rOrg', 'rPriv']);
   // Bearer は閲覧 Cookie があっても user
-  assert.deepEqual(await reflIds({ ck: cookie, auth: ownerTok }), ['rOrg', 'rPriv']);
+  assert.deepEqual(await reflIds({ ck: cookie, auth: ownerTok }), ['rNew', 'rOrg', 'rPriv']);
   // 新 API の /api/me は Cookie のアカウントのまま
   const me = await call(baseA, 'GET', '/api/me', { ck: both });
   assert.equal(me.status, 200);
@@ -619,6 +622,32 @@ test('動画の追記: 表示中の組織の器なら足せて他の項目は変
   assert.equal((await call(baseA, 'POST', '/api/projects/pd_0000000000/videos', { auth: memberTok, body: { videos } })).status, 404);
   assert.equal((await call(baseA, 'POST', `/api/projects/${id}/videos`)).status, 401);
   assert.equal((await call(baseA, 'POST', `/api/projects/${id}/videos`, { auth: memberTok, body: { videos: [{ name: 'x.mp4' }] } })).status, 400);
+});
+
+test('動画の target(PATCH): 自分の組織の器なら target だけ変わり rev が上がる。他組織の器・他組織のメンバーは 403、無い器・無い動画は 404、未ログインは 401', { skip }, async () => {
+  const D6 = 'sailviz-20260106-0900.sailviz.json';
+  const { id } = repo.createProject(proj({
+    reflections: [refl('rT', '対象の器')],
+    videos: [{ id: 'vid0', t: 100, name: 'a.mp4', durationMs: 1 }, { id: 'vid1', t: 200, name: 'b.mp4', durationMs: 2 }],
+  }), { name: D6, orgId: ORG });
+  const before = rows('SELECT rev, saved_at, web_state FROM practice_days WHERE id = ?', id)[0];
+  const target = { sessionId: 's_x', source: 'manual' };
+  const body = { name: 'b.mp4', t: 200, target };
+  const ok = await call(baseA, 'PATCH', `/api/projects/${id}/videos`, { auth: memberTok, body });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  assert.deepEqual(ok.json.videos, [{ id: 'vid0', t: 100, name: 'a.mp4', durationMs: 1 }, { id: 'vid1', t: 200, name: 'b.mp4', durationMs: 2, target }]);
+  const after = rows('SELECT rev, saved_at, web_state FROM practice_days WHERE id = ?', id)[0];
+  assert.equal(after.rev, before.rev + 1);
+  assert.equal(after.saved_at, before.saved_at);
+  const { videos: _a, ...restBefore } = JSON.parse(before.web_state);
+  const { videos: _b, ...restAfter } = JSON.parse(after.web_state);
+  assert.deepEqual(restAfter, restBefore);
+  assert.equal((await call(baseA, 'PATCH', `/api/projects/${pid(D3)}/videos`, { auth: memberTok, body })).status, 403, '他組織の器');
+  assert.equal((await call(baseA, 'PATCH', `/api/projects/${id}/videos`, { auth: outsiderTok, body })).status, 403, '他組織のメンバー');
+  assert.equal((await call(baseA, 'PATCH', '/api/projects/pd_0000000000/videos', { auth: memberTok, body })).status, 404);
+  assert.equal((await call(baseA, 'PATCH', `/api/projects/${id}/videos`, { auth: memberTok, body: { ...body, name: 'zz.mp4' } })).status, 404, '無い動画');
+  assert.equal((await call(baseA, 'PATCH', `/api/projects/${id}/videos`, { body })).status, 401);
+  assert.equal((await call(baseA, 'PATCH', `/api/projects/${id}/videos`, { auth: memberTok, body: { ...body, target: { sessionId: 1 } } })).status, 400);
 });
 
 test('動画一覧の GET: 見える器は { videos }、見えない器・無い器は 404、未ログインは 401', { skip }, async () => {

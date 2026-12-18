@@ -95,15 +95,15 @@ test('canReadVideoComment: practice は練習の access の組織と一致する
   assert.equal(canReadVideoComment(member, null, { practiceAccess: access(ORG) }), false);
 });
 
-test('編集は本人だけ。削除は本人か所属している組織の管理者。共有ログインはどちらも不可', () => {
+test('編集は本人だけ。削除も本人だけ(管理者も不可)。共有ログインはどちらも不可', () => {
   const c = { scope: 'practice', orgId: ORG, authorUserId: 'u1' };
   assert.equal(canEditVideoComment(member, c), true);
   assert.equal(canDeleteVideoComment(member, c), true);
   assert.equal(canEditVideoComment(member2, c), false);
   assert.equal(canDeleteVideoComment(member2, c), false);
-  // 管理者は削除できるが編集はできない
+  // 管理者もほかの人のコメントは編集・削除できない
   assert.equal(canEditVideoComment(member2, c), false);
-  assert.equal(canDeleteVideoComment(member2, c, { isOrgAdmin: true }), true);
+  assert.equal(canDeleteVideoComment(member2, c, { isOrgAdmin: true }), false);
   // 管理者でも組織に所属していなければ不可
   assert.equal(canDeleteVideoComment(user('u2', [OTHER], OTHER), c, { isOrgAdmin: true }), false);
   for (const s of [shared, null, anonymous()]) {
@@ -169,10 +169,10 @@ test('canReadVideoComment: study はコメントの組織が表示中の組織�
   assert.equal(canReadVideoComment(outsider, c), false);
   assert.equal(canReadVideoComment(user('u3', [ORG, OTHER], OTHER), c), false, '表示中でない自分の別組織');
   assert.equal(canReadVideoComment(member, { ...c, orgId: OTHER }, { practiceAccess: access(OTHER) }), false);
-  // 編集・削除の判定は②と同じ(本人・本人か管理者)
+  // 編集・削除の判定は②と同じ(本人だけ)
   assert.equal(canEditVideoComment(member, c), true);
   assert.equal(canEditVideoComment(member2, c), false);
-  assert.equal(canDeleteVideoComment(member2, c, { isOrgAdmin: true }), true);
+  assert.equal(canDeleteVideoComment(member2, c, { isOrgAdmin: true }), false);
   assert.equal(canDeleteVideoComment(shared, c, { isOrgAdmin: true }), false);
 });
 

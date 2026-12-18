@@ -7,7 +7,7 @@
 //   tracks / reflections は assembleProject が組み立てる旧 JSON の配列と同じ順(インデックスが対応する)。
 import {
   canRead as policyCanRead, canWrite as policyCanWrite, canComment as policyCanComment,
-  canUpdateProgress as policyCanUpdateProgress, isMemberOfOrg as policyIsMemberOfOrg, activeOrgOf,
+  canUpdateProgress as policyCanUpdateProgress, canDelete as policyCanDelete, isMemberOfOrg as policyIsMemberOfOrg, activeOrgOf,
 } from './policy.js';
 
 // 互換 API で書けるのは「組織設定済みで書込権限のある共有ログイン」と
@@ -28,6 +28,7 @@ export const inScope = (subject, orgId) => {
 // 以下の判定は、表示中の組織の外の対象を「読めない」として扱う(読み取りでは出さず、書き込みでは既存のまま残す)。
 const canRead = (s, t) => !!t && inScope(s, t.orgId) && policyCanRead(s, t);
 const canWrite = (s, t) => !!t && inScope(s, t.orgId) && policyCanWrite(s, t);
+const canDelete = (s, t) => canWrite(s, t) && policyCanDelete(s, t);
 const canComment = (s, t) => !!t && inScope(s, t.orgId) && policyCanComment(s, t);
 const canUpdateProgress = (s, t) => !!t && inScope(s, t.orgId) && policyCanUpdateProgress(s, t);
 const isMemberOfOrg = (s, orgId) => inScope(s, orgId) && policyIsMemberOfOrg(s, orgId);
@@ -35,10 +36,10 @@ const canSeeDayContainer = (s, items) => (items || []).some((t) => canRead(s, t)
 
 export const sessionTarget = (t, orgId) => ({
   kind: t.kind === 'race' ? 'race' : 'session',
-  visibility: t.visibility, ownerId: t.ownerId ?? null, crewIds: t.crewIds || [], orgId: orgId ?? null,
+  visibility: t.visibility, ownerId: t.ownerId ?? null, crewIds: t.crewIds || [], orgId: orgId ?? null, createdBy: t.createdBy ?? null,
 });
 export const reflectionTarget = (r, orgId) => ({
-  kind: 'reflection', visibility: r.visibility, ownerId: r.ownerId ?? null, orgId: orgId ?? null,
+  kind: 'reflection', visibility: r.visibility, ownerId: r.ownerId ?? null, orgId: orgId ?? null, createdBy: r.createdBy ?? null,
 });
 
 // 器が見えるか(一覧用。中身を読まずに access だけで判定する)。
@@ -68,17 +69,32 @@ export function filterProject(subject, proj, access) {
 // PUT で incoming が管理してよい反省の行か(見えて書ける行だけ。それ以外は触らない)。
 export const managedReflectionPredicate = (subject, orgId) => (row) => canWrite(subject, reflectionTarget(row, orgId));
 
+// PUT で incoming に無い(= Web で消した)ときに消してよい反省の行か(本人が作った行だけ)。
+export const deletableReflectionPredicate = (subject, orgId) => (row) => canDelete(subject, reflectionTarget(row, orgId));
+
+// 見えるが消せない反省の ID(Web が削除ボタンを出さないために使う)。
+export function lockedReflectionIds(subject, access) {
+  return (access?.reflections || []).filter((r) => {
+    const t = reflectionTarget(r, access.orgId);
+    return r.id != null && canRead(subject, t) && !canDelete(subject, t);
+  }).map((r) => r.id);
+}
+
 // PUT してよいか。器が既にあればその組織のメンバーであること。
 export function canPutDay(subject, access) {
   if (!isCompatWriter(subject)) return false;
   return !access || isMemberOfOrg(subject, access.orgId);
 }
 
-// DELETE してよいか。器の中身を全部書けるときだけ(見えない項目を巻き込んで消さない)。
+// DELETE してよいか。中身を全部本人が作った器だけ(ほかの人・以前のデータを巻き込んで消さない)。空の器は、器を作った本人だけ。
 export function canDeleteDay(subject, access) {
   if (!access || !isCompatWriter(subject) || !isMemberOfOrg(subject, access.orgId)) return false;
-  return (access.tracks || []).every((t) => canWrite(subject, sessionTarget(t, access.orgId)))
-    && (access.reflections || []).every((r) => canWrite(subject, reflectionTarget(r, access.orgId)));
+  if ((access.commentAuthors || []).some((u) => u !== subject.userId)) return false; // ほかの人の瞬間コメントがある
+  const items = [
+    ...(access.tracks || []).map((t) => sessionTarget(t, access.orgId)),
+    ...(access.reflections || []).map((r) => reflectionTarget(r, access.orgId)),
+  ];
+  return items.length ? items.every((t) => canDelete(subject, t)) : policyCanDelete(subject, { createdBy: access.createdBy ?? null });
 }
 
 // ---- progress(反省ID → 進捗)----
@@ -217,6 +233,60 @@ export function mergeProgressWrite(subject, existing, incoming, reflIndex, { rea
   return out;
 }
 
+// ---- 進捗の保存で、ほかの人のコメントとカードを消さない(2026-12-16 利用者決定。canDelete)----
+const sameComment = (a, b) => !!a && !!b && a.ts === b.ts && a.text === b.text;
+const commentsOf = (e) => (e?.comments && typeof e.comments === 'object' ? e.comments : {});
+// 自分のコメントか。byUserId は Web で書いた人、authorUserId は API で書いた人(どちらもサーバが付ける)。
+const ownComment = (subject, c) => subject?.kind === 'user' && subject.userId != null
+  && (c.byUserId === subject.userId || c.authorUserId === subject.userId);
+
+function keepComments(subject, exEntry, nextEntry) {
+  const ex = commentsOf(exEntry); const inc = commentsOf(nextEntry);
+  const out = {};
+  for (const field of new Set([...Object.keys(ex), ...Object.keys(inc)])) {
+    const before = Array.isArray(ex[field]) ? ex[field] : [];
+    const rest = (Array.isArray(inc[field]) ? inc[field] : []).filter((c) => c && typeof c === 'object');
+    const list = [];
+    for (const c of before) {
+      const i = rest.findIndex((d) => sameComment(c, d));
+      if (i >= 0) rest.splice(i, 1);
+      // 送り返された既存のコメントは保存済みの内容のまま(書いた人を偽らせない)。無ければ、自分のものだけ消える。
+      if (i >= 0 || !ownComment(subject, c)) list.push(c);
+    }
+    for (const c of rest) {
+      // サーバが付ける印を持つのに保存済みに無い = 書いた本人が消したもの。古い画面から戻さない。
+      if (c.byUserId != null || c.authorUserId != null) continue;
+      const { via, ...own } = c;
+      list.push(subject?.kind === 'user' ? { ...own, byUserId: subject.userId } : own);
+    }
+    if (list.length) out[field] = list;
+  }
+  return out;
+}
+
+// mergeProgressWrite の結果 merged に当てる。
+export function protectProgress(subject, existing, merged, reflIndex) {
+  const out = {};
+  const ex = existing || {};
+  for (const id of new Set([...Object.keys(ex), ...Object.keys(merged)])) {
+    const ts = reflIndex.get(id);
+    const mine = !!ts?.length && ts.every((t) => canDelete(subject, t));
+    // 項目ごと無くなった: 本人の反省でなければ進捗の値も残す。
+    const base = merged[id] ?? (mine ? {} : ex[id]);
+    const { comments: _drop, ...entry } = base;
+    const comments = keepComments(subject, ex[id], merged[id]);
+    // カードの削除(ゴミ箱)は本人の反省だけ。復元はだれでもよい。
+    if (!mine && entry.deleted && typeof entry.deleted === 'object') {
+      const was = ex[id]?.deleted ?? {};
+      const deleted = Object.fromEntries(Object.entries(entry.deleted).filter(([k]) => was[k]));
+      if (Object.keys(deleted).length) entry.deleted = deleted; else delete entry.deleted;
+    }
+    if (Object.keys(comments).length) entry.comments = comments;
+    if (id in merged || !mine || entry.comments) out[id] = entry;
+  }
+  return out;
+}
+
 // ---- roadmap(人名 → ロードマップ)----
 // access: [{legacyName, orgId, userId}]
 const roadmapTarget = (a) => ({ kind: 'roadmap', ownerId: a.userId ?? null, orgId: a.orgId ?? null });
@@ -244,7 +314,7 @@ export function mergeRoadmapWrite(subject, existing, incoming, access) {
       continue;
     }
     if (canRead(subject, t) && canWrite(subject, t)) {
-      if (name in inc) out[name] = inc[name]; // incoming に無ければ消す(従来どおり)
+      out[name] = name in inc ? inc[name] : ex[name]; // incoming に無くても、人のロードマップごとは消さない
     } else if (name in ex) out[name] = ex[name];
   }
   return out;

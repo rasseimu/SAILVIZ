@@ -1,6 +1,7 @@
 // state ⇄ 保存オブジェクトの直列化。DOM/ブラウザ API 非依存。
 // 除外: state.transform(投影関数を含む) と video.url(一時 blob URL)。
 import { isDaySummaryShape } from './daysummaryschema.js';
+import { validateVideoTarget } from './videolink.js';
 
 export const PROJECT_VERSION = 1;
 
@@ -11,7 +12,8 @@ export function serializeProject(state, { savedAt } = {}) {
     mode: state.mode,
     accuracyFilter: state.accuracyFilter,
     crop: { start: state.crop.start, end: state.crop.end },
-    tracks: state.tracks.map((t) => ({
+    // アプリで記録した艇の軌跡(sessionId あり)はサーバーから読むだけなので、練習には保存しない。
+    tracks: state.tracks.filter((t) => !t.sessionId).map((t) => ({
       id: t.id, name: t.name, color: t.color, visible: t.visible,
       points: t.points, bounds: t.bounds, tRange: t.tRange,
       windAxisOverrides: Array.isArray(t.windAxisOverrides) ? t.windAxisOverrides : [],
@@ -25,6 +27,7 @@ export function serializeProject(state, { savedAt } = {}) {
     pins: [...state.pins],
     videos: state.videos.map((v) => ({
       id: v.id, t: v.t, name: v.name, durationMs: v.durationMs ?? null,
+      ...(validateVideoTarget(v.target) === null ? { target: { sessionId: v.target.sessionId, source: 'manual' } } : {}),
     })),
     reflections: state.reflections.map((r) => ({ ...r })),
     practiceDate: typeof state.practiceDate === 'number' ? state.practiceDate : null,
@@ -83,8 +86,11 @@ export function deserializeProject(obj) {
     pins: arr(obj.pins),
     videos: arr(obj.videos).map((v) => ({
       id: v.id, t: v.t, name: v.name, durationMs: v.durationMs ?? null,
+      ...(validateVideoTarget(v.target) === null ? { target: { sessionId: v.target.sessionId, source: 'manual' } } : {}),
     })),
     reflections: arr(obj.reflections),
+    // 見えるが自分では消せない反省の ID(サーバが付ける。保存には含めない)。
+    lockedReflections: arr(obj._lockedReflections).map(String),
     practiceDate: typeof obj.practiceDate === 'number' ? obj.practiceDate : null,
     basemap: deserializeBasemap(obj.basemap),
     daySummary: isDaySummaryShape(obj.daySummary) ? obj.daySummary : null,

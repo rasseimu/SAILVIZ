@@ -103,14 +103,19 @@ export function createSessionsRepo({ db }) {
     crewOf: (id) => q.crew.all(id).map((c) => ({ role: c.role, userId: c.user_id ?? null, name: c.name })),
     receivedSeqs: (id) => q.seqs.all(id).map((r) => r.seq),
     chunkHash: (id, seq) => q.chunk.get(id, seq)?.sha256 ?? null,
+    // 練習日の器の日付(YYYY-MM-DD)。器に属さない(レース等)なら null。
+    practiceDateOf: (id) => {
+      const s = q.get.get(id);
+      return (s?.practice_day_id && q.pd.get(s.practice_day_id)?.date) || null;
+    },
     csvNameOf: (id) => q.track.get(id)?.csv_name ?? null,
     attachedTo,
 
-    create({ id, ownerUserId, orgId, kind, boatNo, crew, visibility, startedMs, device, now }) {
+    create({ id, ownerUserId, orgId, kind, role = 'sailing', boatNo, crew, visibility, startedMs, device, now }) {
       tx(() => {
-        db.prepare(`INSERT INTO rec_sessions (id, owner_user_id, org_id, kind, boat_no, started_ms, status, visibility, device, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, 'receiving', ?, ?, ?)`)
-          .run(id, ownerUserId, orgId ?? null, kind, boatNo, startedMs, visibility, device == null ? null : JSON.stringify(device), now);
+        db.prepare(`INSERT INTO rec_sessions (id, created_by_user_id, owner_user_id, org_id, kind, role, boat_no, started_ms, status, visibility, device, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'receiving', ?, ?, ?)`)
+          .run(id, ownerUserId, ownerUserId, orgId ?? null, kind, role, boatNo, startedMs, visibility, device == null ? null : JSON.stringify(device), now);
         replaceCrew(id, crew);
       });
       return q.get.get(id);
@@ -190,13 +195,20 @@ export function createSessionsRepo({ db }) {
       };
     },
 
+    // 組織の練習日(YYYY-MM-DD。練習日の器の日付)のセッション行。finalized のみ、開始の昇順。
+    listByOrgDate: (orgId, date) => db.prepare(
+      `SELECT rs.* FROM rec_sessions rs JOIN practice_days pd ON pd.id = rs.practice_day_id
+        WHERE rs.org_id = ? AND pd.date = ? AND rs.status = 'finalized' AND rs.kind = 'practice'
+        ORDER BY rs.started_ms, rs.id`,
+    ).all(orgId, date),
+
     listByOwner: (userId) => db.prepare('SELECT * FROM rec_sessions WHERE owner_user_id = ? ORDER BY started_ms DESC, id').all(userId),
     listByCrew: (userId) => db.prepare(
       `SELECT DISTINCT rs.* FROM rec_sessions rs JOIN session_crew c ON c.session_id = rs.id
         WHERE c.user_id = ? AND (rs.owner_user_id IS NULL OR rs.owner_user_id <> ?) ORDER BY rs.started_ms DESC, rs.id`,
     ).all(userId, userId),
 
-    // patch: { boatNo?, crew?, kind?, visibility? }(検証済み)。
+    // patch: { boatNo?, crew?, kind?, role?, visibility? }(検証済み)。
     update(id, patch, now) {
       tx(() => {
         const s = q.get.get(id);
@@ -212,6 +224,7 @@ export function createSessionsRepo({ db }) {
           }
         }
         if (patch.crew !== undefined) replaceCrew(id, patch.crew);
+        if (patch.role !== undefined) db.prepare('UPDATE rec_sessions SET role = ? WHERE id = ?').run(patch.role, id);
         if (patch.visibility !== undefined) db.prepare('UPDATE rec_sessions SET visibility = ? WHERE id = ?').run(patch.visibility, id);
         if (patch.kind !== undefined && patch.kind !== s.kind) {
           db.prepare('UPDATE rec_sessions SET kind = ? WHERE id = ?').run(patch.kind, id);
