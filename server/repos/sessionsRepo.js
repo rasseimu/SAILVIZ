@@ -195,6 +195,20 @@ export function createSessionsRepo({ db }) {
       };
     },
 
+    // 器の Web 版の切り取り範囲 { mode, crop }(ランキング用)。web_state は背景地図を含み大きいので全体を JSON.parse しない。
+    // 器が無い・web_state が壊れている → null。crop がオブジェクトでなければ crop: null。
+    cropStateOf(pdId) {
+      const r = db.prepare(
+        `SELECT json_extract(web_state, '$.mode') AS m,
+                CASE WHEN json_type(web_state, '$.crop') = 'object' THEN json_extract(web_state, '$.crop') END AS c
+           FROM practice_days WHERE id = ? AND json_valid(web_state)`,
+      ).get(pdId);
+      if (!r) return null;
+      let crop = null;
+      try { crop = r.c == null ? null : JSON.parse(r.c); } catch { crop = null; }
+      return { mode: typeof r.m === 'string' ? r.m : null, crop };
+    },
+
     // 組織の練習日(YYYY-MM-DD。練習日の器の日付)のセッション行。finalized のみ、開始の昇順。
     listByOrgDate: (orgId, date) => db.prepare(
       `SELECT rs.* FROM rec_sessions rs JOIN practice_days pd ON pd.id = rs.practice_day_id

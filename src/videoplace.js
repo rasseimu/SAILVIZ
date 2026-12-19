@@ -46,3 +46,31 @@ export function chooserCandidates(video, sessions) {
   }
   return sailing;
 }
+
+// 練習日の艇の軌跡を、地図に重ね描きする分(drawn)と動画アイコンを置く分(bySession)に振り分ける。
+// sessions: GET .../sessions の配列。tracks: sessions と同じ順の GET /api/sessions/:id/track の応答(取れなければ null)。
+// 重ね描きはアプリで記録した艇(開始時刻 startedMs あり)だけ。開始時刻の無い艇は Web で取り込んだ艇で、
+// 練習の軌跡(state.tracks)として切り取り範囲つきで既に描かれているので重ねない。
+// アイコンは全艇の軌跡に置く(Web の艇を撮影対象にした動画も、その艇の軌跡上に出す)。
+// 色はアプリの艇の中での順番で palette から振る(軌跡が取れなかった艇も順番には数える)。Web の艇は描かないので color: null。
+// 返り値 { drawn: [項目], bySession: { [sessionId]: 項目 } }。点の無い軌跡はどちらにも入れない。
+export function dayTrackEntries(sessions, tracks, palette = []) {
+  const drawn = []; const bySession = {};
+  let appIndex = 0;
+  (Array.isArray(sessions) ? sessions : []).forEach((se, k) => {
+    if (se == null) return;
+    const app = se.startedMs != null;
+    const colorIndex = app ? appIndex++ : -1;
+    const tr = Array.isArray(tracks) ? tracks[k] : null;
+    if (!Array.isArray(tr?.points) || !tr.points.length) return;
+    const safety = se.role === 'safety';
+    const entry = {
+      id: `session:${se.id}`, name: safety ? '安全艇' : (se.boatNo || se.id), sessionId: se.id, role: se.role,
+      color: app && palette.length ? palette[colorIndex % palette.length] : null, visible: true, points: tr.points,
+      tRange: tr.tRange ?? { start: tr.points[0].t, end: tr.points[tr.points.length - 1].t },
+    };
+    bySession[se.id] = entry;
+    if (app) drawn.push(entry);
+  });
+  return { drawn, bySession };
+}

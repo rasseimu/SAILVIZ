@@ -98,7 +98,7 @@ test('fixLegacyOrgId: org_id NULL かつ legacy_name ありの行だけ更新す
   db.prepare("INSERT INTO roadmaps (id, org_id, legacy_name) VALUES ('rm_n', NULL, NULL)").run();
 
   const r = fixLegacyOrgId({ db, orgId: 'org_t', now: 7 });
-  assert.deepEqual(r, { practiceDays: 1, roadmaps: 1, warnings: [] });
+  assert.deepEqual(r, { practiceDays: 1, roadmaps: 1, recSessions: 0, warnings: [] });
   const org = (t, id) => db.prepare(`SELECT org_id o FROM ${t} WHERE id = ?`).get(id).o;
   assert.equal(db.prepare("SELECT org_id o FROM practice_days WHERE legacy_name = 'sailviz-20260901-0900.sailviz.json'").get().o, 'org_t');
   assert.equal(db.prepare("SELECT org_id o FROM roadmaps WHERE legacy_name = 'テスト太郎'").get().o, 'org_t');
@@ -177,6 +177,7 @@ test('fixLegacyOrgId: dryRun は件数だけ返し書かない', { skip: skipMsg
   const r = fixLegacyOrgId({ db, orgId: 'org_t', dryRun: true });
   assert.equal(r.practiceDays, 1);
   assert.equal(r.roadmaps, 1);
+  assert.equal(r.recSessions, 0);
   assert.equal(db.prepare('SELECT count(*) c FROM practice_days WHERE org_id IS NULL').get().c, 1);
   assert.equal(db.prepare('SELECT count(*) c FROM roadmaps WHERE org_id IS NULL').get().c, 1);
   assert.deepEqual(readImportMarker(db), { at: 42, orgId: null });
@@ -207,6 +208,7 @@ test('CLI: --fix-org-id --dry-run は書かない / --fix-org-id と --force-rei
   const dry = run({ MIGRATION_ORG_ID: 'org_t' }, '--fix-org-id', '--dry-run');
   assert.equal(dry.status, 0, dry.stderr);
   assert.match(dry.stdout, /dry-run/);
+  assert.match(dry.stdout, /"recSessions":0/);
   const both = run({ MIGRATION_ORG_ID: 'org_t' }, '--fix-org-id', '--force-reimport');
   assert.equal(both.status, 1);
   const chk = openDb(join(dataDir, 'sailviz.db'));
@@ -214,8 +216,50 @@ test('CLI: --fix-org-id --dry-run は書かない / --fix-org-id と --force-rei
   chk.close();
   const real = run({ MIGRATION_ORG_ID: 'org_t' }, '--fix-org-id');
   assert.equal(real.status, 0, real.stderr);
+  assert.match(real.stdout, /"recSessions":0/);
   const chk2 = openDb(join(dataDir, 'sailviz.db'));
   assert.equal(chk2.prepare('SELECT count(*) c FROM practice_days WHERE org_id IS NULL').get().c, 0);
   chk2.close();
+  await cleanup(dataDir);
+});
+
+test('fixLegacyOrgId: 直した器と orgId の器のセッションに org_id を入れ、他組織・個人の器・既に org_id のある行・レース行は変えない', { skip: skipMsg }, async () => {
+  const { dataDir, db } = await fixture();
+  db.prepare("INSERT INTO orgs (id, name, created_at) VALUES ('org_other', 'O', 1)").run();
+  importFromFiles({ db, dataDir, now: 42 }); // orgId なしで取込む → 器も軌跡も org_id NULL
+  const pdLegacy = db.prepare("SELECT id FROM practice_days WHERE legacy_name = 'sailviz-20260901-0900.sailviz.json'").get().id;
+  db.prepare("INSERT INTO practice_days (id, org_id, date, legacy_name, rev) VALUES ('pd_o', 'org_other', '2026-09-02', 'o.sailviz.json', 0)").run();
+  db.prepare("INSERT INTO practice_days (id, owner_user_id, date, rev) VALUES ('pd_u', 'u1', '2026-09-03', 0)").run();
+  db.prepare("INSERT INTO practice_days (id, org_id, date, rev) VALUES ('pd_t', 'org_t', '2026-09-04', 0)").run();
+  db.prepare("INSERT INTO race_records (id, race_date) VALUES ('rr1', '2026-09-01')").run();
+  const sess = (id, pd, extra = {}) => {
+    const r = { id, kind: 'practice', practice_day_id: pd, visibility: 'org', ...extra };
+    const ks = Object.keys(r);
+    db.prepare(`INSERT INTO rec_sessions (${ks.join(', ')}) VALUES (${ks.map(() => '?').join(', ')})`).run(...ks.map((k) => r[k]));
+  };
+  sess('s_legacy', pdLegacy); // 旧行(owner NULL)
+  sess('s_roster', pdLegacy, { owner_user_id: 'u2', legacy_owner_name: 'テスト太郎' }); // 名簿で結び付いた旧行
+  sess('s_set', pdLegacy, { org_id: 'org_other' }); // 既に別の org_id
+  sess('s_race', pdLegacy, { race_record_id: 'rr1' }); // レース行
+  sess('s_other', 'pd_o'); // 他組織の器
+  sess('s_own', 'pd_u', { owner_user_id: 'u1' }); // 個人の器
+  sess('s_web', 'pd_t', { created_by_user_id: 'u3' }); // orgId の器に Web で足した行
+  const orgs = () => Object.fromEntries(db.prepare('SELECT id, org_id FROM rec_sessions').all().map((x) => [x.id, x.org_id]));
+  const beforeRows = orgs();
+
+  const dry = fixLegacyOrgId({ db, orgId: 'org_t', dryRun: true });
+  assert.deepEqual(dry, { practiceDays: 1, roadmaps: 1, recSessions: 3, warnings: [] });
+  assert.deepEqual(orgs(), beforeRows, 'dryRun は書かない');
+
+  const r = fixLegacyOrgId({ db, orgId: 'org_t', now: 7 });
+  assert.deepEqual(r, { practiceDays: 1, roadmaps: 1, recSessions: 3, warnings: [] });
+  assert.deepEqual(orgs(), {
+    s_legacy: 'org_t', s_roster: 'org_t', s_web: 'org_t',
+    s_set: 'org_other', s_race: null, s_other: null, s_own: null,
+  });
+  assert.equal(db.prepare("SELECT owner_user_id o FROM rec_sessions WHERE id = 's_roster'").get().o, 'u2', '所有者は変えない');
+  // 2 回目は何も変えない
+  assert.deepEqual(fixLegacyOrgId({ db, orgId: 'org_t', now: 8 }), { practiceDays: 0, roadmaps: 0, recSessions: 0, warnings: [] });
+  db.close();
   await cleanup(dataDir);
 });

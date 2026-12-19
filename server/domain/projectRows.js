@@ -55,6 +55,8 @@ export function decomposeProject(proj, { legacyName = null, pdId = 'pd_x', date 
     delete view.points; delete view.bounds; delete view.tRange; delete view.source;
     sessions.push({
       id: sessionId,
+      // 器の組織。アプリ向け API はセッションの org_id で組織メンバーを判定するので、器と同じ値を入れる(個人の器・組織なしは null)。
+      org_id: orgId ?? null,
       owner_user_id: null,
       legacy_owner_name: null,
       kind: 'practice',

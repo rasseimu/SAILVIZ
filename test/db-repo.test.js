@@ -263,6 +263,53 @@ test('createProject は orgId の器を作り id を返す', { skip: skipMsg }, 
   await rm(dataDir, { recursive: true, force: true });
 });
 
+test('createProject(orgId あり)の軌跡は器の org_id、writeProject で足した軌跡も器の org_id(器の org_id は変えない)', { skip: skipMsg }, async () => {
+  const { repo, db, dataDir } = await freshRepo();
+  db.prepare("INSERT INTO orgs (id, name, created_at) VALUES ('org_a', 'A', 1)").run();
+  const { id } = await repo.createProject(baseProj({ tracks: [track('t1')] }), { name: 'sailviz-20260901-0900.sailviz.json', orgId: 'org_a' });
+  const orgsOf = (pdId) => db.prepare('SELECT org_id FROM rec_sessions WHERE practice_day_id = ? ORDER BY position').all(pdId).map((r) => r.org_id);
+  assert.deepEqual(orgsOf(id), ['org_a']);
+  await repo.writeProject(id, baseProj({ tracks: [track('t1'), track('t2')] }), { createdBy: 'u1' });
+  assert.deepEqual(orgsOf(id), ['org_a', 'org_a']);
+  const added = db.prepare('SELECT created_by_user_id c FROM rec_sessions WHERE practice_day_id = ? AND position = 1').get(id);
+  assert.equal(added.c, 'u1');
+  assert.equal(db.prepare('SELECT org_id o FROM practice_days WHERE id = ?').get(id).o, 'org_a');
+  await rm(dataDir, { recursive: true, force: true });
+});
+
+test('writeProject は既存の軌跡の org_id・owner_user_id・visibility を変えない(position と view だけ更新)', { skip: skipMsg }, async () => {
+  const { repo, db, dataDir } = await freshRepo();
+  db.prepare("INSERT INTO orgs (id, name, created_at) VALUES ('org_a', 'A', 1)").run();
+  const pt = (lat) => ({ points: [{ t: 1, lat, lon: 139, speed: 1 }], bounds: { minLat: lat, maxLat: lat, minLon: 139, maxLon: 139 } });
+  const tA = track('tA', pt(35.1)); const tB = track('tB', pt(35.2));
+  const { id } = await repo.createProject(baseProj({ tracks: [tA, tB] }), { name: 'sailviz-20260901-0900.sailviz.json', orgId: 'org_a' });
+  const sidOf = (pos) => db.prepare('SELECT id FROM rec_sessions WHERE practice_day_id = ? AND position = ?').get(id, pos).id;
+  const sApp = sidOf(0); const sOld = sidOf(1);
+  // アプリの所有者がある行(org_id は別の値)と、org_id が NULL の旧行。
+  db.prepare("UPDATE rec_sessions SET org_id = 'org_b', owner_user_id = 'u1', visibility = 'private' WHERE id = ?").run(sApp);
+  db.prepare('UPDATE rec_sessions SET org_id = NULL, owner_user_id = NULL WHERE id = ?').run(sOld);
+  const row = (sid) => ({ ...db.prepare('SELECT org_id, owner_user_id, visibility, position FROM rec_sessions WHERE id = ?').get(sid) });
+
+  // Web から並べ替え・表示設定の変更をして保存する。
+  await repo.writeProject(id, baseProj({ tracks: [{ ...tB, color: '#111111' }, { ...tA, color: '#222222' }] }), { createdBy: 'u9' });
+  assert.deepEqual(row(sApp), { org_id: 'org_b', owner_user_id: 'u1', visibility: 'private', position: 1 });
+  assert.deepEqual(row(sOld), { org_id: null, owner_user_id: null, visibility: 'org', position: 0 });
+  const colorOf = (sid) => JSON.parse(db.prepare('SELECT view FROM tracks WHERE session_id = ?').get(sid).view).color;
+  assert.equal(colorOf(sApp), '#222222');
+  assert.equal(colorOf(sOld), '#111111');
+  assert.equal(db.prepare('SELECT count(*) c FROM rec_sessions WHERE practice_day_id = ?').get(id).c, 2, '複製しない');
+  await rm(dataDir, { recursive: true, force: true });
+});
+
+test('組織なしの器では、createProject・writeProject の軌跡の org_id は null のまま', { skip: skipMsg }, async () => {
+  const { repo, db, dataDir } = await freshRepo();
+  const { id } = await repo.createProject(baseProj({ tracks: [track('t1')] }), { name: 'sailviz-20260901-0900.sailviz.json' });
+  await repo.writeProject(id, baseProj({ tracks: [track('t1'), track('t2')] }));
+  assert.deepEqual(db.prepare('SELECT org_id FROM rec_sessions WHERE practice_day_id = ?').all(id).map((r) => r.org_id), [null, null]);
+  assert.equal(db.prepare('SELECT org_id o FROM practice_days WHERE id = ?').get(id).o, null);
+  await rm(dataDir, { recursive: true, force: true });
+});
+
 test('findProjectsByPracticeDate は id を返す', { skip: skipMsg }, async () => {
   const { repo, dataDir } = await freshRepo();
   const pd = Date.UTC(2026, 8, 3, 1, 0, 0); // JST 2026-09-03

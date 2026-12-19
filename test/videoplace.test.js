@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { placeVideoIcon, chooserCandidates, candidateLabel, videoSpan } from '../src/videoplace.js';
+import { placeVideoIcon, chooserCandidates, candidateLabel, videoSpan, dayTrackEntries } from '../src/videoplace.js';
 
 const track = (sessionId, lat) => ({ sessionId, visible: true, points: [{ t: 0, lat, lon: 139 }, { t: 10000, lat: lat + 1, lon: 139 }] });
 const tracks = { a: track('a', 35), b: track('b', 36), safe: track('safe', 37) };
@@ -64,4 +64,37 @@ test('videoSpan shifts both ends of the timeline bar by offsetMs', () => {
   assert.deepEqual(videoSpan({ id: 'x', t: 1000, durationMs: 5000, offsetMs: 300 }), { id: 'x', t: 1300, tEnd: 6300 });
   assert.deepEqual(videoSpan({ id: 'y', t: 1000, durationMs: null, offsetMs: -200 }), { id: 'y', t: 800, tEnd: null });
   assert.deepEqual(videoSpan({ id: 'z', t: 1000, durationMs: 10 }), { id: 'z', t: 1000, tEnd: 1010 });
+});
+
+test('dayTrackEntries: 重ね描きはアプリの艇だけ、アイコン配置は Web の艇を含む全艇', () => {
+  const pts = (lat) => [{ t: 0, lat, lon: 139 }, { t: 10000, lat: lat + 1, lon: 139 }];
+  const sessions = [
+    { id: 'web1', role: 'sailing', boatNo: '1111', startedMs: null }, // Web で取り込んだ艇
+    { id: 'app1', role: 'sailing', boatNo: '2222', startedMs: 1000 },
+    { id: 'appFail', role: 'sailing', boatNo: '3333', startedMs: 2000 }, // 軌跡が取れない
+    { id: 'safe', role: 'safety', boatNo: '', startedMs: 3000 },
+    { id: 'old', role: 'sailing' }, // startedMs のキーなしも Web 扱い
+    null,
+  ];
+  const tracks = [{ points: pts(35) }, { points: pts(36), tRange: { start: -5, end: 20000 } }, null, { points: pts(37) }, { points: [] }, { points: pts(38) }];
+  const palette = ['c0', 'c1', 'c2'];
+  const { drawn, bySession } = dayTrackEntries(sessions, tracks, palette);
+  assert.deepEqual(drawn.map((e) => e.sessionId), ['app1', 'safe']);
+  // 色はアプリの艇の中での順番(取れなかった艇も数える)。Web の艇は描かないので null。
+  assert.deepEqual(drawn.map((e) => e.color), ['c0', 'c2']);
+  assert.equal(drawn[1].name, '安全艇');
+  assert.deepEqual(drawn[0].tRange, { start: -5, end: 20000 });
+  assert.deepEqual(Object.keys(bySession).sort(), ['app1', 'safe', 'web1']);
+  assert.equal(bySession.web1.color, null);
+  assert.equal(bySession.web1.name, '1111');
+  assert.deepEqual(bySession.web1.tRange, { start: 0, end: 10000 }); // tRange なしは点の両端
+  assert.equal(bySession.app1, drawn[0]);
+  // Web の艇を撮影対象にした動画のアイコンは、その艇の軌跡上に置ける。
+  const p = placeVideoIcon(vid({ target: { sessionId: 'web1', confidence: 'high', alsoInShot: [], source: 'manual' } }), bySession);
+  assert.equal(p.sessionId, 'web1');
+  assert.ok(Math.abs(p.lat - 35.5) < 1e-9);
+  // 空・不正な入力でも落ちない。
+  assert.deepEqual(dayTrackEntries([], []), { drawn: [], bySession: {} });
+  assert.deepEqual(dayTrackEntries(null, null), { drawn: [], bySession: {} });
+  assert.equal(dayTrackEntries([{ id: 'a', startedMs: 1 }], [{ points: pts(35) }]).drawn[0].color, null); // palette なし
 });

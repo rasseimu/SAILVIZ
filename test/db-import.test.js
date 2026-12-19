@@ -79,6 +79,9 @@ test('orgId 指定の取込: practice_days・roadmaps に組織 ID が入り、�
   importFromFiles({ db, dataDir, now: 1, orgId: org.id });
   assert.equal(db.prepare('SELECT count(*) c FROM practice_days WHERE org_id = ?').get(org.id).c, 2);
   assert.equal(db.prepare('SELECT count(*) c FROM roadmaps WHERE org_id = ?').get(org.id).c, 1);
+  // 軌跡(rec_sessions)の org_id も器と同じ(アプリ向け API はセッションの org_id で組織メンバーを判定する)。
+  assert.deepEqual(db.prepare('SELECT rs.org_id AS o, pd.org_id AS p FROM rec_sessions rs JOIN practice_days pd ON pd.id = rs.practice_day_id').all()
+    .map((r) => ({ ...r })), [{ o: org.id, p: org.id }]);
   const u = accounts.createUser({ email: 'a@example.test', name: 'A', passwordHash: 'x', now: 1 });
   accounts.markEmailVerified(u.id, 1);
   const r = applyRoster(accounts, org.id, [{ name: 'A', email: 'a@example.test', legacyName: '村瀬 礼' }], 10);
@@ -104,6 +107,8 @@ test('orgId 未指定の取込は org_id が NULL のまま(付け替えは効�
   importFromFiles({ db, dataDir, now: 1 });
   assert.equal(db.prepare('SELECT count(*) c FROM practice_days WHERE org_id IS NOT NULL').get().c, 0);
   assert.equal(db.prepare('SELECT count(*) c FROM roadmaps WHERE org_id IS NOT NULL').get().c, 0);
+  assert.equal(count(db, 'rec_sessions'), 1);
+  assert.equal(db.prepare('SELECT count(*) c FROM rec_sessions WHERE org_id IS NOT NULL').get().c, 0);
   db.close();
   await rm(dataDir, { recursive: true, force: true });
 });

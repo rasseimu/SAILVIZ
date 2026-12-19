@@ -306,7 +306,8 @@ export function createDbRepo({ db, dataDir }) {
       db.exec('BEGIN');
       try {
         const pdId = existing.id;
-        const decomp = decomposeProject(incoming, { legacyName: existing.legacy_name, pdId, now });
+        // orgId は足す軌跡(rec_sessions)に器の組織を入れるためだけに渡す。practice_days の org_id は書き換えない。
+        const decomp = decomposeProject(incoming, { legacyName: existing.legacy_name, pdId, now, orgId: existing.org_id ?? null });
         // practice_day メタ
         db.prepare('UPDATE practice_days SET web_state = ?, saved_at = ?, date = ?, rev = rev + 1, updated_at = ? WHERE id = ?')
           .run(decomp.practiceDay.web_state, decomp.practiceDay.saved_at, decomp.practiceDay.date, now, pdId);
