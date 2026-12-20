@@ -24,7 +24,11 @@ function insertRow(db, table, row) {
 
 function deletePd(db, pdId) {
   const sids = db.prepare('SELECT id FROM rec_sessions WHERE practice_day_id = ?').all(pdId).map((r) => r.id);
-  for (const sid of sids) db.prepare('DELETE FROM tracks WHERE session_id = ?').run(sid);
+  for (const sid of sids) {
+    db.prepare('DELETE FROM tracks WHERE session_id = ?').run(sid);
+    db.prepare("DELETE FROM comments WHERE target_type = 'session' AND target_id = ?").run(sid); // 消す記録へのコメント(016)
+  }
+  db.prepare("DELETE FROM comments WHERE target_type = 'day' AND target_id = ?").run(pdId); // 消す練習日へのコメント(016)
   db.prepare('DELETE FROM rec_sessions WHERE practice_day_id = ?').run(pdId);
   db.prepare('DELETE FROM reflections WHERE practice_day_id = ?').run(pdId);
   db.prepare('DELETE FROM practice_days WHERE id = ?').run(pdId);

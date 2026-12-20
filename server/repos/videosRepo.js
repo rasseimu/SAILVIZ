@@ -69,8 +69,10 @@ export function createVideosRepo({ db }) {
   };
 
   // 動画の行を消して、同じ文の中で削除待ちの行を入れる(呼び出し側がトランザクションの中で呼ぶ)。
-  // R2 の実体が消え済み(r2_deleted_at)なら r2_key は載せない。
+  // R2 の実体が消え済み(r2_deleted_at)なら r2_key は載せない。その動画へのコメントと、レースへの共有(race_videos。016)も一緒に消す。
   function purgeAndDelete(r, nowMs) {
+    db.prepare("DELETE FROM comments WHERE target_type = 'video' AND target_id = ?").run(r.id);
+    db.prepare('DELETE FROM race_videos WHERE video_id = ?').run(r.id);
     q.purgeInsert.run(
       r.id, r.r2_deleted_at == null ? (r.r2_key ?? null) : null, r.status === 'uploading' ? (r.r2_upload_id ?? null) : null,
       r.drive_file_id ?? null, r.status === 'archiving' ? 1 : 0,

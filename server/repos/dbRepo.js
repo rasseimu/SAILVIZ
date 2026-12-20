@@ -446,7 +446,9 @@ export function createDbRepo({ db, dataDir }) {
         const sessIds = db.prepare('SELECT id FROM rec_sessions WHERE practice_day_id = ?').all(pd.id).map((r) => r.id);
         for (const sid of sessIds) {
           for (const t of ['tracks', 'chunks', 'session_crew']) db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid);
+          db.prepare("DELETE FROM comments WHERE target_type = 'session' AND target_id = ?").run(sid); // 消す記録へのコメント(016)
         }
+        db.prepare("DELETE FROM comments WHERE target_type = 'day' AND target_id = ?").run(pd.id); // 消す練習日へのコメント(016)
         db.prepare('DELETE FROM rec_sessions WHERE practice_day_id = ?').run(pd.id);
         db.prepare('DELETE FROM reflections WHERE practice_day_id = ?').run(pd.id);
         db.prepare('DELETE FROM practice_days WHERE id = ?').run(pd.id);

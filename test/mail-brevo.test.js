@@ -39,6 +39,23 @@ test('brevo: reset は再設定の件名', async () => {
   assert.match(JSON.parse(f.calls[0].init.body).subject, /再設定/);
 });
 
+test('brevo: report は通報の件名で、渡した本文(text)をそのまま送る(リンクの定型文は付けない)', async () => {
+  const f = fakeFetch();
+  await mk(f).send({ to: 'ops@example.com', kind: 'report', text: '種類: レース\n通報 ID: rp_1' });
+  const b = JSON.parse(f.calls[0].init.body);
+  assert.deepEqual(b.to, [{ email: 'ops@example.com' }]);
+  assert.match(b.subject, /通報/);
+  assert.equal(b.textContent, '種類: レース\n通報 ID: rp_1');
+});
+
+test('log: report はリンクなしでも宛先を伏せて 1 行で出す', async () => {
+  const lines = [];
+  await createMailer({ provider: 'log', logger: (l) => lines.push(l) }).send({ to: 'ops@example.com', kind: 'report', text: 'x' });
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /kind=report/);
+  assert.ok(!lines[0].includes('ops@example.com'));
+});
+
 test('brevo: 非 2xx は例外(API キーを含まない)', async () => {
   const f = fakeFetch(401, { message: 'Key not found' });
   await assert.rejects(

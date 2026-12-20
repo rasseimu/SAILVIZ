@@ -49,7 +49,7 @@ test('一覧 mine: 自分の反省だけがある器、自分が乗員の器が�
   const rows = await r.json();
   const ids = rows.map((x) => x.id);
   assert.deepEqual(ids, [crewDay, own.pdId]); // date の新しい順
-  assert.deepEqual(rows[1], { id: own.pdId, date: '2026-10-20', name: rows[1].name, orgId: null, sessionCount: 0, reflectionCount: 1 });
+  assert.deepEqual(rows[1], { id: own.pdId, date: '2026-10-20', name: rows[1].name, orgId: null, sessionCount: 0, reflectionCount: 1, videoCount: 0, commentCount: 0, boatCount: 0, venue: null });
   assert.equal(typeof rows[1].name, 'string');
   assert.equal(rows[0].orgId, org.id);
   assert.equal(rows[0].sessionCount, 1);
