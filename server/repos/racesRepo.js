@@ -304,6 +304,10 @@ export function createRacesRepo({ db }) {
       return db.prepare('SELECT video_id, shared_by_user_id, shared_at FROM race_videos WHERE race_id = ? ORDER BY shared_at, video_id').all(raceId)
         .map((r) => ({ videoId: r.video_id, sharedByUserId: r.shared_by_user_id, sharedAt: Number(r.shared_at) }));
     },
+    // その動画を共有しているレース(通報の対象を読めるかの判定に使う。1 回の問い合わせ)。
+    racesOfVideo(videoId) {
+      return db.prepare('SELECT r.* FROM race_videos rv JOIN races r ON r.id = rv.race_id WHERE rv.video_id = ?').all(videoId).map(raceRow);
+    },
     getSharedVideo(raceId, videoId) {
       const r = db.prepare('SELECT video_id, shared_by_user_id, shared_at FROM race_videos WHERE race_id = ? AND video_id = ?').get(raceId, videoId);
       return r ? { videoId: r.video_id, sharedByUserId: r.shared_by_user_id, sharedAt: Number(r.shared_at) } : null;

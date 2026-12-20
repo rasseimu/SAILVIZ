@@ -5,7 +5,8 @@
 //   状態        raceStatus: now < startsAt → upcoming、endedAt があるか startsAt + 6 時間を過ぎた → ended、それ以外 live
 //   読める      canReadRace(全体公開はログインした全員、組織限定はその組織の部員。通報・レース API が共有する 1 か所)
 //   管理できる  canManageRace(作成者か、主催組織の管理者)
-//   フィニッシュ finishCrossingMs(startsAt 以後に、航跡の隣り合う 2 点が線分と最初に交わる時刻を、2 点の間で線形補間)
+//   フィニッシュ finishCrossingMs(startsAt 以後に、まず線分から 300 m 以上離れてから、航跡の隣り合う 2 点が線分と最初に交わる時刻を、2 点の間で線形補間。
+//               スタートとフィニッシュが同じ線でも、スタートの通過をフィニッシュにしない)
 //   旋回        detectTurns(進行方向の変化を同じ向きに積み、30 秒以内に 330°以上 = turn360、60 秒以内に 690°以上 = turn720)
 //   結果の並び  rankResults(フィニッシュの早い順。同時刻は同順位。無い艇は最後で順位 null)
 // 速度は m/s のまま扱う。GPS から推定した値(フィニッシュ・旋回)は source 'auto' で区別する。
@@ -276,10 +277,15 @@ export function thinPoints(points, max = TRACK_POINTS_MAX) {
 const R_EARTH_M = 6371000;
 const rad = (d) => (d * Math.PI) / 180;
 
-// 航跡の隣り合う 2 点が線分 line([[lat,lon],[lat,lon]])と交わる時刻(epoch ms の整数)のうち、startsAt 以後で最初のもの。
+// フィニッシュの通過とみなすには、startsAt 以後に、線分からこの距離(m)以上離れた点があったあとであること。
+// スタートとフィニッシュが同じ線のレースで、スタートの通過をフィニッシュにしないため。
+export const FINISH_ARM_DISTANCE_M = 300;
+
+// 航跡の隣り合う 2 点が線分 line [[lat,lon],[lat,lon]] と交わる時刻(epoch ms の整数)のうち、startsAt 以後で最初のもの。
 // 交わった位置を 2 点の間の時刻へ線形補間する(境界上も交わりとみなす)。交わらなければ null。
+// startsAt 以後の点のどれかが線分から minAwayM 以上(点から線分までの距離)離れるまでの交わりは数えない。minAwayM が 0 以下なら、離れる条件を付けない。
 // 距離の近似は線分の中点を原点にした平面(レースの大きさなら十分)。
-export function finishCrossingMs(points, line, startsAt) {
+export function finishCrossingMs(points, line, startsAt, { minAwayM = FINISH_ARM_DISTANCE_M } = {}) {
   if (!Array.isArray(line) || line.length !== 2) return null;
   const pts = cleanPoints(points);
   const lat0 = (line[0][0] + line[1][0]) / 2;
@@ -290,11 +296,18 @@ export function finishCrossingMs(points, line, startsAt) {
   const q1 = xy(line[0][0], line[0][1]);
   const q2 = xy(line[1][0], line[1][1]);
   const wx = q2.x - q1.x; const wy = q2.y - q1.y;
+  const len2 = wx * wx + wy * wy;
+  // 点から線分までの距離(m)。端の外側は端までの距離。
+  const distToLine = (b) => {
+    const u = len2 > 0 ? Math.min(1, Math.max(0, ((b.x - q1.x) * wx + (b.y - q1.y) * wy) / len2)) : 0;
+    return Math.hypot(b.x - (q1.x + u * wx), b.y - (q1.y + u * wy));
+  };
   const EPS = 1e-9;
+  let armed = !(minAwayM > 0);
   let prev = null;
   for (const p of pts) {
     const b = xy(p.lat, p.lon);
-    if (prev) {
+    if (prev && armed) {
       const rx = b.x - prev.xy.x; const ry = b.y - prev.xy.y;
       const denom = rx * wy - ry * wx;
       if (Math.abs(denom) > 1e-12) {
@@ -307,6 +320,7 @@ export function finishCrossingMs(points, line, startsAt) {
         }
       }
     }
+    if (!armed && p.t >= startsAt && distToLine(b) >= minAwayM) armed = true; // この点より前の交わりは数えない。次の区間から数える
     prev = { t: p.t, xy: b };
   }
   return null;

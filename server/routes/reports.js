@@ -2,7 +2,8 @@
 // アプリ向け API のうち通報(016。レース・動画・コメント)。
 //   POST /api/reports   { targetType: race|video|comment, targetId, reason } → 201 { id }。reason は 1〜500 字。
 // 通報できるのは、その対象を読める人だけ(読めない対象は無い対象と同じ 404)。
-//   動画・コメント: practiceAccess.js(domain/comments.js の読める規則。コメントはその対象を読めること)
+//   動画: practiceAccess.js の読める規則、または、その動画を共有したレースのうち主体が読めるものがある(レースの動画は、レースを読める人なら誰でも見られる)
+//   コメント: その対象(practiceAccess.js)を読めること
 //   レース: 全体公開はログインした全員、組織限定はその組織の部員(domain/race.js の canReadRace。レース API と同じ規則)
 // 運営への通知: 送り先 reportMailTo(環境変数 REPORT_MAIL_TO)があるときだけ、既存の mailer(kind 'report')で送る。
 // 送れなくても通報は残して 201(失敗はログに例外の名前だけ。例外のメッセージには宛先が入りうるので出さない)。
@@ -19,7 +20,7 @@ export function createReportsRoute({ comments, access, accounts, races = null, m
   // 通報の対象を主体が読めるか。
   const readable = (subject, { targetType, targetId }) => {
     if (targetType === 'race') return !!races && canReadRace(subject, races.get(targetId));
-    if (targetType === 'video') return !!access.video(subject, targetId);
+    if (targetType === 'video') return !!access.video(subject, targetId) || (!!races && races.racesOfVideo(targetId).some((r) => canReadRace(subject, r)));
     const c = comments.get(targetId);
     return !!c && !!access.target(subject, c.targetType, c.targetId);
   };

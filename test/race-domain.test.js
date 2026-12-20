@@ -88,39 +88,75 @@ test('escapeLike: % _ \\ をエスケープする', () => {
 // 南北の線(経度 139.001)。点 A(139.000, t=0)→ B(139.002, t=2000)は線の真ん中で交わる。
 const LINE = [[35.002, 139.001], [35.000, 139.001]];
 const pt = (t, lon, lat = 35.001) => ({ t, lat, lon });
+// 交わりの補間・向き・startsAt・壊れた点の規則だけを見るテストは、線から離れる条件(300 m)を付けずに呼ぶ(航跡が 100 m 前後で足りる)。
+const crossing = (points, line, startsAt) => finishCrossingMs(points, line, startsAt, { minAwayM: 0 });
 
 test('finishCrossingMs: 隣り合う 2 点が線分と交わる時刻を、2 点の間で線形補間する', () => {
-  assert.equal(finishCrossingMs([pt(0, 139.000), pt(2000, 139.002)], LINE, 0), 1000);
-  assert.equal(finishCrossingMs([pt(0, 139.0005), pt(4000, 139.0015)], LINE, 0), 2000);
+  assert.equal(crossing([pt(0, 139.000), pt(2000, 139.002)], LINE, 0), 1000);
+  assert.equal(crossing([pt(0, 139.0005), pt(4000, 139.0015)], LINE, 0), 2000);
   // 25% の位置: 139.0 → 139.004 で 139.001 は 1/4
-  assert.equal(finishCrossingMs([pt(1000, 139.000), pt(5000, 139.004)], LINE, 0), 2000);
+  assert.equal(crossing([pt(1000, 139.000), pt(5000, 139.004)], LINE, 0), 2000);
   // 逆向きでも交わる。時刻は整数 ms に丸める(1001 ms の 1/3 は 333.67 → 334)
-  assert.equal(finishCrossingMs([pt(0, 139.002), pt(1000, 139.000)], LINE, 0), 500);
-  assert.equal(finishCrossingMs([pt(0, 139.000), pt(1001, 139.003)], LINE, 0), 334);
+  assert.equal(crossing([pt(0, 139.002), pt(1000, 139.000)], LINE, 0), 500);
+  assert.equal(crossing([pt(0, 139.000), pt(1001, 139.003)], LINE, 0), 334);
 });
 
 test('finishCrossingMs: startsAt より前の交差は数えず、以後で最初の交差を返す', () => {
   const track = [pt(0, 139.000), pt(2000, 139.002), pt(4000, 139.000), pt(6000, 139.002)]; // 1000・3000・5000 で交差
-  assert.equal(finishCrossingMs(track, LINE, 0), 1000);
-  assert.equal(finishCrossingMs(track, LINE, 1001), 3000);
-  assert.equal(finishCrossingMs(track, LINE, 3000), 3000); // ちょうど startsAt は以後に含む
-  assert.equal(finishCrossingMs(track, LINE, 5001), null);
+  assert.equal(crossing(track, LINE, 0), 1000);
+  assert.equal(crossing(track, LINE, 1001), 3000);
+  assert.equal(crossing(track, LINE, 3000), 3000); // ちょうど startsAt は以後に含む
+  assert.equal(crossing(track, LINE, 5001), null);
 });
 
 test('finishCrossingMs: 線分の外・平行・届かない航跡は null。線上の点はその時刻', () => {
-  assert.equal(finishCrossingMs([pt(0, 139.000, 35.005), pt(2000, 139.002, 35.005)], LINE, 0), null); // 線分の北を通る(線の延長とは交わる)
-  assert.equal(finishCrossingMs([pt(0, 139.000), pt(2000, 139.0009)], LINE, 0), null); // 届かない
-  assert.equal(finishCrossingMs([pt(0, 139.0005, 35.000), pt(2000, 139.0005, 35.002)], LINE, 0), null); // 線と平行
-  assert.equal(finishCrossingMs([pt(0, 139.000), pt(3000, 139.001), pt(6000, 139.002)], LINE, 0), 3000); // 点が線の上
-  assert.equal(finishCrossingMs([pt(0, 139.000)], LINE, 0), null); // 1 点だけ
-  assert.equal(finishCrossingMs([], LINE, 0), null);
-  assert.equal(finishCrossingMs([pt(0, 139.000), pt(2000, 139.002)], null, 0), null);
+  assert.equal(crossing([pt(0, 139.000, 35.005), pt(2000, 139.002, 35.005)], LINE, 0), null); // 線分の北を通る(線の延長とは交わる)
+  assert.equal(crossing([pt(0, 139.000), pt(2000, 139.0009)], LINE, 0), null); // 届かない
+  assert.equal(crossing([pt(0, 139.0005, 35.000), pt(2000, 139.0005, 35.002)], LINE, 0), null); // 線と平行
+  assert.equal(crossing([pt(0, 139.000), pt(3000, 139.001), pt(6000, 139.002)], LINE, 0), 3000); // 点が線の上
+  assert.equal(crossing([pt(0, 139.000)], LINE, 0), null); // 1 点だけ
+  assert.equal(crossing([], LINE, 0), null);
+  assert.equal(crossing([pt(0, 139.000), pt(2000, 139.002)], null, 0), null);
 });
 
 test('finishCrossingMs: 時刻順でなくても、同じ時刻の点があっても、壊れた点があっても読める', () => {
   const track = [pt(2000, 139.002), { t: 500, lat: NaN, lon: 139.0 }, pt(0, 139.000), pt(0, 139.0), pt(2000, 139.002)];
-  assert.equal(finishCrossingMs(track, LINE, 0), 1000);
+  assert.equal(crossing(track, LINE, 0), 1000);
   assert.deepEqual(cleanPoints(track).map((p) => p.t), [0, 2000]);
+});
+
+// 線(経度 139.001 の南北 222 m)から東に x m の点。緯度は線の真ん中。
+const M_PER_LON = ((6_371_000 * Math.PI) / 180) * Math.cos((35.001 * Math.PI) / 180); // 実装と同じ地球半径
+const xe = (t, x, lat = 35.001) => ({ t, lat, lon: 139.001 + x / M_PER_LON });
+
+test('finishCrossingMs: 線から 300 m 以上離れる前の交差は数えない。スタートとフィニッシュが同じ線でも、スタートの通過はフィニッシュでない', () => {
+  const startsAt = 10_000;
+  // 開始の前に線の西 60 m。開始の直後(10500 ms)に線を東へ通過(スタート)。東 400 m まで行って戻り、西へ通過(フィニッシュ)
+  const track = [xe(0, -60), xe(10_000, -10), xe(12_000, 30), xe(40_000, 200), xe(80_000, 400), xe(120_000, 100), xe(130_000, -40)];
+  assert.equal(finishCrossingMs(track, LINE, startsAt), Math.round(120_000 + (10_000 * 100) / 140)); // 127143: スタートの 10500 ではない
+  assert.equal(finishCrossingMs(track, LINE, startsAt, { minAwayM: 0 }), 10_500); // 離れる条件を付けなければスタートが先に出る
+  assert.equal(finishCrossingMs(track, LINE, startsAt, { minAwayM: 500 }), null); // 最も離れたのが 400 m
+});
+
+test('finishCrossingMs: 300 m まで離れない航跡は、何度線を通ってもフィニッシュなし', () => {
+  const near = [xe(10_000, -50), xe(12_000, 50), xe(30_000, 250), xe(50_000, 20), xe(60_000, -50), xe(70_000, 60), xe(80_000, -20)];
+  assert.equal(finishCrossingMs(near, LINE, 10_000), null);
+  assert.equal(finishCrossingMs([xe(10_000, -50), xe(12_000, 50), xe(30_000, 299), xe(60_000, -50)], LINE, 10_000), null); // 299 m
+  assert.equal(finishCrossingMs([xe(10_000, -50), xe(12_000, 50), xe(30_000, 301), xe(60_000, -50)], LINE, 10_000), 30_000 + Math.round((30_000 * 301) / 351)); // 301 m 離れた点から戻る途中で 0 m を通る
+});
+
+test('finishCrossingMs: startsAt より前に離れていても、離れたと数えない。距離は線分までの距離(線の延長ではない)', () => {
+  // 開始の前に 500 m 離れていて、開始の直前から近づいて通過 → スタートの通過で、フィニッシュではない
+  const before = [xe(0, -500), xe(9_000, -20), xe(12_000, 40)];
+  assert.equal(finishCrossingMs(before, LINE, 10_000), null);
+  // 線分の北の端から 334 m 離れた点(線の延長上の距離は 91 m)で、離れたことになる
+  const north = [xe(0, -91, 35.005), xe(20_000, -91, 35.0015), xe(22_000, 91, 35.0015)];
+  assert.equal(finishCrossingMs(north, LINE, 0), 21_000);
+  // 線の延長が通る場所だけで離れても(線分の北に 91 m 西ではなく、線の延長上の北 500 m)、距離は端までなので離れたことになる
+  const along = [xe(0, 0, 35.0065), xe(20_000, -50), xe(22_000, 50)];
+  assert.equal(finishCrossingMs(along, LINE, 0), 21_000);
+  // 反対に、線分の近く(延長の遠くではなく)にいるだけなら、離れたとは言わない
+  assert.equal(finishCrossingMs([xe(0, -100), xe(2_000, 100)], LINE, 0), null);
 });
 
 // ---- 旋回 ----

@@ -808,3 +808,29 @@ test('通報の対象のレースは、レース API と同じ読める規則(�
   assert.equal((await report(b, priv.id, orgH(org))).status, 201);
   assert.equal((await report(c, priv.id)).status, 404);
 });
+
+test('動画の通報: 練習動画として読める人に加えて、公開レースに共有された動画は、そのレースを読める人なら誰でも通報できる。読めるレースに共有されていない動画は 404', { skip }, async () => {
+  reset();
+  const a = mkU(); const p = mkU(); const outsider = mkU(); const orgMate = mkU();
+  const org = h.mkOrg(p); const orgA = h.mkOrg(a, orgMate);
+  const pubRace = await mkRace(a);
+  const orgRace = await mkRace(a, { visibility: 'org' }, orgH(orgA));
+  await join(p, pubRace.id);
+  const inPublic = mkVideo(org, p);
+  const inOrgRace = mkVideo(org, p); // 組織限定のレースにだけ共有
+  const notShared = mkVideo(org, p);
+  await json(await api('POST', `/api/races/${pubRace.id}/videos`, p, { videoId: inPublic.id }), 201);
+  h.races.shareVideo({ raceId: orgRace.id, videoId: inOrgRace.id, userId: p.user.id, now: state.now });
+  const report = (u, videoId, headers) => api('POST', '/api/reports', u, { targetType: 'video', targetId: videoId, reason: '不適切' }, headers);
+  const reports = (videoId) => Number(h.db.prepare("SELECT COUNT(*) AS n FROM reports WHERE target_type = 'video' AND target_id = ?").get(videoId).n);
+  assert.equal((await report(outsider, inPublic.id)).status, 201); // 公開レースに共有された動画
+  assert.equal(reports(inPublic.id), 1);
+  assert.equal((await report(outsider, notShared.id)).status, 404); // どのレースにも共有されていない動画
+  assert.equal((await report(outsider, inOrgRace.id)).status, 404); // 読めない組織限定レースにだけ共有された動画
+  assert.equal((await report(orgMate, inOrgRace.id, orgH(orgA))).status, 201); // そのレースを読める人(組織の部員)
+  assert.equal((await report(outsider, 'rv_nothing')).status, 404);
+  assert.equal(reports(notShared.id) + reports(inOrgRace.id), 1);
+  // 共有をやめると、読めなくなる
+  assert.equal((await api('DELETE', `/api/races/${pubRace.id}/videos/${inPublic.id}`, p)).status, 204);
+  assert.equal((await report(outsider, inPublic.id)).status, 404);
+});
