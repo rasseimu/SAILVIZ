@@ -132,14 +132,6 @@ export function readableInDay(subject, { day = null, sessions = [], reflections 
   };
 }
 
-// レースを読めるか(通報の対象の確認用の暫定。Task 3 のレースの規則で置き換える)。
-// 全体公開はログインした全員、組織限定はその組織の部員。知らない公開範囲は拒否。race は { visibility, orgId }。
-export function canReadRace(subject, race) {
-  if (!race || !isUser(subject)) return false;
-  if (race.visibility === 'public') return true;
-  return race.visibility === 'org' && isMemberOfOrg(subject, race.orgId);
-}
-
 // ---- 練習日の一覧の件数 ----
 
 // 読める記録(rec_sessions の行)の艇番の種類数。空の艇番(伴走艇)は数えない。

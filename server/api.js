@@ -16,10 +16,12 @@ import { createMeRoute } from './routes/me.js';
 import { createGoalsRoute } from './routes/goals.js';
 import { createReflectionExtrasRoute } from './routes/reflectionExtras.js';
 import { createPracticeDaysRoute } from './routes/practiceDays.js';
-import { createVideosRoute } from './routes/videos.js';
+import { createVideosRoute, createVideoStreamer } from './routes/videos.js';
 import { createVideoCommentsRoute } from './routes/videoComments.js';
 import { createCommentsRoute } from './routes/comments.js';
 import { createReportsRoute } from './routes/reports.js';
+import { createRacesRoute } from './routes/races.js';
+import { createRaceResultService } from './raceResultService.js';
 import { createPracticeAccess } from './practiceAccess.js';
 import { createStudyCommentsRoute } from './routes/studyComments.js';
 import { createVideoTargetService } from './videoTargetService.js';
@@ -39,7 +41,7 @@ import { describeError } from './domain/errorLog.js';
 // mailer / baseUrl は確認・再設定メール用(MAIL_PROVIDER 未設定なら log)。authOptions はテスト用の差し替え。
 export function createApi({
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, goals, videoComments, videos, comments, reportMailTo, r2, drive, purgeTimeoutMs, purgeBudgetMs,
+  migrationOrgId, sessions, app, goals, videoComments, videos, comments, races, reportMailTo, r2, drive, purgeTimeoutMs, purgeBudgetMs,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
@@ -83,8 +85,13 @@ export function createApi({
     onOffsetChanged: videoTarget ? (id) => videoTarget.retargetVideo(id) : undefined,
     onDeleted: (id) => { purgeById(id, { ...purgeDeps, log: purgeLog }).catch(() => {}); },
   });
+  // レースの結果(016)。確定した記録から、フィニッシュ時刻と旋回を計算して保存する(finalize のあと・参加に記録を付けたとき・レースの設定を直したとき)。
+  const raceResults = accounts && races && sessions ? createRaceResultService({ races, sessions, now: authOptions.now }) : null;
   // 記録セッション(Phase 3。§10.4)。sessions(sessionsRepo)は STORAGE=db のときだけ。無ければ 503。
-  const sessionsRoute = createSessionsRoute({ sessions: accounts ? sessions : null, accounts, now: authOptions.now, videoTarget });
+  const sessionsRoute = createSessionsRoute({
+    sessions: accounts ? sessions : null, accounts, now: authOptions.now, videoTarget,
+    onFinalized: raceResults ? (id) => raceResults.onSessionFinalized(id) : null,
+  });
   // アプリ向け API の「自分のもの」(Phase 4。§4)。app(appRepo)は STORAGE=db のときだけ。無ければ 503。
   const meRoute = createMeRoute({ app: accounts ? app : null, accounts, now: authOptions.now });
   // 大会(/api/me/events)と組織の目標(/api/orgs/:orgId/goal)。goals(goalsRepo)は STORAGE=db のときだけ。無ければ 503。
@@ -105,7 +112,12 @@ export function createApi({
   const commentsRoute = createCommentsRoute({ comments: accounts ? comments : null, access: practiceAccess, accounts, now: authOptions.now });
   // 通報(016)。運営への通知は、送り先 reportMailTo(index.js が環境変数 REPORT_MAIL_TO から渡す)があるときだけ。
   const reportsRoute = createReportsRoute({
-    comments: accounts ? comments : null, access: practiceAccess, accounts, mailer: apiMailer, reportMailTo: reportMailTo || null, now: authOptions.now,
+    comments: accounts ? comments : null, access: practiceAccess, accounts, races: accounts ? races : null, mailer: apiMailer, reportMailTo: reportMailTo || null, now: authOptions.now,
+  });
+  // レース(016)。races(racesRepo)は STORAGE=db のときだけ。無ければ 503。共有した動画の再生は練習動画と同じ処理(createVideoStreamer)。
+  const racesRoute = createRacesRoute({
+    races: accounts ? races : null, sessions: accounts ? sessions : null, videos: accounts ? videos : null, accounts, results: raceResults,
+    streamer: createVideoStreamer({ r2: r2Client, drive: driveClient, getExpiresS: videoCfg.getExpiresS, now: authOptions.now }), now: authOptions.now,
   });
   // 練習日の器(Phase 4。§7)。app・sessions が無ければ /api/practice-days* は 503。件数(動画・コメント)は videos・comments があるときだけ。
   const practiceDaysRoute = createPracticeDaysRoute({
@@ -215,6 +227,7 @@ export function createApi({
       if (await studyCommentsRoute(req, res, ctx)) return true;
       if (await commentsRoute(req, res, ctx)) return true;
       if (await reportsRoute(req, res, ctx)) return true;
+      if (await racesRoute(req, res, ctx)) return true;
       if (await practiceDaysRoute(req, res, ctx)) return true;
       if (await compatRoute(req, res, ctx)) return true;
       send(res, 404, { error: 'no route' });

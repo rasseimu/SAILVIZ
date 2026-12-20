@@ -87,11 +87,5 @@ export function createCommentsRepo({ db }) {
         .run(id, targetType, targetId, reporterUserId, reason, now);
       return id;
     },
-
-    // レース 1 件の、読めるかの判定に要る列だけ(Task 3 のレースの repo ができたら、そちらへ移す)。無ければ null。
-    getRaceAccess(id) {
-      const r = db.prepare('SELECT id, visibility, org_id FROM races WHERE id = ?').get(id);
-      return r ? { id: r.id, visibility: r.visibility, orgId: r.org_id ?? null } : null;
-    },
   };
 }

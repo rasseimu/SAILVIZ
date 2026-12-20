@@ -22,6 +22,7 @@ import { syncRoadmaps } from '../db/roadmapSync.js';
 import { erasedKey, DELETED_NAME } from '../db/eraseUserData.js';
 import { projectLabel } from '../../src/projectfs.js';
 import { jstMidnightMs } from '../sensorimport.js';
+import { detachSessionFromRaces } from './racesRepo.js';
 import { appendVideos, setVideoTarget, keepManualTargets } from '../../src/videolink.js';
 import {
   saveUpload, readUpload, renameUpload,
@@ -456,6 +457,7 @@ export function createDbRepo({ db, dataDir }) {
         for (const sid of sessIds) {
           for (const t of ['tracks', 'chunks', 'session_crew']) db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid);
           db.prepare("DELETE FROM comments WHERE target_type = 'session' AND target_id = ?").run(sid); // 消す記録へのコメント(016)
+          detachSessionFromRaces(db, sid); // 消す記録から出していたレースの結果(016)
         }
         db.prepare("DELETE FROM comments WHERE target_type = 'day' AND target_id = ?").run(pd.id); // 消す練習日へのコメント(016)
         db.prepare('DELETE FROM rec_sessions WHERE practice_day_id = ?').run(pd.id);

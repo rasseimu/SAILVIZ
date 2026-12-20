@@ -42,7 +42,57 @@ const videoJson = (v) => ({
   targetSessionId: v.targetSessionId, targetConfidence: v.targetConfidence, targetSource: v.targetSource, alsoInShot: v.alsoInShot,
 });
 
+// 動画の再生まわり(再生用の URL・Drive の中継)。練習動画の API(下)と、レースに共有した動画(routes/races.js)が同じ処理を使う。
+// 呼び出し側が、その動画を読めるかを確かめてから呼ぶ。archived の動画の URL は mediaUrl(既定は /api/videos/:id/media)。
+export function createVideoStreamer({ r2, drive = null, getExpiresS = 7200, now = Date.now, log = console.error }) {
+  // GET /api/videos/:id/stream → 再生用の URL。fresh は R2 の署名付き GET、archived はサーバ経由(/media)。
+  function stream(res, v, mediaUrl = `/api/videos/${v.id}/media`) {
+    if (v.status === 'ready' || v.status === 'archiving') {
+      if (!r2) { err(res, 503, 'video_storage_unavailable', '動画の保存先が設定されていません'); return; }
+      send(res, 200, { url: r2.presignGet(keyOf(v), getExpiresS), expiresAt: now() + getExpiresS * 1000 });
+      return;
+    }
+    if (v.status === 'archived') { send(res, 200, { url: mediaUrl, expiresAt: null }); return; }
+    err(res, 409, 'not_playable', '再生できる状態ではありません');
+  }
+
+  // GET /api/videos/:id/media → Drive の動画を Range 付きで中継(本文は溜めずに流す)。
+  async function media(req, res, v) {
+    if (v.status !== 'archived' || !v.driveFileId) { err(res, 409, 'not_playable', '再生できる状態ではありません'); return; }
+    if (!drive) { err(res, 503, 'video_storage_unavailable', '動画の保存先が設定されていません'); return; }
+    // クライアントが待っている間に切れたら、Drive への要求も止める(await の前に登録する)。
+    const ac = new AbortController();
+    res.on('close', () => ac.abort());
+    let up;
+    try { up = await drive.getRange(v.driveFileId, req.headers.range ?? null, { signal: ac.signal }); } catch (e) {
+      if (e?.name === 'AbortError' || ac.signal.aborted) return;
+      throw e;
+    }
+    if (res.destroyed) { up.body?.cancel().catch(() => {}); return; }
+    if (up.status !== 200 && up.status !== 206) {
+      log(`[videos] media upstream ${up.status} for ${v.id}`);
+      up.body?.cancel().catch(() => {});
+      if (up.status === 416) {
+        const cr = up.headers.get('content-range');
+        send(res, 416, { error: { code: 'range_not_satisfiable', message: '動画を取得できません' } }, cr ? { 'content-range': cr } : undefined);
+      } else err(res, 502, 'bad_gateway', '動画を取得できません');
+      return;
+    }
+    const h = { 'accept-ranges': up.headers.get('accept-ranges') ?? 'bytes' };
+    for (const k of ['content-type', 'content-length', 'content-range']) { const x = up.headers.get(k); if (x) h[k] = x; }
+    res.writeHead(up.status, h);
+    if (!up.body) { res.end(); return; }
+    const src = Readable.fromWeb(up.body);
+    src.on('error', (e) => { log(`[videos] media stream failed for ${v.id}: ${e?.name ?? 'Error'}`); res.destroy(); });
+    res.on('close', () => src.destroy());
+    src.pipe(res);
+  }
+
+  return { stream, media };
+}
+
 export function createVideosRoute({ videos, sessions, r2, drive = null, getExpiresS = 7200, now = Date.now, putExpiresS = 43_200, onVideoReady = () => {}, onOffsetChanged = () => {}, onDeleted = () => {}, log = console.error }) {
+  const { stream, media } = createVideoStreamer({ r2, drive, getExpiresS, now, log });
   const urlsFor = (v, uploadId, numbers) => numbers.map((n) => ({ partNumber: n, url: r2.presignPart(keyOf(v), uploadId, n, putExpiresS) }));
   const missingOf = async (v) => {
     const done = new Set((await r2.listParts(keyOf(v), v.r2UploadId)).map((p) => p.partNumber));
@@ -175,49 +225,6 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
     const done = videos.get(v.id);
     if (!done) { err(res, 404, 'not_found', '動画が見つかりません'); return; }
     send(res, 200, { video: videoJson(done) });
-  }
-
-  // GET /api/videos/:id/stream → 再生用の URL。fresh は R2 の署名付き GET、archived はサーバ経由(/media)。
-  function stream(res, v) {
-    if (v.status === 'ready' || v.status === 'archiving') {
-      if (!r2) { err(res, 503, 'video_storage_unavailable', '動画の保存先が設定されていません'); return; }
-      send(res, 200, { url: r2.presignGet(keyOf(v), getExpiresS), expiresAt: now() + getExpiresS * 1000 });
-      return;
-    }
-    if (v.status === 'archived') { send(res, 200, { url: `/api/videos/${v.id}/media`, expiresAt: null }); return; }
-    err(res, 409, 'not_playable', '再生できる状態ではありません');
-  }
-
-  // GET /api/videos/:id/media → Drive の動画を Range 付きで中継(本文は溜めずに流す)。
-  async function media(req, res, v) {
-    if (v.status !== 'archived' || !v.driveFileId) { err(res, 409, 'not_playable', '再生できる状態ではありません'); return; }
-    if (!drive) { err(res, 503, 'video_storage_unavailable', '動画の保存先が設定されていません'); return; }
-    // クライアントが待っている間に切れたら、Drive への要求も止める(await の前に登録する)。
-    const ac = new AbortController();
-    res.on('close', () => ac.abort());
-    let up;
-    try { up = await drive.getRange(v.driveFileId, req.headers.range ?? null, { signal: ac.signal }); } catch (e) {
-      if (e?.name === 'AbortError' || ac.signal.aborted) return;
-      throw e;
-    }
-    if (res.destroyed) { up.body?.cancel().catch(() => {}); return; }
-    if (up.status !== 200 && up.status !== 206) {
-      log(`[videos] media upstream ${up.status} for ${v.id}`);
-      up.body?.cancel().catch(() => {});
-      if (up.status === 416) {
-        const cr = up.headers.get('content-range');
-        send(res, 416, { error: { code: 'range_not_satisfiable', message: '動画を取得できません' } }, cr ? { 'content-range': cr } : undefined);
-      } else err(res, 502, 'bad_gateway', '動画を取得できません');
-      return;
-    }
-    const h = { 'accept-ranges': up.headers.get('accept-ranges') ?? 'bytes' };
-    for (const k of ['content-type', 'content-length', 'content-range']) { const x = up.headers.get(k); if (x) h[k] = x; }
-    res.writeHead(up.status, h);
-    if (!up.body) { res.end(); return; }
-    const src = Readable.fromWeb(up.body);
-    src.on('error', (e) => { log(`[videos] media stream failed for ${v.id}: ${e?.name ?? 'Error'}`); res.destroy(); });
-    res.on('close', () => src.destroy());
-    src.pipe(res);
   }
 
   // PATCH /api/videos/:id { offsetMs } → { video }。ずれが変わると窓が動くので撮影対象を判定し直す。

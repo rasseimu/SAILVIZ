@@ -6,6 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { parseSensorCsv, buildTrack, jstStamp } from '../sensorimport.js';
 import { dayFor, jstDate } from './practiceDayFor.js';
+import { detachSessionFromRaces } from './racesRepo.js';
 
 const genId = (prefix) => `${prefix}_${randomBytes(5).toString('hex')}`;
 
@@ -201,6 +202,12 @@ export function createSessionsRepo({ db }) {
       return out;
     },
 
+    // 確定した記録の点列だけ(view などは読まない)。レースの航跡・結果の計算用。無ければ null。
+    trackPoints(id) {
+      const r = db.prepare('SELECT points FROM tracks WHERE session_id = ?').get(id);
+      return r ? JSON.parse(r.points || '[]') : null;
+    },
+
     track(id) {
       const tr = q.track.get(id);
       if (!tr) return null;
@@ -267,11 +274,12 @@ export function createSessionsRepo({ db }) {
       return q.get.get(id);
     },
 
-    // 記録を消す。その記録へのコメントも同じトランザクションで消す。
+    // 記録を消す。その記録へのコメントと、レースの参加から出していた結果(016)も同じトランザクションで消す。
     remove(id, now) {
       tx(() => {
         const s = q.get.get(id);
         db.prepare("DELETE FROM comments WHERE target_type = 'session' AND target_id = ?").run(id);
+        detachSessionFromRaces(db, id);
         db.prepare('DELETE FROM chunks WHERE session_id = ?').run(id);
         db.prepare('DELETE FROM tracks WHERE session_id = ?').run(id);
         db.prepare('DELETE FROM session_crew WHERE session_id = ?').run(id);

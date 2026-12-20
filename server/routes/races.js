@@ -1,0 +1,357 @@
+// server/routes/races.js
+// アプリ向け API のうちレース(016。races・race_entries・race_live_points・race_penalties・race_videos)。
+//   GET    /api/races?q=&status=all|live|upcoming|ended|joined   { races: [一覧の 1 件] }(live → upcoming → ended の順。live・upcoming は今に近い順、ended は新しい順)
+//   POST   /api/races        { name, startsAt, venue?, venueLat?, venueLon?, className?, visibility: org|public, finishLine? } → 201 で詳細
+//   GET    /api/races/:id    詳細
+//   PATCH  /api/races/:id    送ったキーだけ(name・startsAt・venue・venueLat+venueLon・className・finishLine)→ 詳細。visibility は作成後に変えられない
+//   POST   /api/races/:id/end        終了にする(live のときだけ。もう終わっていれば何もせず 200)→ 詳細
+//   DELETE /api/races/:id    → 204
+//   POST   /api/races/:id/entries          { boatNo, displayName? } → 201 で自分の参加(再送は更新)
+//   PATCH  /api/races/:id/entries/me       { boatNo?, displayName?, sessionId? } → 自分の参加。sessionId は本人の記録だけ(null で外す)
+//   DELETE /api/races/:id/entries/me       → 204
+//   POST   /api/races/:id/live             { points: [{ t, lat, lon, speed }] }(参加者だけ・live のときだけ・200 点まで)→ 204
+//   GET    /api/races/:id/tracks?since=ms  { now, tracks: [{ entryId, points: [[t, lat, lon, speed]] }] }
+//   GET    /api/races/:id/results          { results: [...], penalties: [...] }
+//   PUT    /api/races/:id/entries/:entryId/finish   { finishedMs | null } → 結果(GET results と同じ形)
+//   POST   /api/races/:id/penalties        { entryId, kind, t? } → 201 でペナルティ 1 件
+//   DELETE /api/races/:id/penalties/:pid   → 204(取り消し)
+//   GET|POST /api/races/:id/videos         共有した動画の一覧・共有({ videoId })
+//   DELETE /api/races/:id/videos/:videoId  → 204(共有をやめる)
+//   GET    /api/races/:id/videos/:videoId/stream | /media   再生(練習動画と同じ処理 createVideoStreamer)
+// 読めるのは domain/race.js の canReadRace(全体公開はログインした全員、組織限定はその組織の部員。読めないレースは無いレースと同じ 404)。
+// 編集・終了・削除・結果の手入力・ペナルティの追加と取り消しは、作成者か主催組織の管理者(ほかの人は 403)。
+// 応答に出す人の情報は、艇番・表示名・自分かどうか(isMe)だけ。乗員(crew)・ほかの人の userId・メールは出さない。
+// 記録の公開範囲(rec_sessions.visibility)はレースに参加しても変えない。航跡は、参加に付けた記録のうち、レースの時間の中だけを返す。
+// 未ログイン・共有ログインは 401、本文を待つ間に退会していたら 401。エラーは { error: { code, message } }。
+import { send } from './http.js';
+import { err, readJson } from './jsonApi.js';
+import {
+  raceStatus, raceWindow, canReadRace, canManageRace, entryName, rankResults, thinPoints,
+  validateRaceCreate, validateRacePatch, validateEntryCreate, validateEntryPatch, validateLivePoints,
+  validateFinish, validatePenalty, validateVideoShare, LIVE_POINTS_PER_ENTRY_MAX,
+} from '../domain/race.js';
+
+const dec = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
+const STATUSES = ['all', 'live', 'upcoming', 'ended', 'joined'];
+const PLAYABLE = ['ready', 'archiving', 'archived'];
+const Q_MAX = 100;
+
+const ROUTES = [
+  ['GET', /^\/api\/races$/, 'list'],
+  ['POST', /^\/api\/races$/, 'create'],
+  ['GET', /^\/api\/races\/([^/]+)$/, 'detail'],
+  ['PATCH', /^\/api\/races\/([^/]+)$/, 'patch'],
+  ['DELETE', /^\/api\/races\/([^/]+)$/, 'remove'],
+  ['POST', /^\/api\/races\/([^/]+)\/end$/, 'end'],
+  ['POST', /^\/api\/races\/([^/]+)\/entries$/, 'join'],
+  ['PATCH', /^\/api\/races\/([^/]+)\/entries\/me$/, 'patchEntry'],
+  ['DELETE', /^\/api\/races\/([^/]+)\/entries\/me$/, 'leave'],
+  ['PUT', /^\/api\/races\/([^/]+)\/entries\/([^/]+)\/finish$/, 'finish'],
+  ['POST', /^\/api\/races\/([^/]+)\/live$/, 'live'],
+  ['GET', /^\/api\/races\/([^/]+)\/tracks$/, 'tracks'],
+  ['GET', /^\/api\/races\/([^/]+)\/results$/, 'results'],
+  ['POST', /^\/api\/races\/([^/]+)\/penalties$/, 'addPenalty'],
+  ['DELETE', /^\/api\/races\/([^/]+)\/penalties\/([^/]+)$/, 'cancelPenalty'],
+  ['GET', /^\/api\/races\/([^/]+)\/videos$/, 'listVideos'],
+  ['POST', /^\/api\/races\/([^/]+)\/videos$/, 'shareVideo'],
+  ['DELETE', /^\/api\/races\/([^/]+)\/videos\/([^/]+)$/, 'unshareVideo'],
+  ['GET', /^\/api\/races\/([^/]+)\/videos\/([^/]+)\/stream$/, 'streamVideo'],
+  ['GET', /^\/api\/races\/([^/]+)\/videos\/([^/]+)\/media$/, 'mediaVideo'],
+];
+// 本文を読むルート(読んだあとに退会していないかも確かめる)。
+const WITH_BODY = new Set(['create', 'patch', 'join', 'patchEntry', 'finish', 'live', 'addPenalty', 'shareVideo']);
+// 作成者か主催組織の管理者だけのルート。
+const MANAGE = new Set(['patch', 'remove', 'end', 'finish', 'addPenalty', 'cancelPenalty']);
+
+export function createRacesRoute({ races, sessions = null, videos = null, accounts, results = null, streamer = null, now = () => Date.now() }) {
+  // 本文(JSON)を読む。読めなければ応答を送って undefined。
+  const readBody = async (req, res) => {
+    try { return await readJson(req); } catch (e) {
+      if (e.code === 'too_large') err(res, 413, 'too_large', '本文が大きすぎます');
+      else err(res, 422, 'invalid_input', 'JSON を読めません');
+      return undefined;
+    }
+  };
+
+  const manageOf = (subject, race) => canManageRace(subject, race, {
+    isOrgAdmin: race.orgId != null && !!accounts.isOrgAdmin(race.orgId, subject.userId),
+  });
+
+  // ---- 応答の形 ----
+  const summaryJson = (race, { entryCount, joined }) => ({
+    id: race.id, name: race.name, startsAt: race.startsAt, endedAt: race.endedAt, status: raceStatus(race, now()),
+    venue: race.venue, venueLat: race.venueLat, venueLon: race.venueLon, className: race.className,
+    visibility: race.visibility, entryCount, joined,
+  });
+  // 参加者の名前は、表示名(未設定ならアカウント名。'' なら出さない)だけ。userId・乗員は出さない。
+  const entryJson = (e, subject) => ({
+    id: e.id, boatNo: e.boatNo, name: entryName(e), hasTrack: e.hasTrack, isMe: e.userId === subject.userId,
+  });
+  const detailJson = (race, subject) => {
+    const entries = races.entriesOf(race.id);
+    const mine = entries.find((e) => e.userId === subject.userId) ?? null;
+    return {
+      ...summaryJson(race, { entryCount: entries.length, joined: !!mine }),
+      course: race.course, finishLine: race.finishLine, canManage: manageOf(subject, race),
+      myEntryId: mine?.id ?? null, entries: entries.map((e) => entryJson(e, subject)),
+    };
+  };
+  const penaltyJson = (p) => ({ id: p.id, entryId: p.entryId, kind: p.kind, source: p.source, t: p.t, lat: p.lat, lon: p.lon });
+  const resultsJson = (race) => {
+    const entries = races.entriesOf(race.id);
+    const pens = races.penaltiesOf(race.id);
+    const counts = new Map();
+    for (const p of pens) counts.set(p.entryId, (counts.get(p.entryId) ?? 0) + 1);
+    const rows = rankResults(entries.map((e) => ({
+      entryId: e.id, boatNo: e.boatNo, name: entryName(e), finishedMs: e.finishedMs, penaltyCount: counts.get(e.id) ?? 0, joinedAt: e.joinedAt,
+    })), race.startsAt);
+    return { results: rows, penalties: pens.map(penaltyJson) };
+  };
+
+  // ---- 各ルート。ctx = { req, res, me(主体), race(読めたレース)、body, m(正規表現の一致) } ----
+  const H = {
+    // 一覧
+    list({ req, res, me }) {
+      const sp = new URL(req.url, 'http://localhost').searchParams;
+      const status = sp.get('status') ?? 'all';
+      if (!STATUSES.includes(status)) return err(res, 422, 'invalid_input', `status は ${STATUSES.join('・')} のどれかにしてください`);
+      const q = (sp.get('q') ?? '').slice(0, Q_MAX);
+      const rows = races.list({ now: now(), status, q, orgIds: me.orgIds ?? [], userId: me.userId }).filter((r) => canReadRace(me, r));
+      return send(res, 200, { races: rows.map((r) => summaryJson(r, r)) });
+    },
+
+    create({ res, me, body }) {
+      const v = validateRaceCreate(body);
+      if (!v.ok) return err(res, 422, 'invalid_input', v.message);
+      // 組織限定は、いま表示中の組織(X-Sailviz-Org か所属の先頭)が要る。全体公開でも、あれば主催組織にする。
+      const orgId = me.activeOrgId ?? null;
+      if (v.value.visibility === 'org' && orgId == null) return err(res, 422, 'org_required', '組織に所属していないと、チーム内のレースは作れません');
+      const race = races.insert({ ...v.value, orgId, createdByUserId: me.userId, now: now() });
+      return send(res, 201, detailJson(race, me));
+    },
+
+    detail({ res, me, race }) { return send(res, 200, detailJson(race, me)); },
+
+    patch({ res, me, race, body }) {
+      const v = validateRacePatch(body);
+      if (!v.ok) return err(res, 422, 'invalid_input', v.message);
+      const patch = { ...v.value };
+      if (patch.visibility !== undefined) {
+        // 参加した人は、見える範囲を前提に参加している。作ったあとに広げたり狭めたりしない。
+        if (patch.visibility !== race.visibility) return err(res, 422, 'invalid_input', 'visibility は作成後に変えられません');
+        delete patch.visibility;
+      }
+      const startsAt = patch.startsAt;
+      const lineChanged = patch.finishLine !== undefined;
+      const updated = races.update(race.id, patch, now());
+      if (!updated) return err(res, 404, 'not_found', 'レースが見つかりません');
+      // 開始時刻・フィニッシュラインは結果の計算に使うので、記録のある参加を計算し直す。
+      if ((startsAt !== undefined && startsAt !== race.startsAt) || lineChanged) results?.recomputeRace(race.id);
+      return send(res, 200, detailJson(updated, me));
+    },
+
+    end({ res, me, race }) {
+      const status = raceStatus(race, now());
+      if (status === 'upcoming') return err(res, 409, 'race_not_started', 'まだ始まっていないレースは終了できません');
+      const updated = status === 'live' ? races.end(race.id, now()) : race;
+      return send(res, 200, detailJson(updated, me));
+    },
+
+    remove({ res, race }) {
+      races.remove(race.id);
+      return res.writeHead(204, { 'cache-control': 'no-store' }).end();
+    },
+
+    // ---- 参加 ----
+    join({ res, me, race, body }) {
+      const v = validateEntryCreate(body);
+      if (!v.ok) return err(res, 422, 'invalid_input', v.message);
+      const e = races.upsertEntry({ raceId: race.id, userId: me.userId, ...v.value, now: now() });
+      return send(res, 201, entryJson(e, me));
+    },
+
+    patchEntry({ res, me, race, body }) {
+      const cur = races.entryOf(race.id, me.userId);
+      if (!cur) return err(res, 404, 'not_found', 'このレースに参加していません');
+      const v = validateEntryPatch(body);
+      if (!v.ok) return err(res, 422, 'invalid_input', v.message);
+      const { sessionId, ...rest } = v.value;
+      // 記録は本人のものだけ(他人の記録・無い記録は同じ 404)。
+      if (typeof sessionId === 'string') {
+        const s = sessions?.get(sessionId);
+        if (!s || s.owner_user_id !== me.userId) return err(res, 404, 'not_found', '記録が見つかりません');
+      }
+      if (Object.keys(rest).length) races.updateEntry(cur.id, rest);
+      if (sessionId !== undefined) {
+        // 別の記録に替える・外すときは、前の記録から出した結果(自動のフィニッシュ・ペナルティ)を消す。同じ記録の再送は、計算し直すだけ。
+        if (sessionId !== cur.sessionId) races.setSession(cur.id, sessionId);
+        if (sessionId !== null) results?.recomputeEntry(cur.id);
+      }
+      return send(res, 200, entryJson(races.getEntry(cur.id), me));
+    },
+
+    leave({ res, me, race }) {
+      const cur = races.entryOf(race.id, me.userId);
+      if (!cur) return err(res, 404, 'not_found', 'このレースに参加していません');
+      races.deleteEntry(cur.id);
+      return res.writeHead(204, { 'cache-control': 'no-store' }).end();
+    },
+
+    // ---- レース中の位置 ----
+    live({ res, me, race, body }) {
+      const v = validateLivePoints(body);
+      if (!v.ok) return err(res, 422, 'invalid_input', v.message);
+      const cur = races.entryOf(race.id, me.userId);
+      if (!cur) return err(res, 403, 'not_entered', 'このレースに参加していません');
+      if (raceStatus(race, now()) !== 'live') return err(res, 409, 'race_not_live', 'レースは進行中ではありません');
+      // 確定した記録が付いていれば、航跡はそちらを使うので位置の点は溜めない。レースの時間の外の点も捨てる。
+      const rec = cur.sessionId ? sessions?.get(cur.sessionId) : null;
+      if (!(rec && rec.status === 'finalized')) {
+        const w = raceWindow(race);
+        const room = Math.max(0, LIVE_POINTS_PER_ENTRY_MAX - races.countLive(cur.id));
+        const pts = v.value.filter((p) => p.t >= w.from && p.t <= w.to).slice(0, room);
+        if (pts.length) races.insertLive(cur.id, pts);
+      }
+      return res.writeHead(204, { 'cache-control': 'no-store' }).end();
+    },
+
+    // 艇ごとの航跡。確定した記録があればその点(レースの時間の中だけ)、無ければ位置の点。since より後だけ。1 艇 1500 点まで間引く。
+    tracks({ req, res, race }) {
+      const raw = new URL(req.url, 'http://localhost').searchParams.get('since');
+      if (raw !== null && !/^\d{1,16}$/.test(raw)) return err(res, 422, 'invalid_input', 'since は ms の整数にしてください');
+      const since = raw === null ? null : Number(raw);
+      const w = raceWindow(race);
+      const inRange = (p) => p.t >= w.from && p.t <= w.to && (since === null || p.t > since);
+      const tracks = [];
+      for (const e of races.entriesOf(race.id)) {
+        let pts = null;
+        const rec = e.sessionId ? sessions?.get(e.sessionId) : null;
+        if (rec && rec.status === 'finalized') pts = sessions.trackPoints(rec.id);
+        if (pts) pts = pts.filter(inRange).map((p) => [p.t, p.lat, p.lon, p.speed ?? null]);
+        else pts = races.livePoints(e.id, { from: w.from, to: w.to, since }).map((p) => [p.t, p.lat, p.lon, p.speed]);
+        if (pts.length) tracks.push({ entryId: e.id, points: thinPoints(pts) });
+      }
+      return send(res, 200, { now: now(), tracks });
+    },
+
+    // ---- 結果 ----
+    results({ res, race }) { return send(res, 200, resultsJson(race)); },
+
+    finish({ res, race, body, m }) {
+      const entry = races.getEntry(m[1]);
+      if (!entry || entry.raceId !== race.id) return err(res, 404, 'not_found', '参加が見つかりません');
+      const v = validateFinish(body, race);
+      if (!v.ok) return err(res, 422, 'invalid_input', v.message);
+      races.setManualFinish(entry.id, v.value.finishedMs);
+      return send(res, 200, resultsJson(race));
+    },
+
+    addPenalty({ res, race, body }) {
+      const v = validatePenalty(body, race);
+      if (!v.ok) return err(res, 422, 'invalid_input', v.message);
+      const entry = races.getEntry(v.value.entryId);
+      if (!entry || entry.raceId !== race.id) return err(res, 422, 'invalid_input', 'entryId がこのレースの参加ではありません');
+      const p = races.insertManualPenalty({ raceId: race.id, ...v.value, now: now() });
+      return send(res, 201, penaltyJson(p));
+    },
+
+    cancelPenalty({ res, race, m }) {
+      if (!races.cancelPenalty(race.id, m[1], now())) return err(res, 404, 'not_found', 'ペナルティが見つかりません');
+      return res.writeHead(204, { 'cache-control': 'no-store' }).end();
+    },
+
+    // ---- 動画 ----
+    listVideos({ res, me, race }) {
+      const entries = races.entriesOf(race.id);
+      const canManage = manageOf(me, race);
+      const out = [];
+      for (const s of races.sharedVideos(race.id)) {
+        const v = videos.get(s.videoId);
+        if (!v || !PLAYABLE.includes(v.status)) continue;
+        out.push({
+          id: v.id, durationS: v.durationS, recordedAt: v.recordedAt, offsetMs: v.offsetMs, sharedAt: s.sharedAt,
+          entryId: entries.find((e) => e.userId === s.sharedByUserId)?.id ?? null,
+          isMine: s.sharedByUserId === me.userId, canDelete: s.sharedByUserId === me.userId || canManage,
+        });
+      }
+      return send(res, 200, { videos: out });
+    },
+
+    shareVideo({ res, me, race, body }) {
+      const b = validateVideoShare(body);
+      if (!b.ok) return err(res, 422, 'invalid_input', b.message);
+      const v = videos.get(b.value.videoId);
+      if (!v || v.uploaderUserId !== me.userId) return err(res, 404, 'not_found', '動画が見つかりません'); // 自分が上げた動画だけ
+      if (!PLAYABLE.includes(v.status)) return err(res, 409, 'not_ready', 'アップロードが終わっていない動画は共有できません');
+      races.shareVideo({ raceId: race.id, videoId: v.id, userId: me.userId, now: now() });
+      const s = races.getSharedVideo(race.id, v.id);
+      const entry = races.entryOf(race.id, me.userId);
+      return send(res, 201, {
+        id: v.id, durationS: v.durationS, recordedAt: v.recordedAt, offsetMs: v.offsetMs, sharedAt: s.sharedAt,
+        entryId: entry?.id ?? null, isMine: true, canDelete: true,
+      });
+    },
+
+    unshareVideo({ res, me, race, m }) {
+      const s = races.getSharedVideo(race.id, m[1]);
+      if (!s) return err(res, 404, 'not_found', '動画が見つかりません');
+      if (s.sharedByUserId !== me.userId && !manageOf(me, race)) return err(res, 403, 'forbidden', '共有をやめられるのは、共有した人か、レースの作成者・主催組織の管理者だけです');
+      races.unshareVideo(race.id, s.videoId);
+      return res.writeHead(204, { 'cache-control': 'no-store' }).end();
+    },
+
+    streamVideo({ res, race, m }) {
+      const v = races.getSharedVideo(race.id, m[1]) ? videos.get(m[1]) : null;
+      if (!v) return err(res, 404, 'not_found', '動画が見つかりません');
+      return streamer.stream(res, v, `/api/races/${race.id}/videos/${v.id}/media`);
+    },
+
+    mediaVideo({ req, res, race, m }) {
+      const v = races.getSharedVideo(race.id, m[1]) ? videos.get(m[1]) : null;
+      if (!v) return err(res, 404, 'not_found', '動画が見つかりません');
+      return streamer.media(req, res, v);
+    },
+  };
+  const NEEDS_VIDEOS = new Set(['listVideos', 'shareVideo', 'unshareVideo', 'streamVideo', 'mediaVideo']);
+
+  return async function racesRoute(req, res, ctx) {
+    const { path, method } = ctx;
+    if (path !== '/api/races' && !path.startsWith('/api/races/')) return false;
+    let hit = null; let m = null;
+    for (const [meth, re, name] of ROUTES) {
+      if (meth !== method) continue;
+      m = re.exec(path);
+      if (m) { hit = name; break; }
+    }
+    if (!hit) return false;
+    if (!races || !accounts || (NEEDS_VIDEOS.has(hit) && !videos)) { err(res, 503, 'unavailable', 'このサーバでは使えません'); return true; }
+    const subject = ctx.getSubject();
+    if (subject?.orgForbidden) { err(res, 403, 'org_forbidden', '所属していない組織です'); return true; }
+    const me = subject?.kind === 'user' ? subject : null;
+    if (!me) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; }
+    const seg = (m ?? []).slice(1).map(dec); // 壊れた % エスケープ(null)は、どれにも当たらない ID として扱う
+
+    let body;
+    if (WITH_BODY.has(hit)) {
+      body = await readBody(req, res);
+      if (body === undefined) return true;
+      if (accounts.isGone(me.userId)) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; } // 本文を待つ間に退会した
+    }
+
+    let race = null;
+    if (hit !== 'list' && hit !== 'create') {
+      const raw = seg[0] == null ? null : races.get(seg[0]);
+      // 読めないレースは、無いレースと同じ 404。
+      if (!raw || !canReadRace(me, raw)) { err(res, 404, 'not_found', 'レースが見つかりません'); return true; }
+      race = raw;
+      if (MANAGE.has(hit) && !manageOf(me, race)) {
+        err(res, 403, 'forbidden', 'レースを変えられるのは、作成者か主催組織の管理者だけです');
+        return true;
+      }
+    }
+    // 2 つ目の ID(参加・ペナルティ・動画)が壊れた % エスケープなら、どれにも当たらない ID にする。
+    const mm = [null, ...(seg.length > 1 ? seg.slice(1).map((s) => s ?? '') : [])];
+    await H[hit]({ req, res, me, race, body, m: mm });
+    return true;
+  };
+}

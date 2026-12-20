@@ -16,6 +16,7 @@ import { createGoalsRepo } from './repos/goalsRepo.js';
 import { createVideosRepo } from './repos/videosRepo.js';
 import { createVideoCommentsRepo } from './repos/videoCommentsRepo.js';
 import { createCommentsRepo } from './repos/commentsRepo.js';
+import { createRacesRepo } from './repos/racesRepo.js';
 import { createMailer, mailProviderWarning } from './mail.js';
 import { DELETED_DIR_NAME, purgeDeleted } from './deletedData.js';
 
@@ -43,6 +44,8 @@ const goals = db ? createGoalsRepo({ db }) : null;
 const videoComments = db ? createVideoCommentsRepo({ db }) : null;
 // コメント・通報(016)も同じ DB。
 const comments = db ? createCommentsRepo({ db }) : null;
+// レース(016)も同じ DB。
+const races = db ? createRacesRepo({ db }) : null;
 const videos = db ? createVideosRepo({ db }) : null;
 // メール送信のアダプタ。MAIL_PROVIDER 未設定は log(確認リンクをログに出すだけ)。brevo は 2026-10-19 に実キーで送受信確認済み。
 const MAIL_PROVIDER = process.env.MAIL_PROVIDER || 'log';
@@ -78,7 +81,7 @@ const FEATURES = resolveFeatures(process.env);
 const api = createApi({
   dataDir: DATA_DIR, repo, token: TOKEN, geminiKey: GEMINI_KEY,
   viewUser: VIEW_USER, viewPassword: VIEW_PASSWORD,
-  accounts, mailer, baseUrl: PUBLIC_BASE_URL, migrationOrgId: MIGRATION_ORG_ID, sessions, app, goals, videoComments, videos, comments,
+  accounts, mailer, baseUrl: PUBLIC_BASE_URL, migrationOrgId: MIGRATION_ORG_ID, sessions, app, goals, videoComments, videos, comments, races,
   reportMailTo: process.env.REPORT_MAIL_TO || null, // 通報を運営へメールで知らせる送り先。未設定なら送らない(通報は DB に残る)
 });
 

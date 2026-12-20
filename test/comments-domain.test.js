@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   validateCommentCreate, validateCommentPatch, validateReport, canEditComment, canDeleteComment,
-  canReadVideo, canReadSession, readableInDay, canReadRace, boatCount, venueCenter,
+  canReadVideo, canReadSession, readableInDay, boatCount, venueCenter,
   REPORT_REASON_MAX,
 } from '../server/domain/comments.js';
 import { anonymous, user, legacySharedPrincipal } from '../server/domain/policy.js';
@@ -180,19 +180,6 @@ test('readableInDay: 練習日に属さない記録(day が null)は、記録の
   assert.deepEqual(ids(readableInDay(LONER, { day: null, sessions: [race] }).sessions), ['rc']);
   assert.equal(readableInDay(MEMBER, { day: null, sessions: [sess('p', 'private')] }), null);
   assert.deepEqual(readableInDay(OWNER, { day: null, sessions: [sess('p', 'private')] }).day, null);
-});
-
-test('canReadRace: public はログインした全員、org はその組織の部員だけ(Task 3 が置き換える暫定)', () => {
-  const pub = { visibility: 'public', orgId: null };
-  const org = { visibility: 'org', orgId: 'o1' };
-  assert.equal(canReadRace(LONER, pub), true);
-  assert.equal(canReadRace(anonymous(), pub), false);
-  assert.equal(canReadRace(MEMBER, org), true);
-  assert.equal(canReadRace(OTHER_ORG, org), false);
-  assert.equal(canReadRace(LONER, org), false);
-  assert.equal(canReadRace(MEMBER, null), false);
-  assert.equal(canReadRace(MEMBER, { visibility: 'org', orgId: null }), false); // 組織の無い org は誰も読めない
-  assert.equal(canReadRace(MEMBER, { visibility: 'weird', orgId: 'o1' }), false); // 知らない公開範囲は拒否
 });
 
 // ---- 一覧の件数 ----
