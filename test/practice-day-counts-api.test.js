@@ -108,7 +108,7 @@ test('commentCount: 練習日・読める記録・読める動画のコメント
   addComment(org, 'day', 'pd_other_day', a); // 別の日のコメントは混ざらない
   assert.equal(rowOf(await list(a, 'org', orgH(org)), pdId).commentCount, 2 + 1 + 2 + 1 + 2);
   assert.equal(rowOf(await list(b, 'org', orgH(org)), pdId).commentCount, 2 + 2 + 1 + 2);
-  assert.equal(rowOf(await list(c, 'public'), pdId).commentCount, 2 + 1); // 日と公開の記録だけ(動画は部員だけ)
+  assert.equal(rowOf(await list(c, 'public'), pdId).commentCount, 1); // 公開の記録だけ(練習日のコメントはその組織の部員だけ、動画も部員だけ)
   // 未ログイン(コメントを読めない)は数えない
   assert.equal(rowOf(await list(null, 'public'), pdId).commentCount, 0);
 });

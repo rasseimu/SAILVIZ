@@ -1,7 +1,7 @@
 // server/routes/practiceDays.js
 // アプリ向け API のうち練習日の器(Phase 4。設計書 §7)。
 //   GET   /api/practice-days?scope=mine|org|public   [{id, date, name, orgId, sessionCount, reflectionCount, videoCount, commentCount, boatCount, venue}](date の新しい順)
-//     件数は主体が読めるものだけ: videoCount=読める動画(組織の部員だけ)、commentCount=練習日・読める記録・読める動画のコメント(ログインした
+//     件数は主体が読めるものだけ: videoCount=読める動画(組織の部員だけ)、commentCount=練習日(その組織の部員・個人の持ち主だけ)・読める記録・読める動画のコメント(ログインした
 //     アカウントだけ。コメントを読めない主体は 0)、boatCount=読める記録の艇番の種類数、venue=読める記録の航跡の範囲の中心 {lat, lon}(無ければ null)。
 //     航跡は範囲(tracks.bounds)だけ読み、点列は読まない。コメントはまとめて数える(コメントの数によらず問い合わせは一定)。
 //   GET   /api/practice-days/:id                     {practiceDay: {id, date, name, orgId, webState}, sessions, reflections}
@@ -77,14 +77,14 @@ export function createPracticeDaysRoute({ app, sessions, access, comments = null
       const sessionIds = days.flatMap(({ v }) => v.sessions.map((s) => s.id));
       const bounds = sessions.boundsOf(sessionIds);
       const counted = me && comments // コメントを読めるのはログインしたアカウントだけ
-        ? comments.countByTargets({ day: days.map(({ day }) => day.id), session: sessionIds, video: days.flatMap(({ v }) => v.videos.map((x) => x.id)) })
+        ? comments.countByTargets({ day: days.filter(({ v }) => v.dayComments).map(({ day }) => day.id), session: sessionIds, video: days.flatMap(({ v }) => v.videos.map((x) => x.id)) })
         : new Map();
       const countOf = (type, ids) => ids.reduce((n, id) => n + (counted.get(`${type}:${id}`) ?? 0), 0);
       const out = days.map(({ day, v }) => ({
         id: day.id, date: day.date, name: day.legacy_name ?? null, orgId: day.org_id ?? null,
         sessionCount: v.sessions.length, reflectionCount: v.reflections.length,
         videoCount: v.videos.length,
-        commentCount: countOf('day', [day.id]) + countOf('session', v.sessions.map((s) => s.id)) + countOf('video', v.videos.map((x) => x.id)),
+        commentCount: countOf('day', v.dayComments ? [day.id] : []) + countOf('session', v.sessions.map((s) => s.id)) + countOf('video', v.videos.map((x) => x.id)),
         boatCount: boatCount(v.sessions),
         venue: venueCenter(v.sessions.map((s) => bounds.get(s.id) ?? null)),
       }));

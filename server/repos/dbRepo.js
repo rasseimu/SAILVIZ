@@ -96,8 +96,17 @@ export function createDbRepo({ db, dataDir }) {
     return {
       orgId: pd.org_id ?? null,
       createdBy: pd.created_by_user_id ?? null,
-      // 練習動画の瞬間コメントを書いた人(練習を消すと読めなくなるので、消してよいかの判定に使う)。
-      commentAuthors: db.prepare('SELECT DISTINCT author_user_id AS u FROM video_comments WHERE practice_day_id = ?').all(pd.id).map((r) => r.u),
+      // コメントを書いた人(練習を消すと読めなくなるので、消してよいかの判定に使う)。次の 2 つを 1 つの配列にまとめる:
+      //  - 練習動画の瞬間コメント(video_comments)
+      //  - 練習日・この練習日の記録につけたコメント(comments。016)。動画のコメントは動画に付き、練習の削除では消えないので含めない。
+      commentAuthors: [...new Set([
+        ...db.prepare('SELECT DISTINCT author_user_id AS u FROM video_comments WHERE practice_day_id = ?').all(pd.id).map((r) => r.u),
+        ...db.prepare(
+          `SELECT DISTINCT author_user_id AS u FROM comments
+            WHERE (target_type = 'day' AND target_id = ?)
+               OR (target_type = 'session' AND target_id IN (SELECT id FROM rec_sessions WHERE practice_day_id = ?))`,
+        ).all(pd.id, pd.id).map((r) => r.u),
+      ])],
       tracks: ordered.tracks.map((tr) => {
         const s = sessById.get(tr.session_id) || {};
         return {

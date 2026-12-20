@@ -11,6 +11,7 @@
 //   記録(session)  policy.canRead(本人・乗員・公開範囲)に従う。確定した記録だけ。
 //   反省           policy.canRead に従う。
 //   練習日          見える中身が 1 つでもあるか、組織の部員、または組織なしの器の持ち主。
+//   練習日のコメント  組織の練習日は組織の部員だけ、個人の練習日は持ち主だけ(readableInDay の dayComments)。
 //   動画            その動画の組織の部員(ログインアカウント)だけ。アップロード中・失敗は出さない。
 import { canRead, isMemberOfOrg } from './policy.js';
 import { validateCommentText, validPositionMs } from './videoComments.js';
@@ -107,21 +108,27 @@ export function canReadSession(subject, part) {
 // 練習日 1 つについて、主体に見える中身。見えなければ null。
 //   parts = { day: practice_days の行 | null, sessions: [{row, target}], reflections: [{row, target}], videos: [videosRepo の行] }
 //   day が null(練習日に属さない記録。レースなど)のときは、記録の可読だけを見る。
-// 戻り値 { day, sessions: [行], reflections: [行], videos: [行] }。
+// 戻り値 { day, sessions: [行], reflections: [行], videos: [行], dayComments: boolean }。
 // 器そのものは公開範囲を持たない: 見える中身が 1 つでもあれば見える。中身が無くても、器の組織の部員と、組織なしの器の持ち主には見える。
+// dayComments は、その練習日に付けた「練習日のコメント」(targetType 'day')を読み書きできるか。
+//   組織の練習日は、その組織の部員だけ(公開の記録があって練習日が見えるだけの外の人には、チーム内の話は見せない)。
+//   個人の練習日は持ち主だけ。記録・動画のコメントは、ここでなく記録・動画そのものの読める範囲に従う。
+//   共有リンクで読める人(Task 4)を足すのもここ。
 export function readableInDay(subject, { day = null, sessions = [], reflections = [], videos = [] }) {
   const seenSessions = sessions.filter((p) => canReadSession(subject, p));
   const seenReflections = reflections.filter((p) => canRead(subject, p.target));
   if (!day) {
-    return seenSessions.length ? { day: null, sessions: seenSessions.map((p) => p.row), reflections: [], videos: [] } : null;
+    return seenSessions.length ? { day: null, sessions: seenSessions.map((p) => p.row), reflections: [], videos: [], dayComments: false } : null;
   }
   const ownDay = isUser(subject) && day.org_id == null && day.owner_user_id === subject.userId;
-  if (!seenSessions.length && !seenReflections.length && !isMemberOfOrg(subject, day.org_id) && !ownDay) return null;
+  const member = isMemberOfOrg(subject, day.org_id);
+  if (!seenSessions.length && !seenReflections.length && !member && !ownDay) return null;
   return {
     day,
     sessions: seenSessions.map((p) => p.row),
     reflections: seenReflections.map((p) => p.row),
     videos: videos.filter((v) => canReadVideo(subject, v)),
+    dayComments: isUser(subject) && (member || ownDay), // ログインアカウントだけ(共有ログインはコメントを使えない)
   };
 }
 

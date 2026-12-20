@@ -1,12 +1,13 @@
 // server/routes/comments.js
 // アプリ向け API のうちコメント(016。練習日・記録・動画につく。旧 /api/video-comments とは別の表 comments)。
-//   GET    /api/comments?dayId=      { comments: [...] }  その練習日と、そこで主体が読める記録・動画への全コメント(createdAt の昇順)
+//   GET    /api/comments?dayId=      { comments: [...] }  その練習日(組織の部員・個人の持ち主だけ)と、そこで主体が読める記録・動画への全コメント(createdAt の昇順)
 //   POST   /api/comments             { targetType: day|session|video, targetId, positionMs?, tag?: good|issue, text } → 201 で 1 件
 //   PATCH  /api/comments/:id         { text?, tag? } → 1 件(本人だけ)
 //   DELETE /api/comments/:id         → 204(本人か、コメントの組織の管理者)
 // 1 件: { id, targetType, targetId, positionMs, tag, text, createdAt, updatedAt, author: { userId, name, accountKind }, canEdit, canDelete }
 // positionMs は動画のコメントだけ必須(ほかに付けたら 422)。text は 1〜1000 字。
 // 対象を読めるか(練習日・記録・動画)は practiceAccess.js(domain/comments.js の readableInDay)。読めない対象は無い対象と同じ 404。
+// 練習日のコメントは、組織の練習日ならその組織の部員、個人の練習日なら持ち主だけ(公開の記録があって練習日が見えるだけの人には、読み書きも件数も出さない)。
 // コメントの組織(org_id)は対象の組織(個人の練習日は null)。PATCH・DELETE は、対象が読めなくなった人には 404。
 // 名前は動画の瞬間コメントと同じ createCommentPresenter。ただし旧名簿の名前は、その組織の部員にだけ見せる(外の人には表示名)。
 // 未ログインは 401、本文を待つ間に退会していたら 401。エラーは { error: { code, message } }。
@@ -83,7 +84,8 @@ export function createCommentsRoute({ comments, access, accounts, now = () => Da
       if (!dayId) { err(res, 422, 'invalid_input', 'dayId を指定してください'); return true; }
       const v = access.day(subject, dayId);
       if (!v) return notFound('練習日');
-      const rows = comments.listByTargets({ day: [v.day.id], session: v.sessions.map((s) => s.id), video: v.videos.map((x) => x.id) });
+      // 練習日のコメントは組織の部員(個人の練習日は持ち主)だけ。ほかの人には、読める記録・動画のコメントだけを返す。
+      const rows = comments.listByTargets({ day: v.dayComments ? [v.day.id] : [], session: v.sessions.map((s) => s.id), video: v.videos.map((x) => x.id) });
       const toJson = jsonOf(subject);
       send(res, 200, { comments: rows.map(toJson) });
       return true;

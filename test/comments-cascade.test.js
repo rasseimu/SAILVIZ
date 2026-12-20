@@ -116,6 +116,87 @@ test('Web の互換 API で練習を削除: その日の記録のコメントと
   assert.equal(count("target_type = 'day' AND target_id = ?", other.fin.attachedTo.id), 1);
 });
 
+// ---- Web の互換 API の練習の削除: ほかの人のコメントが付いた練習は消さない(旧 video_comments と同じ保護) ----
+
+const dayId = (id) => encodeURIComponent(id);
+const canDelete = async (u, org, pdId) => (await (await h.call('GET', '/api/summaries', u.tok, undefined, orgH(org))).json()).find((r) => r.id === pdId)?.canDelete;
+const delDay = (u, org, pdId) => h.call('DELETE', `/api/projects/${dayId(pdId)}`, u.tok, undefined, orgH(org));
+const dayExists = (pdId) => h.db.prepare('SELECT COUNT(*) AS n FROM practice_days WHERE id = ?').get(pdId).n === 1;
+
+test('Web の互換 API で練習を削除: ほかの人の練習日のコメントがあれば 403(消えない)。一覧の canDelete も false。消せば削除できる', { skip }, async () => {
+  const { a, b, org, pdId, s1 } = await twoSessions();
+  assert.equal(await canDelete(a, org, pdId), true);
+  const other = cm(org, 'day', pdId, b, 'b の練習日コメント');
+  cm(org, 'day', pdId, a, 'a の練習日コメント');
+  cm(org, 'session', s1, a, 'a の記録コメント');
+  assert.equal(await canDelete(a, org, pdId), false);
+  assert.equal((await delDay(a, org, pdId)).status, 403);
+  assert.ok(dayExists(pdId));
+  assert.equal(count("target_type = 'day' AND target_id = ?", pdId), 2, 'コメントも消えない');
+  assert.equal(count("target_type = 'session' AND target_id = ?", s1), 1);
+  // b の側からも消せない(a の記録・コメントが混じる)
+  assert.equal((await delDay(b, org, pdId)).status, 403);
+  // ほかの人のコメントが無くなれば、本人のものだけの練習として消せる(自分のコメントは一緒に消える)
+  h.comments.remove(other.id);
+  assert.equal(await canDelete(a, org, pdId), true);
+  assert.equal((await delDay(a, org, pdId)).status, 200);
+  assert.ok(!dayExists(pdId));
+  assert.equal(count("target_type = 'day' AND target_id = ?", pdId), 0);
+  assert.equal(count("target_type = 'session' AND target_id = ?", s1), 0);
+});
+
+test('Web の互換 API で練習を削除: ほかの人の記録へのコメントがあっても 403(消えない)', { skip }, async () => {
+  const { a, b, org, pdId, s1, s2 } = await twoSessions();
+  const other = cm(org, 'session', s2, b, 'b の記録コメント');
+  assert.equal(await canDelete(a, org, pdId), false);
+  assert.equal((await delDay(a, org, pdId)).status, 403);
+  assert.ok(dayExists(pdId));
+  assert.equal(count("target_type = 'session' AND target_id = ?", s2), 1);
+  h.comments.remove(other.id);
+  cm(org, 'session', s1, a, 'a の記録コメント');
+  assert.equal((await delDay(a, org, pdId)).status, 200);
+  assert.ok(!dayExists(pdId));
+});
+
+test('Web の互換 API で練習を削除: 動画へのコメントは動画ごと残るので、ほかの人の動画コメントがあっても妨げない', { skip }, async () => {
+  const { a, b, org, pdId } = await twoSessions();
+  const v = mkVideo(org, a);
+  cm(org, 'video', v.id, b, 'b の動画コメント');
+  assert.equal(await canDelete(a, org, pdId), true);
+  assert.equal((await delDay(a, org, pdId)).status, 200);
+  assert.ok(!dayExists(pdId));
+  assert.equal(count("target_type = 'video' AND target_id = ?", v.id), 1, '動画のコメントは残る');
+});
+
+test('別の練習日のコメントは、この練習の削除を妨げない(別の日・別の組織)', { skip }, async () => {
+  const { a, b, org, pdId } = await twoSessions();
+  const other = await h.recordFull(a, { visibility: 'org' }, orgH(org), T0 + 86_400_000 * 3);
+  cm(org, 'day', other.fin.attachedTo.id, b, '別の日の b');
+  cm(org, 'session', other.s.id, b, '別の日の記録の b');
+  assert.equal(await canDelete(a, org, pdId), true);
+  assert.equal((await delDay(a, org, pdId)).status, 200);
+  assert.equal(count("target_type = 'day' AND target_id = ?", other.fin.attachedTo.id), 1);
+  assert.equal(await canDelete(a, org, other.fin.attachedTo.id), false, '別の日は b のコメントがあるので消せない');
+});
+
+test('一覧の canDelete のための問い合わせは、コメントの数に関わらず一定', { skip }, async () => {
+  const { a, org, pdId, s1 } = await twoSessions();
+  const seen = [];
+  const orig = h.db.prepare.bind(h.db);
+  const run = async () => {
+    seen.length = 0;
+    h.db.prepare = (sql) => { seen.push(String(sql)); return orig(sql); };
+    try { await canDelete(a, org, pdId); } finally { delete h.db.prepare; }
+    return seen.filter((q) => /\bFROM comments\b/i.test(q)).length;
+  };
+  cm(org, 'day', pdId, a);
+  const few = await run();
+  for (let i = 0; i < 40; i += 1) cm(org, i % 2 ? 'day' : 'session', i % 2 ? pdId : s1, a);
+  const many = await run();
+  assert.ok(few >= 1);
+  assert.equal(many, few);
+});
+
 test('取込みのやり直し(importFromFiles の forceReimport)で置き換わる練習の記録・練習日のコメントも消える', { skip }, async () => {
   const { openDb } = await import('../server/db/connection.js');
   const { migrate, loadMigrations } = await import('../server/db/migrate.js');

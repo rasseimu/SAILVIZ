@@ -22,7 +22,7 @@ export function createPracticeAccess({ app, sessions, videos = null }) {
     };
   };
 
-  // 練習日が主体に読めれば { day, sessions, reflections, videos }(読める中身だけ)、読めない・無ければ null。
+  // 練習日が主体に読めれば { day, sessions, reflections, videos, dayComments }(読める中身だけ。dayComments は練習日のコメントを読み書きできるか)、読めない・無ければ null。
   const day = (subject, dayId) => {
     const parts = partsOfDay(dayId);
     return parts ? readableInDay(subject, parts) : null;
@@ -43,11 +43,11 @@ export function createPracticeAccess({ app, sessions, videos = null }) {
     return canReadVideo(subject, v) ? v : null;
   };
 
-  // コメントの対象(day・session・video)が主体に読めれば { orgId }(コメントに付ける組織。個人の練習日は null)、読めなければ null。
+  // コメントの対象(day・session・video)が主体に読めれば { orgId }(day は練習日のコメントを読める人だけ。session・video はその記録・動画が読める人)(コメントに付ける組織。個人の練習日は null)、読めなければ null。
   const target = (subject, type, id) => {
     if (type === 'day') {
       const v = day(subject, id);
-      return v ? { orgId: v.day?.org_id ?? null } : null;
+      return v?.dayComments ? { orgId: v.day.org_id ?? null } : null; // 練習日のコメントは組織の部員(個人の練習日は持ち主)だけ
     }
     if (type === 'session') {
       const r = session(subject, id);

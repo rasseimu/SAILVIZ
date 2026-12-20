@@ -157,9 +157,49 @@ test('GET: 主体が読める記録・動画のコメントだけ。他人の pr
   assert.deepEqual((await idsOf(a, orgH(org))).sort(), [cDay.id, cPriv.id, cOrg.id, cPub.id, cVid.id].sort());
   // b は a の private の記録のコメントを読めない
   assert.deepEqual((await idsOf(b, orgH(org))).sort(), [cDay.id, cOrg.id, cPub.id, cVid.id].sort());
-  // 組織の外(c は組織なし、d は別の組織)は、公開の記録のコメントと日のコメントだけ。動画は部員だけ
-  assert.deepEqual((await idsOf(c)).sort(), [cDay.id, cPub.id].sort());
-  assert.deepEqual((await idsOf(d, orgH(org2))).sort(), [cDay.id, cPub.id].sort());
+  // 組織の外(c は組織なし、d は別の組織)は、公開の記録のコメントだけ。練習日のコメント(チーム内の話)と動画は部員だけ
+  assert.deepEqual((await idsOf(c)).sort(), [cPub.id]);
+  assert.deepEqual((await idsOf(d, orgH(org2))).sort(), [cPub.id]);
+});
+
+test('練習日のコメントは、組織の練習日ならその組織の部員だけ(公開の記録があって練習日が見えるだけの外の人には読み書きできない)', { skip }, async () => {
+  const { a, b, c, d, org, org2, pdId, pub } = await scene();
+  const day = (await (await post(b, { targetType: 'day', targetId: pdId, text: 'チーム内の話' }, orgH(org))).json());
+  const sess = (await (await post(a, { targetType: 'session', targetId: pub, text: '公開の記録へ' }, orgH(org))).json());
+  const ownIds = async (u, headers) => (await rows(await list(u, pdId, headers))).map((x) => x.id);
+  // 外の人: 日は見える(200)が、練習日のコメントは出ず、公開の記録のコメントだけ出る
+  for (const [u, hd] of [[c, undefined], [d, orgH(org2)]]) {
+    assert.deepEqual(await ownIds(u, hd), [sess.id]);
+    // 書けない(404)・直せない(404)・消せない(404)。書いた本人でなくても、存在を漏らさない
+    const w = await post(u, { targetType: 'day', targetId: pdId, text: 'x' }, hd);
+    assert.equal(w.status, 404);
+    assert.equal((await w.json()).error.code, 'not_found');
+    assert.equal((await patch(u, day.id, { text: 'y' }, hd)).status, 404);
+    assert.equal((await del(u, day.id, hd)).status, 404);
+  }
+  assert.deepEqual((await ownIds(b, orgH(org))).sort(), [day.id, sess.id].sort()); // 部員には出る
+  // 外の人が拒否されたあとも、コメントは変わらず残る
+  assert.equal(h.db.prepare('SELECT text FROM comments WHERE id = ?').get(day.id).text, 'チーム内の話');
+  // 外の人が公開の記録に書いたコメントは、練習日のコメントの規則に影響されない(記録が読める間は読める・直せる・消せる)
+  const mine = await (await post(c, { targetType: 'session', targetId: pub, text: '外の人から' })).json();
+  assert.equal((await patch(c, mine.id, { text: '直した' })).status, 200);
+  assert.equal((await del(c, mine.id)).status, 204);
+});
+
+test('個人の練習日のコメントは持ち主だけ。ほかの人は、公開の記録があって練習日が見えても読み書きできない', { skip }, async () => {
+  const owner = h.mkUser(); const other = h.mkUser();
+  const { s, fin } = await h.recordFull(owner, { visibility: 'public' });
+  const pdId = fin.attachedTo.id;
+  assert.equal(h.db.prepare('SELECT org_id FROM practice_days WHERE id = ?').get(pdId).org_id, null);
+  const mine = await (await post(owner, { targetType: 'day', targetId: pdId, text: '自分用のメモ' })).json();
+  const pubC = await (await post(owner, { targetType: 'session', targetId: s.id, text: '公開の記録へ' })).json();
+  assert.deepEqual((await rows(await list(owner, pdId))).map((x) => x.id).sort(), [mine.id, pubC.id].sort());
+  assert.deepEqual((await rows(await list(other, pdId))).map((x) => x.id), [pubC.id]);
+  assert.equal((await post(other, { targetType: 'day', targetId: pdId, text: 'x' })).status, 404);
+  assert.equal((await patch(other, mine.id, { text: 'y' })).status, 404);
+  assert.equal((await del(other, mine.id)).status, 404);
+  // 記録のほうには書ける(公開だから)
+  assert.equal((await post(other, { targetType: 'session', targetId: s.id, text: '読みました' })).status, 201);
 });
 
 test('GET: createdAt の昇順(同時刻は id 順)で、1 件の形で返る', { skip }, async () => {
@@ -200,7 +240,9 @@ test('POST: 読めない対象には書けない(404)。他人の private の記
   const r = await post(c, { targetType: 'session', targetId: pub, text: '公開の記録へ' });
   assert.equal(r.status, 201);
   assert.equal(h.db.prepare('SELECT org_id FROM comments WHERE id = ?').get((await r.json()).id).org_id, org.id);
-  assert.equal((await post(c, { targetType: 'day', targetId: pdId, text: '日へ' })).status, 201);
+  // 練習日そのものへは書けない(公開の記録があって練習日が見えるだけで、チーム内の話の場所だから)
+  assert.equal((await post(c, { targetType: 'day', targetId: pdId, text: '日へ' })).status, 404);
+  assert.equal((await post(b, { targetType: 'day', targetId: pdId, text: '日へ' }, orgH(org))).status, 201); // 部員は書ける
 });
 
 test('名前: 部員には旧名簿の名前、組織の外の人には表示名(名簿の名前を組織の外に出さない)', { skip }, async () => {

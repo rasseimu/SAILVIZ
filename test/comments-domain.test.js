@@ -113,13 +113,41 @@ test('readableInDay: 見える中身が無い器は、組織の部員と組織�
   assert.equal(readableInDay(OTHER_ORG, priv), null);
   assert.equal(readableInDay(LONER, priv), null);
   assert.equal(readableInDay(anonymous(), priv), null);
-  assert.deepEqual(readableInDay(MEMBER, priv), { day: orgDay, sessions: [], reflections: [], videos: [] });
+  assert.deepEqual(readableInDay(MEMBER, priv), { day: orgDay, sessions: [], reflections: [], videos: [], dayComments: true });
   const own = { day: ownDay, sessions: [sess('p', 'private', { target: { orgId: null } })], reflections: [], videos: [] };
   assert.deepEqual(readableInDay(MEMBER, own), null); // 他人の組織なしの器
   assert.deepEqual(readableInDay(OWNER, own).sessions.length, 1);
-  assert.deepEqual(readableInDay(OWNER, { ...own, sessions: [] }), { day: ownDay, sessions: [], reflections: [], videos: [] });
+  assert.deepEqual(readableInDay(OWNER, { ...own, sessions: [] }), { day: ownDay, sessions: [], reflections: [], videos: [], dayComments: true });
   // 共有ログイン(組織の設定なし)は何も読めない
   assert.equal(readableInDay(legacySharedPrincipal({ orgId: null, canWrite: true }), { day: orgDay, sessions: [sess('u', 'public')], reflections: [], videos: [] }), null);
+});
+
+test('readableInDay: 練習日のコメントを読めるのは、組織の練習日ならその組織の部員、個人の練習日なら持ち主だけ', () => {
+  const pub = { day: orgDay, sessions: [sess('u', 'public')], reflections: [], videos: [] };
+  // 組織の練習日: 公開の記録があって練習日が見えるだけの人(ほかの組織・組織なし・ログインしていない人)には出さない
+  assert.equal(readableInDay(MEMBER, pub).dayComments, true);
+  assert.equal(readableInDay(OWNER, pub).dayComments, true);
+  for (const outsider of [OTHER_ORG, LONER, anonymous()]) {
+    const v = readableInDay(outsider, pub);
+    assert.deepEqual(ids(v.sessions), ['u'], '記録は読める');
+    assert.equal(v.dayComments, false);
+  }
+  // 公開の反省だけで練習日が見える人も同じ
+  const refl = { day: orgDay, sessions: [], reflections: [{ row: { id: 'c' }, target: { kind: 'reflection', visibility: 'public', ownerId: 'u_owner', orgId: 'o1' } }], videos: [] };
+  assert.equal(readableInDay(OTHER_ORG, refl).dayComments, false);
+  // 組織の練習日で、別の組織の部員に自分の組織の ID を名乗らせても、部員でなければ false
+  assert.equal(readableInDay(LONER, pub).dayComments, false);
+  // 個人の練習日: 持ち主だけ。ほかの人は公開の記録があっても練習日のコメントは読めない(組織の部員でも)
+  const own = { day: ownDay, sessions: [sess('u', 'public', { target: { orgId: null } })], reflections: [], videos: [] };
+  assert.equal(readableInDay(OWNER, own).dayComments, true);
+  for (const other of [MEMBER, OTHER_ORG, LONER, anonymous()]) {
+    const v = readableInDay(other, own);
+    assert.deepEqual(ids(v.sessions), ['u']);
+    assert.equal(v.dayComments, false);
+  }
+  // 共有ログイン(組織の設定なし)・日に属さない記録は、練習日のコメントを読めない
+  assert.equal(readableInDay(legacySharedPrincipal({ orgId: 'o1', canWrite: true }), pub).dayComments, false, '組織の設定がある共有ログインも');
+  assert.equal(readableInDay(MEMBER, { day: null, sessions: [sess('u', 'public')] }).dayComments, false);
 });
 
 test('readableInDay: 反省も同じ規則で絞る', () => {

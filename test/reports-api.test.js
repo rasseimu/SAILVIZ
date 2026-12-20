@@ -76,6 +76,20 @@ test('コメント: そのコメントを読める人だけが通報できる(�
   assert.equal((await report(h, b, { targetType: 'comment', targetId: 'cm_nothing', reason: 'x' }, orgH(org))).status, 404);
 });
 
+test('コメント: 練習日のコメントは、その組織の部員だけが通報できる(公開の記録があって練習日が見えるだけの人は 404)', { skip }, async () => {
+  const a = h.mkUser(); const b = h.mkUser(); const c = h.mkUser();
+  const org = h.mkOrg(a, b);
+  const pub = await h.recordFull(a, { visibility: 'public' }, orgH(org));
+  const pdId = pub.fin.attachedTo.id;
+  const day = (await (await h.call('POST', '/api/comments', a.tok, { targetType: 'day', targetId: pdId, text: 'チーム内' }, orgH(org))).json()).id;
+  const onPub = (await (await h.call('POST', '/api/comments', a.tok, { targetType: 'session', targetId: pub.s.id, text: '公開の記録へ' }, orgH(org))).json()).id;
+  const before = nReports();
+  assert.equal((await report(h, c, { targetType: 'comment', targetId: day, reason: 'x' })).status, 404);
+  assert.equal(nReports(), before);
+  assert.equal((await report(h, c, { targetType: 'comment', targetId: onPub, reason: '公開の記録のほうは読める' })).status, 201);
+  assert.equal((await report(h, b, { targetType: 'comment', targetId: day, reason: '部員は読める' }, orgH(org))).status, 201);
+});
+
 test('入力: 理由は 1〜500 字、対象の種類は race・video・comment。不正は 422 で保存しない。未ログインは 401', { skip }, async () => {
   const c = h.mkUser();
   const pub = mkRace(h);
