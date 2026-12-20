@@ -65,7 +65,8 @@ test('015 は組織の器の旧セッション・Web で足したセッション
   ).all().map((r) => [r.id, { ...r }]));
   const beforeRows = snap();
 
-  assert.equal(migrate(db, all, 2), 1);
+  const upTo015 = all.filter((m) => m.version <= 15); // 016 以降は別のテスト(migration-016.test.js)
+  assert.equal(migrate(db, upTo015, 2), 1);
   const org = Object.fromEntries(db.prepare('SELECT id, org_id FROM rec_sessions').all().map((r) => [r.id, r.org_id]));
   assert.deepEqual(org, {
     s_legacy: 'org_a', s_roster: 'org_a', s_web: 'org_a', s_web_b: 'org_b',
@@ -77,7 +78,7 @@ test('015 は組織の器の旧セッション・Web で足したセッション
   assert.deepEqual(db.prepare('SELECT id, org_id FROM practice_days ORDER BY id').all().map((r) => [r.id, r.org_id]),
     [['pd_none', null], ['pd_org', 'org_a'], ['pd_org2', 'org_b'], ['pd_own', null]]);
   // 再実行で 0(適用済み)
-  assert.equal(migrate(db, all, 3), 0);
+  assert.equal(migrate(db, upTo015, 3), 0);
   db.close();
 });
 

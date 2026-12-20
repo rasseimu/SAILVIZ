@@ -12,6 +12,7 @@ import { openRepo } from './repos/openRepo.js';
 import { createAccountsRepo } from './repos/accountsRepo.js';
 import { createSessionsRepo } from './repos/sessionsRepo.js';
 import { createAppRepo } from './repos/appRepo.js';
+import { createGoalsRepo } from './repos/goalsRepo.js';
 import { createVideosRepo } from './repos/videosRepo.js';
 import { createVideoCommentsRepo } from './repos/videoCommentsRepo.js';
 import { createMailer, mailProviderWarning } from './mail.js';
@@ -35,6 +36,8 @@ const accounts = db ? createAccountsRepo({ db }) : null;
 // 記録セッション(Phase 3。§10.4)も同じ DB。
 const sessions = db ? createSessionsRepo({ db }) : null;
 const app = db ? createAppRepo({ db }) : null;
+// 大会・組織の目標(016)も同じ DB。
+const goals = db ? createGoalsRepo({ db }) : null;
 // 動画の瞬間コメント(②)も同じ DB。
 const videoComments = db ? createVideoCommentsRepo({ db }) : null;
 const videos = db ? createVideosRepo({ db }) : null;
@@ -72,7 +75,7 @@ const FEATURES = resolveFeatures(process.env);
 const api = createApi({
   dataDir: DATA_DIR, repo, token: TOKEN, geminiKey: GEMINI_KEY,
   viewUser: VIEW_USER, viewPassword: VIEW_PASSWORD,
-  accounts, mailer, baseUrl: PUBLIC_BASE_URL, migrationOrgId: MIGRATION_ORG_ID, sessions, app, videoComments, videos,
+  accounts, mailer, baseUrl: PUBLIC_BASE_URL, migrationOrgId: MIGRATION_ORG_ID, sessions, app, goals, videoComments, videos,
 });
 
 const server = createServer(async (req, res) => {

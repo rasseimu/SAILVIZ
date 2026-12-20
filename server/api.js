@@ -13,6 +13,7 @@ import { createOrgsRoute } from './routes/orgs.js';
 import { createOrgPracticeRoute } from './routes/orgPractice.js';
 import { createSessionsRoute } from './routes/sessions.js';
 import { createMeRoute } from './routes/me.js';
+import { createGoalsRoute } from './routes/goals.js';
 import { createReflectionExtrasRoute } from './routes/reflectionExtras.js';
 import { createPracticeDaysRoute } from './routes/practiceDays.js';
 import { createVideosRoute } from './routes/videos.js';
@@ -35,7 +36,7 @@ import { describeError } from './domain/errorLog.js';
 // mailer / baseUrl は確認・再設定メール用(MAIL_PROVIDER 未設定なら log)。authOptions はテスト用の差し替え。
 export function createApi({
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, videoComments, videos, r2, drive, purgeTimeoutMs, purgeBudgetMs,
+  migrationOrgId, sessions, app, goals, videoComments, videos, r2, drive, purgeTimeoutMs, purgeBudgetMs,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
@@ -81,6 +82,8 @@ export function createApi({
   const sessionsRoute = createSessionsRoute({ sessions: accounts ? sessions : null, accounts, now: authOptions.now, videoTarget });
   // アプリ向け API の「自分のもの」(Phase 4。§4)。app(appRepo)は STORAGE=db のときだけ。無ければ 503。
   const meRoute = createMeRoute({ app: accounts ? app : null, accounts, now: authOptions.now });
+  // 大会(/api/me/events)と組織の目標(/api/orgs/:orgId/goal)。goals(goalsRepo)は STORAGE=db のときだけ。無ければ 503。
+  const goalsRoute = createGoalsRoute({ goals: accounts ? goals : null, accounts, now: authOptions.now });
   // 反省の進捗とコメント(Phase 4。§6)。app が無ければ /api/reflections/* は 503。
   const reflectionExtrasRoute = createReflectionExtrasRoute({ app: accounts ? app : null, accounts, now: authOptions.now });
   // 動画の瞬間コメント(②。③も共用)。videoComments(videoCommentsRepo)は STORAGE=db のときだけ。無ければ 503。
@@ -191,6 +194,7 @@ export function createApi({
       if (await videosRoute(req, res, ctx)) return true;
       if (await sessionsRoute(req, res, ctx)) return true;
       if (await meRoute(req, res, ctx)) return true;
+      if (await goalsRoute(req, res, ctx)) return true;
       if (await reflectionExtrasRoute(req, res, ctx)) return true;
       if (await videoCommentsRoute(req, res, ctx)) return true;
       if (await studyCommentsRoute(req, res, ctx)) return true;

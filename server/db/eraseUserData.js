@@ -2,10 +2,14 @@
 // 退会した人のデータを DB から消す(設計書 v2 §4.3・プライバシーポリシー §4)。戻せない。
 // トランザクションは張らない(呼び出し側 deleteMe の中で、アカウントの匿名化と一緒に確定・巻き戻しする)。
 //  消す:   本人の記録(点列・チャンク・乗員)・レース記録・個人の練習日・反省(進捗とコメントも)・ロードマップ
+//          016 の表: 大会の予定・レースへの参加(位置の点・ペナルティも)・本人が書いたコメント・本人が作った共有と許可・
+//          本人への許可・本人が共有した動画。消える記録と個人の練習日につくコメント・共有(と許可)も消す。
 //  戻す:   旧名簿の名前で本人に結び付いた部の旧データ(結び付ける前の持ち主なしへ)。名前の一致は本人の証明にならず、
 //          他人の名前に変えて退会すればその人の記録を消せてしまうので、名前だけを根拠には消さない。
 //  名前を外す: 他人の記録の乗員欄、他人の反省に書いた本人のコメント
 //  残す:   練習動画(videosRepo.releaseUploader が投稿者を外す)・瞬間コメント(名前は users から引くので匿名で出る)
+//          レース(作った人 created_by_user_id だけ外す)・通報(通報した人 reporter_user_id だけ外す)
+//          他人のレース参加が指していた、消える記録(session_id だけ外す。参加そのものは他人のもの)
 import { createHash } from 'node:crypto';
 
 export const DELETED_NAME = '（退会済み）';
@@ -49,6 +53,31 @@ export function eraseUserData(db, { userId, now }) {
     if (s.org_id && date) retarget.set(`${s.org_id}|${date}`, { orgId: s.org_id, date });
   }
   db.prepare('DELETE FROM race_records WHERE owner_user_id = ?').run(userId);
+
+  // ---- 016 の表(大会・参加・コメント・共有・通報)。消える記録(gone)・個人の練習日(personalDays)を指すものも消す ----
+  db.prepare('DELETE FROM user_events WHERE user_id = ?').run(userId);
+  // レースへの参加は、位置の点・ペナルティごと(entry_id がキー)。他人の参加が消える記録を指していたら、その指しだけ外す。
+  for (const t of ['race_live_points', 'race_penalties']) {
+    db.prepare(`DELETE FROM ${t} WHERE entry_id IN (SELECT id FROM race_entries WHERE user_id = ?)`).run(userId);
+  }
+  db.prepare('DELETE FROM race_entries WHERE user_id = ?').run(userId);
+  for (const sid of gone) db.prepare('UPDATE race_entries SET session_id = NULL WHERE session_id = ?').run(sid);
+  db.prepare('DELETE FROM race_videos WHERE shared_by_user_id = ?').run(userId);
+  // コメント: 本人が書いたもの(どこへでも)と、消える記録・個人の練習日につくもの(書いた人が誰でも)。
+  db.prepare('DELETE FROM comments WHERE author_user_id = ?').run(userId);
+  for (const sid of gone) db.prepare("DELETE FROM comments WHERE target_type = 'session' AND target_id = ?").run(sid);
+  for (const pd of personalDays) db.prepare("DELETE FROM comments WHERE target_type = 'day' AND target_id = ?").run(pd);
+  // 共有: 本人が作ったもの・個人の練習日のもの(許可も)と、本人への許可。
+  for (const pd of personalDays) {
+    db.prepare('DELETE FROM practice_share_grants WHERE share_id IN (SELECT id FROM practice_shares WHERE practice_day_id = ?)').run(pd);
+    db.prepare('DELETE FROM practice_shares WHERE practice_day_id = ?').run(pd);
+  }
+  db.prepare('DELETE FROM practice_share_grants WHERE share_id IN (SELECT id FROM practice_shares WHERE created_by_user_id = ?)').run(userId);
+  db.prepare('DELETE FROM practice_shares WHERE created_by_user_id = ?').run(userId);
+  db.prepare('DELETE FROM practice_share_grants WHERE user_id = ?').run(userId);
+  // レースは残して作った人を外す。通報は残して通報した人を外す。
+  db.prepare('UPDATE races SET created_by_user_id = NULL WHERE created_by_user_id = ?').run(userId);
+  db.prepare('UPDATE reports SET reporter_user_id = NULL WHERE reporter_user_id = ?').run(userId);
 
   // 消えた記録を指す動画の撮影対象・撮影艇を外す(手で決めた対象も、指す先が無いので自動に戻す)。
   if (gone.size) {

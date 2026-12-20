@@ -4,6 +4,9 @@
 import { validatePassword } from './password.js';
 
 export const VISIBILITIES = ['private', 'org', 'public'];
+// 立場(users.account_kind。016)。player=部員 / coach=コーチ(組織の目標を書ける) / ob=OB・OG。
+export const ACCOUNT_KINDS = ['player', 'coach', 'ob'];
+const ACCOUNT_KIND_MESSAGE = 'accountKind は player / coach / ob のいずれかです';
 const MAX_EMAIL = 254;
 const MAX_TEXT = 200;
 
@@ -30,9 +33,14 @@ export function validateRegister(body) {
   const affiliationText = text(b.affiliationText);
   if (!affiliationText || affiliationText.length > MAX_TEXT) return bad('所属を入力してください');
   if (!Number.isFinite(b.agreedAt) || b.agreedAt <= 0) return bad('規約等への同意が必要です(agreedAt)');
+  // 立場は任意。送らなければ未選択(null)。送るなら 3 つのどれか(null も不正)。
+  if (b.accountKind !== undefined && !ACCOUNT_KINDS.includes(b.accountKind)) return bad(ACCOUNT_KIND_MESSAGE);
   return {
     ok: true,
-    value: { email: normalizeEmail(b.email), password: b.password, name, affiliationText, agreedAt: Math.trunc(b.agreedAt) },
+    value: {
+      email: normalizeEmail(b.email), password: b.password, name, affiliationText, agreedAt: Math.trunc(b.agreedAt),
+      ...(b.accountKind !== undefined ? { accountKind: b.accountKind } : {}),
+    },
   };
 }
 
@@ -57,6 +65,10 @@ export function validateProfilePatch(body) {
   if (b.email !== undefined) {
     if (!isValidEmail(b.email)) return bad('メールアドレスの形式が正しくありません');
     value.email = normalizeEmail(b.email);
+  }
+  if (b.accountKind !== undefined) {
+    if (!ACCOUNT_KINDS.includes(b.accountKind)) return bad(ACCOUNT_KIND_MESSAGE);
+    value.accountKind = b.accountKind;
   }
   if (!Object.keys(value).length) return bad('更新する項目がありません');
   return { ok: true, value };

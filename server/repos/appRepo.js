@@ -152,29 +152,33 @@ export function createAppRepo({ db }) {
     });
   }
 
-  // 自分のロードマップ(roadmaps は user_id UNIQUE。無ければ空)。
+  // 自分のロードマップ(roadmaps は user_id UNIQUE。無ければ空)。goalStartDate・goalWeeks は個人の目標の期間(016。無ければ null)。
   function getMyRoadmap(userId) {
-    const row = db.prepare('SELECT goal, milestones FROM roadmaps WHERE user_id = ?').get(userId);
-    if (!row) return { goal: '', milestones: [] };
+    const row = db.prepare('SELECT goal, milestones, goal_start_date, goal_weeks FROM roadmaps WHERE user_id = ?').get(userId);
+    if (!row) return { goal: '', milestones: [], goalStartDate: null, goalWeeks: null };
     let milestones = [];
     try { const v = JSON.parse(row.milestones); if (Array.isArray(v)) milestones = v; } catch { /* 壊れた JSON は空 */ }
-    return { goal: row.goal ?? '', milestones };
+    return { goal: row.goal ?? '', milestones, goalStartDate: row.goal_start_date ?? null, goalWeeks: row.goal_weeks ?? null };
   }
 
   // 行があれば goal・milestones・updated_at だけ更新(legacy_name・org_id・extra は付け替え済みの値を保つ)。
-  function putMyRoadmap({ userId, orgId, legacyName, goal, milestones, now }) {
+  // goalStartDate・goalWeeks は undefined なら今の値を残し、null なら消す(Web の同期はこの 2 列を書かない。db/roadmapSync.js)。
+  function putMyRoadmap({ userId, orgId, legacyName, goal, milestones, goalStartDate, goalWeeks, now }) {
     return tx(() => {
       const json = JSON.stringify(milestones);
-      const row = db.prepare('SELECT id FROM roadmaps WHERE user_id = ?').get(userId);
+      const row = db.prepare('SELECT id, goal_start_date, goal_weeks FROM roadmaps WHERE user_id = ?').get(userId);
+      const startDate = goalStartDate === undefined ? (row?.goal_start_date ?? null) : goalStartDate;
+      const weeks = goalWeeks === undefined ? (row?.goal_weeks ?? null) : goalWeeks;
       if (row) {
         // 旧データから結び付いた行も、本人が書き換えたら本人のもの(退会で消す)。id をアプリの形にして見分ける(db/eraseUserData.js)。
         const id = /^rm_[0-9a-f]{12}$/.test(row.id) ? row.id : `rm_${randomBytes(6).toString('hex')}`;
-        db.prepare('UPDATE roadmaps SET id = ?, goal = ?, milestones = ?, updated_at = ? WHERE id = ?').run(id, goal, json, now, row.id);
+        db.prepare('UPDATE roadmaps SET id = ?, goal = ?, milestones = ?, goal_start_date = ?, goal_weeks = ?, updated_at = ? WHERE id = ?')
+          .run(id, goal, json, startDate, weeks, now, row.id);
       } else {
-        db.prepare('INSERT INTO roadmaps (id, user_id, org_id, legacy_name, goal, milestones, extra, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)')
-          .run(`rm_${randomBytes(6).toString('hex')}`, userId, orgId ?? null, legacyName, goal, json, now);
+        db.prepare('INSERT INTO roadmaps (id, user_id, org_id, legacy_name, goal, milestones, extra, goal_start_date, goal_weeks, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)')
+          .run(`rm_${randomBytes(6).toString('hex')}`, userId, orgId ?? null, legacyName, goal, json, startDate, weeks, now);
       }
-      return { goal, milestones };
+      return { goal, milestones, goalStartDate: startDate, goalWeeks: weeks };
     });
   }
 
