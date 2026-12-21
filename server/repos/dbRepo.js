@@ -22,6 +22,7 @@ import { syncRoadmaps } from '../db/roadmapSync.js';
 import { erasedKey, DELETED_NAME } from '../db/eraseUserData.js';
 import { projectLabel } from '../../src/projectfs.js';
 import { jstMidnightMs } from '../sensorimport.js';
+import { detachSessionFromRaces } from './racesRepo.js';
 import { appendVideos, setVideoTarget, keepManualTargets } from '../../src/videolink.js';
 import {
   saveUpload, readUpload, renameUpload,
@@ -96,8 +97,17 @@ export function createDbRepo({ db, dataDir }) {
     return {
       orgId: pd.org_id ?? null,
       createdBy: pd.created_by_user_id ?? null,
-      // 練習動画の瞬間コメントを書いた人(練習を消すと読めなくなるので、消してよいかの判定に使う)。
-      commentAuthors: db.prepare('SELECT DISTINCT author_user_id AS u FROM video_comments WHERE practice_day_id = ?').all(pd.id).map((r) => r.u),
+      // コメントを書いた人(練習を消すと読めなくなるので、消してよいかの判定に使う)。次の 2 つを 1 つの配列にまとめる:
+      //  - 練習動画の瞬間コメント(video_comments)
+      //  - 練習日・この練習日の記録につけたコメント(comments。016)。動画のコメントは動画に付き、練習の削除では消えないので含めない。
+      commentAuthors: [...new Set([
+        ...db.prepare('SELECT DISTINCT author_user_id AS u FROM video_comments WHERE practice_day_id = ?').all(pd.id).map((r) => r.u),
+        ...db.prepare(
+          `SELECT DISTINCT author_user_id AS u FROM comments
+            WHERE (target_type = 'day' AND target_id = ?)
+               OR (target_type = 'session' AND target_id IN (SELECT id FROM rec_sessions WHERE practice_day_id = ?))`,
+        ).all(pd.id, pd.id).map((r) => r.u),
+      ])],
       tracks: ordered.tracks.map((tr) => {
         const s = sessById.get(tr.session_id) || {};
         return {
@@ -306,7 +316,8 @@ export function createDbRepo({ db, dataDir }) {
       db.exec('BEGIN');
       try {
         const pdId = existing.id;
-        const decomp = decomposeProject(incoming, { legacyName: existing.legacy_name, pdId, now });
+        // orgId は足す軌跡(rec_sessions)に器の組織を入れるためだけに渡す。practice_days の org_id は書き換えない。
+        const decomp = decomposeProject(incoming, { legacyName: existing.legacy_name, pdId, now, orgId: existing.org_id ?? null });
         // practice_day メタ
         db.prepare('UPDATE practice_days SET web_state = ?, saved_at = ?, date = ?, rev = rev + 1, updated_at = ? WHERE id = ?')
           .run(decomp.practiceDay.web_state, decomp.practiceDay.saved_at, decomp.practiceDay.date, now, pdId);
@@ -445,7 +456,12 @@ export function createDbRepo({ db, dataDir }) {
         const sessIds = db.prepare('SELECT id FROM rec_sessions WHERE practice_day_id = ?').all(pd.id).map((r) => r.id);
         for (const sid of sessIds) {
           for (const t of ['tracks', 'chunks', 'session_crew']) db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid);
+          db.prepare("DELETE FROM comments WHERE target_type = 'session' AND target_id = ?").run(sid); // 消す記録へのコメント(016)
+          detachSessionFromRaces(db, sid); // 消す記録から出していたレースの結果(016)
         }
+        db.prepare("DELETE FROM comments WHERE target_type = 'day' AND target_id = ?").run(pd.id); // 消す練習日へのコメント(016)
+        db.prepare('DELETE FROM practice_share_grants WHERE share_id IN (SELECT id FROM practice_shares WHERE practice_day_id = ?)').run(pd.id); // 消す練習日の共有リンクと、開いた人の許可(016)
+        db.prepare('DELETE FROM practice_shares WHERE practice_day_id = ?').run(pd.id);
         db.prepare('DELETE FROM rec_sessions WHERE practice_day_id = ?').run(pd.id);
         db.prepare('DELETE FROM reflections WHERE practice_day_id = ?').run(pd.id);
         db.prepare('DELETE FROM practice_days WHERE id = ?').run(pd.id);

@@ -2,7 +2,8 @@
 // メール送信のアダプタ。差し替え可能にしてあり、log(リンクをログに出すだけ)・brevo(S2.8)・テスト用スタブがある。
 // MAIL_PROVIDER=log(既定)| brevo。
 // 本文の組み立てもここ。リンクは Web のページ(2026-10-12 決定): /verify-email?token=… と /reset-password?token=…
-// アダプタの形: { send({ to, kind, url }) -> Promise<void> }。kind は 'verify' | 'reset'。
+// アダプタの形: { send({ to, kind, url, text }) -> Promise<void> }。kind は 'verify' | 'reset' | 'report'。
+// 'report'(運営への通報の通知。016)はリンクを持たず、本文(text)をそのまま送る。
 
 export function buildLink(baseUrl, kind, token) {
   const base = String(baseUrl).replace(/\/+$/, '');
@@ -18,6 +19,7 @@ const maskEmail = (e) => String(e).replace(/^(.).*(@.*)$/, '$1***$2'); // ログ
 export function createLogMailer({ logger = console.log, redactToken = false } = {}) {
   return {
     async send({ to, kind, url }) {
+      if (url == null) { logger(`[mail:log] kind=${kind} to=${maskEmail(to)}`); return; } // 'report' などリンクの無いメール(本文はログに出さない)
       const shown = redactToken ? String(url).replace(/([?&]token=)[^&#]*/, '$1<redacted>') : url;
       logger(`[mail:log] kind=${kind} to=${maskEmail(to)} url=${shown}`);
     },
@@ -34,7 +36,7 @@ export function createStubMailer() {
   };
 }
 
-const SUBJECTS = { verify: 'SailViz: メールアドレスの確認', reset: 'SailViz: パスワードの再設定' };
+const SUBJECTS = { verify: 'SailViz: メールアドレスの確認', reset: 'SailViz: パスワードの再設定', report: 'SailViz: 通報がありました' };
 const INTROS = {
   verify: 'SailViz にご登録ありがとうございます。次のリンクを開いてメールアドレスを確認してください。',
   reset: 'パスワードの再設定を受け付けました。次のリンクを開いて新しいパスワードを設定してください。',
@@ -49,8 +51,8 @@ const INTROS = {
 export const DEFAULT_BREVO_TIMEOUT_MS = 5000;
 export function createBrevoMailer({ apiKey, from, fromName = 'SailViz', fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_BREVO_TIMEOUT_MS } = {}) {
   return {
-    async send({ to, kind, url }) {
-      const text = `${INTROS[kind] || ''}\n\n${url}\n\n心当たりがない場合は、このメールを破棄してください。`;
+    async send({ to, kind, url, text: given }) {
+      const text = given ?? `${INTROS[kind] || ''}\n\n${url}\n\n心当たりがない場合は、このメールを破棄してください。`;
       const body = {
         sender: { email: from, name: fromName },
         to: [{ email: to }],

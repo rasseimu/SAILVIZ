@@ -78,7 +78,7 @@ export const sessionTarget = (sessions, s) => ({
 
 const normalizeBoatNo = (b) => (typeof b === 'string' && b.trim() && b.trim().length <= 20 ? b.trim() : null);
 
-export function createSessionsRoute({ sessions, accounts, now = () => Date.now(), videoTarget = null }) {
+export function createSessionsRoute({ sessions, accounts, now = () => Date.now(), videoTarget = null, onFinalized = null }) {
   // DB(STORAGE=db)でないときは記録セッションを扱えない。
   if (!sessions) {
     return async (req, res, ctx) => {
@@ -234,6 +234,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         const r = sessions.finalize({ id: s.id, endedMs: b.endedMs, chunkCount: b.chunkCount, now: now() });
         if (!r.ok) { err(res, 422, r.code, r.message); return true; }
         retarget(s, [sessions.practiceDateOf(s.id)]);
+        if (onFinalized) onFinalized(s.id); // レースの参加に付いていれば、フィニッシュ・旋回を計算する(失敗は onFinalized の中で記録するだけ)
         send(res, 200, r.result);
         return true;
       }

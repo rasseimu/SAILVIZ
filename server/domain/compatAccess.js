@@ -89,7 +89,7 @@ export function canPutDay(subject, access) {
 // DELETE してよいか。中身を全部本人が作った器だけ(ほかの人・以前のデータを巻き込んで消さない)。空の器は、器を作った本人だけ。
 export function canDeleteDay(subject, access) {
   if (!access || !isCompatWriter(subject) || !isMemberOfOrg(subject, access.orgId)) return false;
-  if ((access.commentAuthors || []).some((u) => u !== subject.userId)) return false; // ほかの人の瞬間コメントがある
+  if ((access.commentAuthors || []).some((u) => u !== subject.userId)) return false; // ほかの人のコメント(動画の瞬間コメント・練習日や記録へのコメント)がある
   const items = [
     ...(access.tracks || []).map((t) => sessionTarget(t, access.orgId)),
     ...(access.reflections || []).map((r) => reflectionTarget(r, access.orgId)),

@@ -87,3 +87,18 @@ test('orderParts: 同順位(同じ position)は id の昇順で決まり、入�
   assert.deepEqual(b.tracks, a.tracks);
   assert.deepEqual(b.reflections, a.reflections);
 });
+
+test('decomposeProject: orgId を渡すと全セッションの org_id が器の組織、渡さない・ownerUserId だけなら null', () => {
+  const tr = (n) => ({ id: 'Location.csv', name: n, points: [{ t: 1, lat: 35, lon: 139 }], bounds: null });
+  const proj = { tracks: [tr('1'), tr('2')], reflections: [] };
+  const withOrg = decomposeProject(proj, { pdId: 'pd_o', now: 1, orgId: 'org_a' });
+  assert.deepEqual(withOrg.sessions.map((s) => s.org_id), ['org_a', 'org_a']);
+  assert.equal(withOrg.practiceDay.org_id, 'org_a');
+  const none = decomposeProject(proj, { pdId: 'pd_n', now: 1 });
+  assert.deepEqual(none.sessions.map((s) => s.org_id), [null, null]);
+  const own = decomposeProject(proj, { pdId: 'pd_u', now: 1, ownerUserId: 'u1' });
+  assert.deepEqual(own.sessions.map((s) => s.org_id), [null, null]);
+  assert.equal(own.practiceDay.owner_user_id, 'u1');
+  // org_id は列だけ。旧 JSON への往復は変わらない。
+  assert.deepStrictEqual(assembleProject(withOrg), proj);
+});

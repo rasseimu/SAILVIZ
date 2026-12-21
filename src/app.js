@@ -9,7 +9,7 @@ import { positionOnTracksAt } from './interpolate.js';
 import { parseMp4TimesFromFile, embeddedStartMs } from './videometa.js';
 import { scanFolderVideos, findPracticeDayFolders, planFolderImport, fileSignature } from './folderimport.js';
 import { videoKey, normalizeVideoEntry, mergeUnknownRemote, nextVideoSeq, mergeVideos, canDeleteUploaded, deleteSucceeded, withoutDeleted } from './videolink.js';
-import { placeVideoIcon, chooserCandidates, candidateLabel, videoSpan } from './videoplace.js';
+import { placeVideoIcon, chooserCandidates, candidateLabel, videoSpan, dayTrackEntries } from './videoplace.js';
 import {
   videoRootSupported, loadVideoRoot, chooseVideoRoot, queryVideoRootPermission, requestVideoRootPermission,
   videoRootButtonState,
@@ -796,13 +796,14 @@ function mergeRemoteVideos(remote) {
 // ---- 練習日のアップロード済み動画と、アプリで記録した艇の軌跡(サーバーから読むだけ) ----
 let uploadedApi = [];      // GET /api/orgs/:orgId/practice/:date/videos
 let daySessions = [];      // GET /api/orgs/:orgId/practice/:date/sessions
+let daySessionTracksById = {}; // 動画アイコンを置く全艇の軌跡 { [sessionId]: 項目 }(Web の艇を含む。描画は state.sessionTracks)
 let dayMediaGen = 0;
 const deletedUploadIds = new Set();  // この画面で消した動画(読み込み中の一覧が後から届いても戻さない)
 const uploadedPlayables = new Map(); // uploadId → 再生用の項目(url は開くたびに取り直す)
 
 function clearDayMedia() {
   dayMediaGen++;
-  uploadedApi = []; daySessions = []; state.sessionTracks = [];
+  uploadedApi = []; daySessions = []; state.sessionTracks = []; daySessionTracksById = {};
 }
 // 開いている練習の日付(JST 'YYYY-MM-DD')。分からなければ null。
 function practiceDateString() {
@@ -816,28 +817,23 @@ async function loadPracticeDayMedia() {
   const gen = ++dayMediaGen;
   const orgId = getActiveOrgId();
   const date = practiceDateString();
-  if (!orgId || !date) { uploadedApi = []; daySessions = []; state.sessionTracks = []; draw(); renderSidebar(); return; }
+  if (!orgId || !date) { uploadedApi = []; daySessions = []; state.sessionTracks = []; daySessionTracksById = {}; draw(); renderSidebar(); return; }
   try {
     const [vids, sessions] = await Promise.all([apiListDayVideos(orgId, date), apiListDaySessions(orgId, date)]);
-    const loaded = await Promise.all(sessions.map(async (se, i) => {
-      try {
-        const tr = await apiGetSessionTrack(se.id);
-        if (!Array.isArray(tr?.points) || !tr.points.length) return null;
-        const safety = se.role === 'safety';
-        return {
-          id: `session:${se.id}`, name: safety ? '安全艇' : (se.boatNo || se.id), sessionId: se.id, role: se.role,
-          color: PALETTE[i % PALETTE.length], visible: true, points: tr.points,
-          tRange: tr.tRange ?? { start: tr.points[0].t, end: tr.points[tr.points.length - 1].t },
-        };
-      } catch { return null; }
+    // 全艇の軌跡を読む(sessions が配列でない異常応答は今までどおり例外 → 下の catch で一行出す)。
+    const fetched = await Promise.all(sessions.map(async (se) => {
+      try { return await apiGetSessionTrack(se.id); } catch { return null; }
     }));
     if (gen !== dayMediaGen) return;
+    // 重ね描きはアプリで記録した艇だけ、動画アイコンは全艇(Web の艇は state.tracks に切り取り範囲つきで既にある)。
+    const { drawn, bySession } = dayTrackEntries(sessions, fetched, PALETTE);
     uploadedApi = withoutDeleted(vids, deletedUploadIds);
     daySessions = Array.isArray(sessions) ? sessions : [];
-    state.sessionTracks = loaded.filter(Boolean);
+    state.sessionTracks = drawn;
+    daySessionTracksById = bySession;
   } catch {
     if (gen !== dayMediaGen) return;
-    uploadedApi = []; daySessions = []; state.sessionTracks = [];
+    uploadedApi = []; daySessions = []; state.sessionTracks = []; daySessionTracksById = {};
     statusEl.textContent = 'この日のアップロード動画・艇の記録は読み込めませんでした';
   }
   draw(); renderSidebar();
@@ -852,13 +848,11 @@ function displayVideos() {
     return { m, v };
   }).filter((x) => x.v);
 }
-// アイコンを置く: 撮った艇の軌跡(sessionId つき)の上だけ。置けない動画はタイムラインのみ。
+// アイコンを置く: 撮った艇の軌跡(sessionId つき。Web の艇を含む全艇)の上だけ。置けない動画はタイムラインのみ。
 function videoPlacements() {
-  const bySession = {};
-  for (const tr of state.sessionTracks) bySession[tr.sessionId] = tr;
   const out = [];
   for (const { m, v } of displayVideos()) {
-    const pos = placeVideoIcon(m, bySession);
+    const pos = placeVideoIcon(m, daySessionTracksById);
     if (pos) out.push({ m, v, pos });
   }
   return out;

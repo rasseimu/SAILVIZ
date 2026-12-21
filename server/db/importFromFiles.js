@@ -24,7 +24,13 @@ function insertRow(db, table, row) {
 
 function deletePd(db, pdId) {
   const sids = db.prepare('SELECT id FROM rec_sessions WHERE practice_day_id = ?').all(pdId).map((r) => r.id);
-  for (const sid of sids) db.prepare('DELETE FROM tracks WHERE session_id = ?').run(sid);
+  for (const sid of sids) {
+    db.prepare('DELETE FROM tracks WHERE session_id = ?').run(sid);
+    db.prepare("DELETE FROM comments WHERE target_type = 'session' AND target_id = ?").run(sid); // 消す記録へのコメント(016)
+  }
+  db.prepare("DELETE FROM comments WHERE target_type = 'day' AND target_id = ?").run(pdId); // 消す練習日へのコメント(016)
+  db.prepare('DELETE FROM practice_share_grants WHERE share_id IN (SELECT id FROM practice_shares WHERE practice_day_id = ?)').run(pdId); // 消す練習日の共有リンクと、開いた人の許可(016)
+  db.prepare('DELETE FROM practice_shares WHERE practice_day_id = ?').run(pdId);
   db.prepare('DELETE FROM rec_sessions WHERE practice_day_id = ?').run(pdId);
   db.prepare('DELETE FROM reflections WHERE practice_day_id = ?').run(pdId);
   db.prepare('DELETE FROM practice_days WHERE id = ?').run(pdId);
@@ -81,10 +87,15 @@ export function countReimportLoss(db, { dataDir }) {
 }
 
 // 組織 ID を後から直す専用手順(再実行はしない)。
-// org_id IS NULL かつ legacy_name のある行だけを orgId にする。他組織の行・legacy_name の無い行は触らない。
+// practice_days・roadmaps は、org_id IS NULL かつ legacy_name のある行だけを orgId にする。
+// (この 2 表では)他組織の行・legacy_name の無い行は触らない。
 // practice_days は org_id / owner_user_id の排他(001)を守るため owner_user_id が空の行だけ。
+// 続けて同じトランザクションで、orgId の器にある rec_sessions のうち org_id IS NULL かつレースでない行を orgId にする
+// (アプリ向け API はセッションの org_id で組織メンバーを判定するため。015 と同じ考え方)。
+// 他組織の器・個人の器の行、既に org_id のある行は触らない。
 // 印の orgId は null か今回と一致のときだけ直す。別組織の印は書き換えず warnings に出す。
-// dryRun は同じ WHERE の件数だけ返して書かない。now は印の更新時刻(meta.updated_at)に使う。
+// dryRun は同じ条件の件数だけ返して書かない(器はまだ NULL なので、直す予定の器の行も数える)。
+// now は印の更新時刻(meta.updated_at)に使う。
 export function fixLegacyOrgId({ db, orgId, now = Date.now(), dryRun = false }) {
   if (!orgId) throw new Error('組織 ID が必要です(MIGRATION_ORG_ID)');
   if (!db.prepare('SELECT 1 FROM orgs WHERE id = ?').get(orgId)) {
@@ -92,20 +103,29 @@ export function fixLegacyOrgId({ db, orgId, now = Date.now(), dryRun = false }) 
   }
   const PD_WHERE = 'org_id IS NULL AND owner_user_id IS NULL AND legacy_name IS NOT NULL';
   const RM_WHERE = 'org_id IS NULL AND legacy_name IS NOT NULL';
+  const RS_WHERE = 'org_id IS NULL AND race_record_id IS NULL';
   const warnings = [];
   if (dryRun) {
     const pd = db.prepare(`SELECT count(*) c FROM practice_days WHERE ${PD_WHERE}`).get().c;
     const rm = db.prepare(`SELECT count(*) c FROM roadmaps WHERE ${RM_WHERE}`).get().c;
+    const rs = db.prepare(
+      `SELECT count(*) c FROM rec_sessions WHERE ${RS_WHERE}
+         AND practice_day_id IN (SELECT id FROM practice_days WHERE org_id = ? OR (${PD_WHERE}))`,
+    ).get(orgId).c;
     const marker = readImportMarker(db);
     if (marker && marker.orgId != null && marker.orgId !== orgId) {
       warnings.push(`印の組織(${marker.orgId})は今回(${orgId})と違うため、印は書き換えません`);
     }
-    return { practiceDays: Number(pd), roadmaps: Number(rm), warnings };
+    return { practiceDays: Number(pd), roadmaps: Number(rm), recSessions: Number(rs), warnings };
   }
   db.exec('BEGIN IMMEDIATE');
   try {
     const pd = db.prepare(`UPDATE practice_days SET org_id = ? WHERE ${PD_WHERE}`).run(orgId).changes;
     const rm = db.prepare(`UPDATE roadmaps SET org_id = ? WHERE ${RM_WHERE}`).run(orgId).changes;
+    const rs = db.prepare(
+      `UPDATE rec_sessions SET org_id = ? WHERE ${RS_WHERE}
+         AND practice_day_id IN (SELECT id FROM practice_days WHERE org_id = ?)`,
+    ).run(orgId, orgId).changes;
     const marker = readImportMarker(db);
     if (marker) {
       if (marker.orgId == null || marker.orgId === orgId) {
@@ -115,7 +135,7 @@ export function fixLegacyOrgId({ db, orgId, now = Date.now(), dryRun = false }) 
       }
     }
     db.exec('COMMIT');
-    return { practiceDays: Number(pd), roadmaps: Number(rm), warnings };
+    return { practiceDays: Number(pd), roadmaps: Number(rm), recSessions: Number(rs), warnings };
   } catch (e) {
     db.exec('ROLLBACK');
     throw e;

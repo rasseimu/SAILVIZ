@@ -1,18 +1,22 @@
 // server/routes/practiceDays.js
 // アプリ向け API のうち練習日の器(Phase 4。設計書 §7)。
-//   GET   /api/practice-days?scope=mine|org|public   [{id, date, name, orgId, sessionCount, reflectionCount}](date の新しい順)
+//   GET   /api/practice-days?scope=mine|org|public   [{id, date, name, orgId, sessionCount, reflectionCount, videoCount, commentCount, boatCount, venue}](date の新しい順)
+//     件数は主体が読めるものだけ: videoCount=読める動画(組織の部員だけ)、commentCount=練習日(その組織の部員・個人の持ち主だけ)・読める記録・読める動画のコメント(ログインした
+//     アカウントだけ。コメントを読めない主体は 0)、boatCount=読める記録の艇番の種類数、venue=読める記録の航跡の範囲の中心 {lat, lon}(無ければ null)。
+//     航跡は範囲(tracks.bounds)だけ読み、点列は読まない。コメントはまとめて数える(コメントの数によらず問い合わせは一定)。
 //   GET   /api/practice-days/:id                     {practiceDay: {id, date, name, orgId, webState}, sessions, reflections}
 //   GET   /api/race-records?scope=mine|public        [{id, ownerUserId, raceDate, title, venue, sessionCount}](raceDate の新しい順)
 //   GET   /api/race-records/:id                      {raceRecord: {id, ownerUserId, raceDate, title, venue}, sessions}
 //   (レースは常に公開。mine は要ログイン、public(既定)と 1 件は未ログインでも読める。設計書 §8)
 //   PATCH /api/practice-days/:id                     {webState} → {practiceDay}(注釈・表示設定。送ったキーだけ上書き)
-// 器の中身(セッション・反省)は policy の visibleDayItems で絞る。見える中身が無い器は「無い」扱い(一覧に出さない・404)。
-// ただし器の組織のメンバーと、組織なしの器の持ち主本人には、中身が空でも器を見せる。
+// 器の中身(セッション・反省・動画)の絞り込みは practiceAccess.js(domain/comments.js の readableInDay。コメント・通報と同じ規則)。
+// 見える中身が無い器は「無い」扱い(一覧に出さない・404)。ただし器の組織のメンバーと、組織なしの器の持ち主本人には、中身が空でも器を見せる。
 // mine・org は要ログイン(401)、public と 1 件は未ログインでも読める。エラーは { error: { code, message } }。
 import { send } from './http.js';
 import { err, readJson } from './jsonApi.js';
-import { sessionJson, sessionTarget } from './sessions.js';
-import { visibleDayItems, isMemberOfOrg } from '../domain/policy.js';
+import { sessionJson } from './sessions.js';
+import { isMemberOfOrg } from '../domain/policy.js';
+import { boatCount, venueCenter } from '../domain/comments.js';
 
 const SCOPES = ['mine', 'org', 'public'];
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -21,12 +25,12 @@ const parseWs = (day) => {
 };
 const dayJson = (day) => ({ id: day.id, date: day.date, name: day.legacy_name ?? null, orgId: day.org_id ?? null, webState: parseWs(day) });
 
-export function createPracticeDaysRoute({ app, sessions, now = () => Date.now() }) {
+export function createPracticeDaysRoute({ app, sessions, access, comments = null, now = () => Date.now() }) {
   return async function practiceDaysRoute(req, res, ctx) {
     const { path, method } = ctx;
     const isRace = path === '/api/race-records' || path.startsWith('/api/race-records/');
     if (!isRace && path !== '/api/practice-days' && !path.startsWith('/api/practice-days/')) return false;
-    if (!app || !sessions) { err(res, 503, 'unavailable', 'このサーバでは使えません'); return true; }
+    if (!app || !sessions || !access) { err(res, 503, 'unavailable', 'このサーバでは使えません'); return true; }
     const subject = ctx.getSubject();
     if (subject?.orgForbidden) { err(res, 403, 'org_forbidden', '所属していない組織です'); return true; }
     const me = subject?.kind === 'user' ? subject : null;
@@ -55,20 +59,7 @@ export function createPracticeDaysRoute({ app, sessions, now = () => Date.now() 
     }
 
     // 器の中身のうち主体に見えるものと、器そのものを見せてよいか。見せられなければ null。
-    const visibleDay = (parts) => {
-      if (!parts) return null;
-      const { day } = parts;
-      const sTargets = parts.sessions.map((s) => sessionTarget(sessions, s));
-      const rTargets = parts.reflections.map((r) => app.reflectionTarget(r));
-      const seen = new Set(visibleDayItems(subject, [...sTargets, ...rTargets]));
-      const ownDay = !!me && day.org_id == null && day.owner_user_id === me.userId;
-      if (!seen.size && !isMemberOfOrg(subject, day.org_id) && !ownDay) return null;
-      return {
-        day,
-        sessions: parts.sessions.filter((_, i) => seen.has(sTargets[i])),
-        reflections: parts.reflections.filter((_, i) => seen.has(rTargets[i])),
-      };
-    };
+    const visibleDay = (pdId) => access.day(subject, pdId);
 
     if (path === '/api/practice-days') {
       if (method !== 'GET') return false;
@@ -77,15 +68,26 @@ export function createPracticeDaysRoute({ app, sessions, now = () => Date.now() 
       if (scope !== 'public' && !me) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; }
       const orgId = me?.activeOrgId ?? null;
       if (scope === 'org' && !orgId) { send(res, 200, []); return true; }
-      const out = [];
+      const days = [];
       for (const day of app.listDays({ scope, userId: me?.userId ?? null, orgId })) {
-        const v = visibleDay(app.dayParts(day.id));
-        if (!v) continue;
-        out.push({
-          id: day.id, date: day.date, name: day.legacy_name ?? null, orgId: day.org_id ?? null,
-          sessionCount: v.sessions.length, reflectionCount: v.reflections.length,
-        });
+        const v = visibleDay(day.id);
+        if (v) days.push({ day, v });
       }
+      // 件数: 記録の航跡の範囲とコメントの数を、一覧の全部まとめて引く(1 日ずつ・1 件ずつ引かない)。
+      const sessionIds = days.flatMap(({ v }) => v.sessions.map((s) => s.id));
+      const bounds = sessions.boundsOf(sessionIds);
+      const counted = me && comments // コメントを読めるのはログインしたアカウントだけ
+        ? comments.countByTargets({ day: days.filter(({ v }) => v.dayComments).map(({ day }) => day.id), session: sessionIds, video: days.flatMap(({ v }) => v.videos.map((x) => x.id)) })
+        : new Map();
+      const countOf = (type, ids) => ids.reduce((n, id) => n + (counted.get(`${type}:${id}`) ?? 0), 0);
+      const out = days.map(({ day, v }) => ({
+        id: day.id, date: day.date, name: day.legacy_name ?? null, orgId: day.org_id ?? null,
+        sessionCount: v.sessions.length, reflectionCount: v.reflections.length,
+        videoCount: v.videos.length,
+        commentCount: countOf('day', v.dayComments ? [day.id] : []) + countOf('session', v.sessions.map((s) => s.id)) + countOf('video', v.videos.map((x) => x.id)),
+        boatCount: boatCount(v.sessions),
+        venue: venueCenter(v.sessions.map((s) => bounds.get(s.id) ?? null)),
+      }));
       send(res, 200, out);
       return true;
     }
@@ -97,7 +99,7 @@ export function createPracticeDaysRoute({ app, sessions, now = () => Date.now() 
     try { pdId = decodeURIComponent(m[1]); } catch { notFound(); return true; }
 
     if (method === 'GET') {
-      const v = visibleDay(app.dayParts(pdId));
+      const v = visibleDay(pdId);
       if (!v) { notFound(); return true; }
       send(res, 200, {
         practiceDay: dayJson(v.day),
@@ -109,7 +111,7 @@ export function createPracticeDaysRoute({ app, sessions, now = () => Date.now() 
 
     // PATCH: 器の組織のメンバー、または組織なしの器の持ち主本人だけ(読めれば 403、読めなければ 404)。
     if (!me) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; }
-    const v = visibleDay(app.dayParts(pdId));
+    const v = visibleDay(pdId);
     if (!v) { notFound(); return true; }
     const { day } = v;
     const can = isMemberOfOrg(subject, day.org_id) || (day.org_id == null && day.owner_user_id === me.userId);

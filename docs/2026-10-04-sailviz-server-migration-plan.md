@@ -221,7 +221,7 @@ server/
 ## 6. テストと検証
 - **往復テスト**：本番データのコピー全件で、ファイル → DB → 旧 JSON が一致する。差分はレポートに出す。
 - **既存テスト**：全段階で通す。
-- **取込みは 1 回限り**（旧「2回流しても変わらない」を改訂）：印（`meta.import_completed`、migration `003_meta`）があれば再実行は拒否する。`--force-reimport` のときだけ、dry-run の結果と消える件数を出してから進む。`--fix-org-id`（`MIGRATION_ORG_ID` を指定）で org_id が NULL の旧データの組織だけ直せる（`--force-reimport` とは同時指定不可）。
+- **取込みは 1 回限り**（旧「2回流しても変わらない」を改訂）：印（`meta.import_completed`、migration `003_meta`）があれば再実行は拒否する。`--force-reimport` のときだけ、dry-run の結果と消える件数を出してから進む。`--fix-org-id`（`MIGRATION_ORG_ID` を指定）で org_id が NULL の旧データの組織だけ直せる（`--force-reimport` とは同時指定不可）。練習日の軌跡（`rec_sessions`）の org_id も器に合わせて直り、出力に `recSessions` が出る。
 - **取込みの組織 ID**：`MIGRATION_ORG_ID` は必須（2026-10-19 決定 S2.5-P2 (b)）。ただし運用上の必須で、取込み CLI もサーバの起動も、未設定なら WARN を出すだけで止まらない（取込みは org_id が NULL のまま進む）ので、必ず指定する。取込みは roadmaps の `org_id` にも組織 ID を入れる（#96）。
 - **本番の順序**：S2.8 → `STORAGE=db` → 芝浦の組織を作る → Fly のスナップショット → 取込み 1 回。
 - **注意（不明）**：印が入る前（#108 より前）に取込み済みの DB があると印が無く、デプロイ後に 1 回は再取込みが通る。そのような DB の有無は不明。

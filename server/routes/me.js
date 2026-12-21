@@ -3,13 +3,15 @@
 //   PUT    /api/me/reflections/:reflId   反省の保存(同じ reflId の再送は同じ結果)
 //   GET    /api/me/reflections?limit=n   自分の反省(新しい順。既定 20・上限 100)
 //   DELETE /api/me/reflections/:reflId   自分の反省を消す
-//   GET / PUT /api/me/roadmap            自分のロードマップ(PUT は全置き換え。{goal, milestones} を返す)
+//   GET / PUT /api/me/roadmap            自分のロードマップ(PUT は全置き換え。{goal, milestones, goalStartDate, goalWeeks} を返す)
+//                                        goalStartDate('YYYY-MM-DD'|null)・goalWeeks(1〜52|null)は任意。キーが無ければ今の値を残す
 // /api/me 自体や他の /api/me* は auth.js の担当なので false を返す。エラーは { error: { code, message } }。
 import { send } from './http.js';
 import { err, readJson } from './jsonApi.js';
 import { practiceDateToMs } from '../repos/practiceDayFor.js';
 import { displayNameFor } from '../domain/displayName.js';
 import { orgMemberEntries } from '../orgMembers.js';
+import { validatePlan } from '../domain/goals.js';
 
 const VIS = ['private', 'org', 'public'];
 const REFL_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
@@ -41,10 +43,15 @@ export function createMeRoute({ app, accounts, now = () => Date.now() }) {
       }
       if (accounts.isGone(me.userId)) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; } // 本文を待つ間に退会した
       if (!validRoadmap(b)) { err(res, 422, 'invalid_input', 'goal / milestones の形が正しくありません'); return true; }
+      const plan = validatePlan(b, { startKey: 'goalStartDate', weeksKey: 'goalWeeks' });
+      if (!plan.ok) { err(res, 422, 'invalid_input', plan.message); return true; }
       const orgId = me.activeOrgId ?? null;
       const legacyName = (orgId && orgMemberEntries(accounts, orgId).find((e) => e.userId === me.userId)?.legacyName)
         || displayNameFor(accounts.getUser(me.userId));
-      send(res, 200, app.putMyRoadmap({ userId: me.userId, orgId, legacyName, goal: b.goal, milestones: b.milestones, now: now() }));
+      send(res, 200, app.putMyRoadmap({
+        userId: me.userId, orgId, legacyName, goal: b.goal, milestones: b.milestones,
+        goalStartDate: plan.value.startDate, goalWeeks: plan.value.weeks, now: now(),
+      }));
       return true;
     }
 

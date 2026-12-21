@@ -9,11 +9,11 @@ after(async () => { if (h) await h.close(); });
 
 const ms = (over = {}) => ({ id: 'm1', title: '風下マークを速く回る', done: false, doneAt: null, ...over });
 
-test('GET: ロードマップの無い人は {goal:"", milestones:[]}、未ログインは 401', { skip }, async () => {
+test('GET: ロードマップの無い人は {goal:"", milestones:[], goalStartDate:null, goalWeeks:null}、未ログインは 401', { skip }, async () => {
   const u = h.mkUser();
   const r = await h.call('GET', '/api/me/roadmap', u.tok);
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { goal: '', milestones: [] });
+  assert.deepEqual(await r.json(), { goal: '', milestones: [], goalStartDate: null, goalWeeks: null });
   assert.equal((await h.call('GET', '/api/me/roadmap', null)).status, 401);
   assert.equal((await h.call('PUT', '/api/me/roadmap', null, { goal: '', milestones: [] })).status, 401);
 });
@@ -21,12 +21,13 @@ test('GET: ロードマップの無い人は {goal:"", milestones:[]}、未ロ�
 test('PUT → GET: 置き換えた内容が返る', { skip }, async () => {
   const u = h.mkUser();
   const body = { goal: '全日本で入賞', milestones: [ms(), ms({ id: 'm2', done: true, doneAt: 1791015000000 })] };
+  const full = { ...body, goalStartDate: null, goalWeeks: null }; // 期間は任意(016。期間の細かい扱いは goals-api.test.js)
   const p = await h.call('PUT', '/api/me/roadmap', u.tok, body);
   assert.equal(p.status, 200);
-  assert.deepEqual(await p.json(), body);
-  assert.deepEqual(await (await h.call('GET', '/api/me/roadmap', u.tok)).json(), body);
+  assert.deepEqual(await p.json(), full);
+  assert.deepEqual(await (await h.call('GET', '/api/me/roadmap', u.tok)).json(), full);
   const p2 = await h.call('PUT', '/api/me/roadmap', u.tok, { goal: '変更', milestones: [] });
-  assert.deepEqual(await p2.json(), { goal: '変更', milestones: [] });
+  assert.deepEqual(await p2.json(), { goal: '変更', milestones: [], goalStartDate: null, goalWeeks: null });
   assert.equal(h.db.prepare('SELECT COUNT(*) c FROM roadmaps WHERE user_id = ?').get(u.user.id).c, 1);
 });
 

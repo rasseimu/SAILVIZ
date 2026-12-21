@@ -4,13 +4,14 @@
 //   GET /api/orgs/:orgId/practice/:date/videos   → [{ id, originalName, recordedAt, endAt, durationS, offsetMs, status, ..., canDelete }](recordedAt 順。canDelete は DELETE /api/videos/:id が通る人か)
 //   GET /api/orgs/:orgId/practice/:date/window   → { startMs, endMs }(その日の finalized 全セッションの最小開始・最大終了。無ければ null)
 //   GET /api/orgs/:orgId/practice/:date/ranking  → [{ sessionId, boatNo, topSpeedKn, topAtMs, topEndMs, avgSailingKn, distanceM }](最高速の降順。公開範囲が通る sailing のみ)
+//     Web の艇(started_ms が null)だけ、その器の Web 版の切り取り範囲と軌跡の除外区間を反映する(speedRanking.rankingInput)。
 // :date は YYYY-MM-DD(違えば 422)。組織のメンバーでなければ 404。未ログインは 401。
 // sessions は canRead が通るものだけ。window は時刻だけなので公開範囲を見ない。
 // videos は uploading・failed を出さず、archiving は ready として返す。エラーは { error: { code, message } }。
 import { send } from './http.js';
 import { err } from './jsonApi.js';
 import { sessionTarget } from './sessions.js';
-import { rankDay } from '../domain/speedRanking.js';
+import { rankDay, rankingInput } from '../domain/speedRanking.js';
 import { canRead, isMemberOfOrg } from '../domain/policy.js';
 import { canDeleteVideo } from '../domain/videoDelete.js';
 
@@ -41,9 +42,19 @@ export function createOrgPracticeRoute({ sessions, videos }) {
       return true;
     }
     if (m[3] === 'ranking') {
+      // 器ごとの切り取り範囲(1 リクエスト内で器ごとに1回だけ読む)。アプリの艇には使わないので読まない。
+      const cropCache = new Map();
+      const cropOf = (pdId) => {
+        if (!pdId) return null;
+        if (!cropCache.has(pdId)) cropCache.set(pdId, sessions.cropStateOf?.(pdId) ?? null);
+        return cropCache.get(pdId);
+      };
       const boats = rows
         .filter((s) => (s.role ?? 'sailing') !== 'safety' && canRead(subject, sessionTarget(sessions, s)))
-        .map((s) => ({ sessionId: s.id, boatNo: s.boat_no ?? '', points: sessions.track(s.id)?.points ?? [] }));
+        .map((s) => ({
+          sessionId: s.id, boatNo: s.boat_no ?? '',
+          ...rankingInput(s, sessions.track(s.id), s.started_ms == null ? cropOf(s.practice_day_id) : null),
+        }));
       send(res, 200, rankDay(boats));
       return true;
     }

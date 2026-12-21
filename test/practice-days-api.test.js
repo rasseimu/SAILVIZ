@@ -1,6 +1,7 @@
 // test/practice-days-api.test.js — 練習日 API(/api/practice-days。設計書 Phase 4 §7)。合成データのみ。
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { startApi, skip } from './helpers/apiHarness.js';
 
 let h;
@@ -48,7 +49,7 @@ test('一覧 mine: 自分の反省だけがある器、自分が乗員の器が�
   const rows = await r.json();
   const ids = rows.map((x) => x.id);
   assert.deepEqual(ids, [crewDay, own.pdId]); // date の新しい順
-  assert.deepEqual(rows[1], { id: own.pdId, date: '2026-10-20', name: rows[1].name, orgId: null, sessionCount: 0, reflectionCount: 1 });
+  assert.deepEqual(rows[1], { id: own.pdId, date: '2026-10-20', name: rows[1].name, orgId: null, sessionCount: 0, reflectionCount: 1, videoCount: 0, commentCount: 0, boatCount: 0, venue: null });
   assert.equal(typeof rows[1].name, 'string');
   assert.equal(rows[0].orgId, org.id);
   assert.equal(rows[0].sessionCount, 1);
@@ -210,4 +211,61 @@ test('PATCH: 読めるが組織外の人は 403', { skip }, async () => {
   const solo = h.mkUser();
   const sd = await putRefl(solo, { visibility: 'public', practice: { date: '2026/5/2' } });
   assert.equal((await patchDay(outsider.tok, sd.pdId, { webState: {} })).status, 403);
+});
+
+test('旧 Web 版の器の軌跡(org_id NULL)は組織メンバーに見えず、015 を当てると見える(非メンバーは見えないまま)', { skip }, async () => {
+  const a = h.mkUser(); const b = h.mkUser(); const c = h.mkUser(); const d = h.mkUser();
+  const org = h.mkOrg(a, b);
+  const org2 = h.mkOrg(c);
+  // 旧 Web 版から取り込んだ形の器(組織の器・軌跡 1 本・所有者なし)。日付はファイル名から決まる。
+  const proj = {
+    version: 3, mode: 'absolute', accuracyFilter: true, crop: { start: 0, end: 0 }, events: [], marks: [], pins: [], videos: [], reflections: [],
+    tracks: [{ id: 'Location.csv', name: '1', color: '#e6194B', visible: true,
+      points: [{ t: 1, lat: 35.3, lon: 139.48, speed: 1 }, { t: 2, lat: 35.3001, lon: 139.4801, speed: 1 }],
+      bounds: { minLat: 35.3, maxLat: 35.3001, minLon: 139.48, maxLon: 139.4801 } }],
+  };
+  const { id: pdId } = h.repo.createProject(proj, { name: 'sailviz-20260815-0900.sailviz.json', orgId: org.id });
+  const sid = h.db.prepare('SELECT id FROM rec_sessions WHERE practice_day_id = ?').get(pdId).id;
+  // 不具合の再現: 旧データは軌跡の org_id が NULL のまま入っていた。
+  h.db.prepare('UPDATE rec_sessions SET org_id = NULL WHERE practice_day_id = ?').run(pdId);
+
+  const track = (tok, headers) => h.call('GET', `/api/sessions/${encodeURIComponent(sid)}/track`, tok, undefined, headers);
+  const compatTracks = async (tok, headers) => {
+    const r = await h.call('GET', `/api/projects/${encodeURIComponent(pdId)}`, tok, undefined, headers);
+    assert.equal(r.status, 200);
+    return (await r.json()).tracks;
+  };
+  const rowOf = async (tok, headers) => (await (await list(tok, 'org', headers)).json()).find((x) => x.id === pdId);
+
+  // 015 の前: 組織メンバーには器は見えるが軌跡は 0 本、航跡も 404。互換 API(器の org_id で判定)では見える。
+  assert.equal((await rowOf(b.tok, orgH(org))).sessionCount, 0);
+  const g0 = await getDay(b.tok, pdId, orgH(org));
+  assert.equal(g0.status, 200);
+  assert.deepEqual((await g0.json()).sessions, []);
+  assert.equal((await track(b.tok, orgH(org))).status, 404);
+  const compatBefore = await compatTracks(b.tok, orgH(org));
+  assert.equal(compatBefore.length, 1);
+
+  h.db.exec(readFileSync(new URL('../server/db/migrations/015_rec_sessions_org_backfill.sql', import.meta.url), 'utf8'));
+  assert.equal(h.db.prepare('SELECT org_id o FROM rec_sessions WHERE id = ?').get(sid).o, org.id);
+
+  // 015 の後: 組織メンバーには軌跡が見える。
+  for (const m of [a, b]) {
+    assert.equal((await rowOf(m.tok, orgH(org))).sessionCount, 1);
+    const g = await getDay(m.tok, pdId, orgH(org));
+    assert.equal(g.status, 200);
+    assert.deepEqual((await g.json()).sessions.map((x) => x.id), [sid]);
+    const t = await track(m.tok, orgH(org));
+    assert.equal(t.status, 200);
+    assert.equal((await t.json()).points.length, 2);
+  }
+  // 非メンバー(別組織・組織なし)には見えない。
+  assert.equal(await rowOf(c.tok, orgH(org2)), undefined);
+  assert.equal(await rowOf(d.tok), undefined);
+  for (const [u, hd] of [[c, orgH(org2)], [d, undefined]]) {
+    assert.equal((await getDay(u.tok, pdId, hd)).status, 404);
+    assert.equal((await track(u.tok, hd)).status, 404);
+  }
+  // 互換 API の軌跡は前後で同じ。
+  assert.deepEqual(await compatTracks(b.tok, orgH(org)), compatBefore);
 });

@@ -6,6 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { parseSensorCsv, buildTrack, jstStamp } from '../sensorimport.js';
 import { dayFor, jstDate } from './practiceDayFor.js';
+import { detachSessionFromRaces } from './racesRepo.js';
 
 const genId = (prefix) => `${prefix}_${randomBytes(5).toString('hex')}`;
 
@@ -184,6 +185,29 @@ export function createSessionsRepo({ db }) {
       };
     },
 
+    // 記録ごとの航跡の範囲 Map(記録 ID → { minLat, maxLat, minLon, maxLon } | null)。点列は読まない(bounds の列だけ選ぶ)。
+    // 航跡の無い記録・範囲が壊れた記録は null。ids は何件でもよい(500 件ずつ問い合わせる)。
+    boundsOf(ids) {
+      const out = new Map();
+      const all = [...new Set(ids)];
+      for (let i = 0; i < all.length; i += 500) {
+        const part = all.slice(i, i + 500);
+        const rows = db.prepare(`SELECT session_id, bounds FROM tracks WHERE session_id IN (${part.map(() => '?').join(',')})`).all(...part);
+        for (const r of rows) {
+          let b = null;
+          try { b = r.bounds ? JSON.parse(r.bounds) : null; } catch { b = null; }
+          out.set(r.session_id, b && typeof b === 'object' ? b : null);
+        }
+      }
+      return out;
+    },
+
+    // 確定した記録の点列だけ(view などは読まない)。レースの航跡・結果の計算用。無ければ null。
+    trackPoints(id) {
+      const r = db.prepare('SELECT points FROM tracks WHERE session_id = ?').get(id);
+      return r ? JSON.parse(r.points || '[]') : null;
+    },
+
     track(id) {
       const tr = q.track.get(id);
       if (!tr) return null;
@@ -193,6 +217,20 @@ export function createSessionsRepo({ db }) {
         bounds: JSON.parse(tr.bounds || 'null'),
         tRange: JSON.parse(tr.t_range || 'null'),
       };
+    },
+
+    // 器の Web 版の切り取り範囲 { mode, crop }(ランキング用)。web_state は背景地図を含み大きいので全体を JSON.parse しない。
+    // 器が無い・web_state が壊れている → null。crop がオブジェクトでなければ crop: null。
+    cropStateOf(pdId) {
+      const r = db.prepare(
+        `SELECT json_extract(web_state, '$.mode') AS m,
+                CASE WHEN json_type(web_state, '$.crop') = 'object' THEN json_extract(web_state, '$.crop') END AS c
+           FROM practice_days WHERE id = ? AND json_valid(web_state)`,
+      ).get(pdId);
+      if (!r) return null;
+      let crop = null;
+      try { crop = r.c == null ? null : JSON.parse(r.c); } catch { crop = null; }
+      return { mode: typeof r.m === 'string' ? r.m : null, crop };
     },
 
     // 組織の練習日(YYYY-MM-DD。練習日の器の日付)のセッション行。finalized のみ、開始の昇順。
@@ -236,9 +274,12 @@ export function createSessionsRepo({ db }) {
       return q.get.get(id);
     },
 
+    // 記録を消す。その記録へのコメントと、レースの参加から出していた結果(016)も同じトランザクションで消す。
     remove(id, now) {
       tx(() => {
         const s = q.get.get(id);
+        db.prepare("DELETE FROM comments WHERE target_type = 'session' AND target_id = ?").run(id);
+        detachSessionFromRaces(db, id);
         db.prepare('DELETE FROM chunks WHERE session_id = ?').run(id);
         db.prepare('DELETE FROM tracks WHERE session_id = ?').run(id);
         db.prepare('DELETE FROM session_crew WHERE session_id = ?').run(id);

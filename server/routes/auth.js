@@ -52,6 +52,7 @@ export const publicUser = (u) => ({
   email: u.email,
   name: displayNameFor(u),
   affiliationText: u.affiliation_text ?? null,
+  accountKind: u.account_kind ?? null,
   defaultVisibility: visibilityFor(u),
   emailVerified: u.email_verified_at != null,
 });
@@ -128,7 +129,7 @@ export function createAuthRoute({
       try {
         user = accounts.createUser({
           email: v.value.email, name: v.value.name, affiliationText: v.value.affiliationText,
-          passwordHash, agreedAt: v.value.agreedAt, now: now(),
+          passwordHash, agreedAt: v.value.agreedAt, accountKind: v.value.accountKind, now: now(),
         });
       } catch (e) {
         if (/UNIQUE/i.test(String(e && e.message))) return err(res, 409, 'email_taken', 'このメールアドレスは既に登録されています');
@@ -348,7 +349,7 @@ export function createAuthRoute({
         for (const m of accounts.listMembershipsOfUser(uid)) accounts.unlinkMember(m.org_id, uid);
         // メール(UNIQUE)を空けるため匿名化し、個人情報を消す。同じメールで再登録できる。
         accounts.updateUser(uid, {
-          email: `deleted-${uid}@deleted.invalid`, name: null, affiliationText: null, passwordHash: null,
+          email: `deleted-${uid}@deleted.invalid`, name: null, affiliationText: null, passwordHash: null, accountKind: null,
         });
         accounts.markUserDeleted(uid, now());
         // §4.3: 本人の記録・反省・ロードマップを消し、他人の乗員欄の名前を外す(戻せない)。

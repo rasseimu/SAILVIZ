@@ -39,14 +39,14 @@ export function createAccountsRepo({ db }) {
     withTx,
     // ---- users ----
     createUser({
-      email, name, affiliationText, passwordHash, defaultVisibility, agreedAt, now = Date.now(),
+      email, name, affiliationText, passwordHash, defaultVisibility, agreedAt, accountKind, now = Date.now(),
     }) {
       const id = genId('u_');
       db.prepare(
-        `INSERT INTO users (id, email, password_hash, name, affiliation_text, default_visibility, agreed_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO users (id, email, password_hash, name, affiliation_text, default_visibility, agreed_at, account_kind, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(id, normEmail(email), nul(passwordHash), nul(name), nul(affiliationText),
-        nul(defaultVisibility), nul(agreedAt), now);
+        nul(defaultVisibility), nul(agreedAt), nul(accountKind), now);
       return this.getUser(id);
     },
     getUser(id) {
@@ -63,7 +63,7 @@ export function createAccountsRepo({ db }) {
     updateUser(userId, patch) {
       const map = {
         name: 'name', affiliationText: 'affiliation_text', defaultVisibility: 'default_visibility',
-        passwordHash: 'password_hash',
+        passwordHash: 'password_hash', accountKind: 'account_kind',
       };
       const sets = []; const vals = [];
       for (const [k, col] of Object.entries(map)) {
