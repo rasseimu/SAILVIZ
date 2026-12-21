@@ -671,6 +671,24 @@ test('同じ記録を付け直す再送では計算し直さない。記録の�
   assert.equal(await finished(), FINISH_MS);
 });
 
+test('記録を付けたときの計算に失敗したら(500)、同じ記録の再送で計算し直す', { skip }, async () => {
+  reset();
+  const a = mkU(); const p = mkU();
+  const pts = racePath();
+  const race = await mkRace(a, { finishLine: finishLineOf(pts) });
+  await join(p, race.id);
+  const sid = await recordSession(p, pts);
+  const saved = h.db.prepare('SELECT points FROM tracks WHERE session_id = ?').get(sid).points;
+  const setPoints = (v) => h.db.prepare('UPDATE tracks SET points = ? WHERE session_id = ?').run(v, sid);
+  setPoints('{broken'); // 計算を失敗させる
+  const orig = console.error;
+  console.error = () => {};
+  try { assert.equal((await attach(p, race.id, sid)).status, 500); } finally { console.error = orig; }
+  setPoints(saved);
+  await json(await attach(p, race.id, sid), 200);
+  assert.equal((await results(p, race.id)).results[0].finishedMs, FINISH_MS);
+});
+
 // ---- 結果・ペナルティの手入力 ----
 
 test('結果: フィニッシュの早い順。同時刻は同順位。無い艇は最後で順位 null。ペナルティの件数は時間に足さない', { skip }, async () => {
