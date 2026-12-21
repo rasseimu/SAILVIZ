@@ -146,3 +146,17 @@ test('readableViaShare: 個人の練習日は own だけ。動画は無い', () 
   assert.deepEqual(ids(v.sessions), ['s_me']);
   assert.deepEqual(v.videos, []);
 });
+
+test('readableViaShare: 練習日のコメントは、own では作った人と本人の分だけ(dayCommentAuthorIds)。team・部員・個人の練習日の持ち主には絞らない(null)', () => {
+  const c = { grant: true, creator: creator({ isAdmin: true }) };
+  assert.deepEqual(readableViaShare(grantee, share({ scope: 'own' }), parts(), c).dayCommentAuthorIds, ['u_c', 'u_g']);
+  assert.equal(readableViaShare(grantee, share({ scope: 'team' }), parts(), c).dayCommentAuthorIds, null);
+  const member = user('u_m', ['org_1'], 'org_1');
+  assert.equal(readableViaShare(member, share({ scope: 'own' }), parts(), c).dayCommentAuthorIds, null);
+
+  const p = { day: myDay, sessions: [], reflections: [], videos: [] };
+  const s = share({ practiceDayId: 'pd_2', createdByUserId: 'u_me', scope: 'own' });
+  const by = { grant: true, creator: creator({ isMember: false }) };
+  assert.deepEqual(readableViaShare(grantee, s, p, by).dayCommentAuthorIds, ['u_me', 'u_g']);
+  assert.equal(readableViaShare(user('u_me', [], null), s, p, by).dayCommentAuthorIds, null);
+});

@@ -272,7 +272,7 @@ test('GET /api/shared-practice/:shareId: own は作った人の記録(private �
   await json(await api('POST', '/api/comments', a, { targetType: 'session', targetId: s.aOrg, text: 'aの記録へ' }), 201);
   await json(await api('POST', '/api/comments', b, { targetType: 'video', targetId: v.b, positionMs: 1000, text: 'bの動画へ' }), 201);
   await json(await api('POST', '/api/comments', a, { targetType: 'video', targetId: v.a, positionMs: 1000, text: 'aの動画へ' }), 201);
-  await json(await api('POST', '/api/comments', a, { targetType: 'day', targetId: pdId, text: '練習日へ' }), 201);
+  await json(await api('POST', '/api/comments', b, { targetType: 'day', targetId: pdId, text: '練習日へ' }), 201);
   const { shareId } = await shareTo(b, g, pdId, 'view');
   const d = await json(await detail(g, shareId), 200);
   assert.deepEqual(ids(d.sessions), [s.bOrg, s.bPriv, s.bPub].sort());
@@ -296,13 +296,60 @@ test('コメントの形: authorName は表示名だけで、userId は出ない
   assertNoLeak(d, [a, g], 'comments');
 });
 
-test('練習日のコメントは、開いた人にも読める(権限は view でも)。見えない記録・動画のコメントは出さない', { skip }, async () => {
+test('team のリンクでは、練習日のコメントは開いた人にも読める(権限は view でも)。見えない記録・動画のコメントは出さない', { skip }, async () => {
   const { a, g, pdId, s } = await scene();
   await json(await api('POST', '/api/comments', a, { targetType: 'day', targetId: pdId, text: '練習日のコメント' }), 201);
   await json(await api('POST', '/api/comments', a, { targetType: 'session', targetId: s.aPriv, text: '見えない記録' }), 201); // team では a の private は出ない
   const { shareId } = await shareTo(a, g, pdId, 'view');
   const d = await json(await detail(g, shareId), 200);
   assert.deepEqual(d.comments.map((c) => c.text), ['練習日のコメント']);
+});
+
+test('own のリンクで読む人には、練習日のコメントは「リンクを作った人」と「読んでいる本人」の分だけ。記録・動画のコメントは今までどおり。team は全部', { skip }, async () => {
+  const { a, b, g, g2, org, pdId, s, v } = await scene();
+  const c = h.mkUser(); h.accounts.linkMember({ orgId: org.id, userId: c.user.id, rosterId: null, now: 1 });
+  const post = async (u, body) => json(await api('POST', '/api/comments', u, body), 201);
+  await post(a, { targetType: 'day', targetId: pdId, text: '管理者の練習日コメント' });
+  await post(b, { targetType: 'day', targetId: pdId, text: '作った人の練習日コメント' });
+  await post(c, { targetType: 'day', targetId: pdId, text: '別の部員の練習日コメント' });
+  await post(a, { targetType: 'session', targetId: s.bOrg, text: '記録への部員コメント' });
+  await post(c, { targetType: 'video', targetId: v.b, positionMs: 0, text: '動画への部員コメント' });
+  const onTargets = ['記録への部員コメント', '動画への部員コメント'];
+
+  const { shareId, share } = await shareTo(b, g, pdId, 'comment');
+  assert.equal(share.scope, 'own');
+  await json(await openShare(g2, share.token), 200);
+  const gMine = await json(await comment(g, shareId, { targetType: 'day', targetId: pdId, text: 'g の練習日コメント' }), 201); // 書けるのは今までどおり
+  await json(await comment(g2, shareId, { targetType: 'day', targetId: pdId, text: 'g2 の練習日コメント' }), 201);
+  const texts = async (u, id) => (await json(await detail(u, id), 200)).comments.map((x) => x.text).sort();
+  assert.deepEqual(await texts(g, shareId), ['作った人の練習日コメント', 'g の練習日コメント', ...onTargets].sort());
+  assert.deepEqual(await texts(g2, shareId), ['作った人の練習日コメント', 'g2 の練習日コメント', ...onTargets].sort());
+  assert.equal((await json(await detail(g, shareId), 200)).comments.find((x) => x.id === gMine.id).isMine, true);
+
+  const all = ['管理者の練習日コメント', '作った人の練習日コメント', '別の部員の練習日コメント', 'g の練習日コメント', 'g2 の練習日コメント'];
+  // 部員は、own のリンクから読んでも、今までどおり全部
+  await json(await openShare(c, share.token), 200);
+  assert.deepEqual(await texts(c, shareId), [...all, ...onTargets].sort());
+  // team のリンクは、外の人にも練習日のコメント全部
+  const team = await shareTo(a, g, pdId, 'view');
+  const teamTexts = await texts(g, team.shareId);
+  assert.deepEqual(teamTexts.filter((t) => t.endsWith('練習日コメント')), [...all].sort());
+});
+
+test('own のリンクを開いた人は、通常の API(コメントの一覧・件数・編集・削除・通報)でも、ほかの部員の練習日コメントに届かない', { skip }, async () => {
+  const { a, b, g, pdId } = await scene();
+  const hidden = await json(await api('POST', '/api/comments', a, { targetType: 'day', targetId: pdId, text: '管理者の練習日コメント' }), 201);
+  const { shareId } = await shareTo(b, g, pdId, 'comment');
+  const mine = await json(await comment(g, shareId, { targetType: 'day', targetId: pdId, text: 'g の練習日コメント' }), 201);
+  assert.equal((await api('GET', `/api/comments?dayId=${pdId}`, g)).status, 200); // 公開の記録があるので、練習日そのものは見える
+  assert.deepEqual((await json(await api('GET', `/api/comments?dayId=${pdId}`, g), 200)).comments, []);
+  const pub = await json(await api('GET', '/api/practice-days?scope=public', g), 200);
+  assert.equal(pub.find((d) => d.id === pdId).commentCount, 0);
+  for (const id of [hidden.id, mine.id]) {
+    assert.equal((await api('PATCH', `/api/comments/${id}`, g, { text: 'x' })).status, 404);
+    assert.equal((await api('DELETE', `/api/comments/${id}`, g)).status, 404);
+    assert.equal((await api('POST', '/api/reports', g, { targetType: 'comment', targetId: id, reason: 'x' })).status, 404);
+  }
 });
 
 // ---- 読めなくなるとき ----

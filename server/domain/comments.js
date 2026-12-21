@@ -162,13 +162,17 @@ export function shareUsable(share, day, creator) {
 //   grant   subject がこのリンクを開いて許可を持っているか。
 //   team    org・public の確定した記録と、その日の再生できる動画すべて(private の記録は出さない)。
 //   own     作った人が持ち主の確定した記録(private も。自分の日を共有するので)と、作った人が上げた動画だけ。
-// 戻り値 { day, scope, permission, sessions: [行], videos: [行], canComment }。練習日のコメントは、開いた人に読める(書けるかは canComment)。反省は出さない。
+// 戻り値 { day, scope, permission, sessions: [行], videos: [行], canComment, dayCommentAuthorIds }。反省は出さない。
+// 練習日のコメントは開いた人に読める(書けるかは canComment)が、own では、作った人と読んでいる本人が書いた分だけ(dayCommentAuthorIds。
+// null は絞らない)。部員が 1 人で作れるリンクから、ほかの部員のチーム内の話を外へ出さないため。通常の API で練習日のコメントを
+// 読める人(組織の部員・個人の練習日の持ち主)と team は、全部。
 export function readableViaShare(subject, share, parts, { grant = false, creator = null } = {}) {
   if (!isUser(subject) || !grant || !share || !parts?.day || parts.day.id !== share.practiceDayId) return null;
   if (!shareUsable(share, parts.day, creator)) return null;
   const finalized = (parts.sessions ?? []).map((p) => p.row).filter((r) => r.status === 'finalized');
   const playable = (parts.videos ?? []).filter((v) => PLAYABLE_VIDEO.includes(v.status));
   const team = share.scope === 'team';
+  const allDayComments = team || !!readableInDay(subject, { day: parts.day })?.dayComments;
   return {
     day: parts.day,
     scope: share.scope,
@@ -176,6 +180,7 @@ export function readableViaShare(subject, share, parts, { grant = false, creator
     sessions: team ? finalized.filter((r) => r.visibility === 'org' || r.visibility === 'public') : finalized.filter((r) => r.owner_user_id === share.createdByUserId),
     videos: team ? playable : playable.filter((v) => v.uploaderUserId === share.createdByUserId),
     canComment: share.permission === 'comment',
+    dayCommentAuthorIds: allDayComments ? null : [share.createdByUserId, subject.userId],
   };
 }
 

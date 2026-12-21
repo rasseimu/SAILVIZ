@@ -16,7 +16,8 @@
 //   POST   /api/shared-practice/:shareId/comments { targetType: day|session|video, targetId, positionMs?, tag?, text } → 201 で 1 件(上のコメントの形)。permission が comment のときだけ(view は 403)
 // 共有で読めるものは、通常の練習日 API とは別の規則 domain/comments.js の readableViaShare:
 //   team = org・public の確定した記録とその日の再生できる動画すべて / own = 作った人が持ち主の記録(private も)と、作った人が上げた動画だけ。反省は出さない。
-//   練習日のコメントは開いた人に読める。見えない記録・動画のコメントは出さない。通常の練習日・コメント・記録の API の読める範囲は、リンクを開いても変わらない。
+//   練習日のコメントは開いた人に読める(own では、作った人と読んでいる本人が書いた分だけ。部員と team は全部)。見えない記録・動画のコメントは出さない。
+//   通常の練習日・コメント・記録の API の読める範囲は、リンクを開いても変わらない。
 // 作った人が退会・退部(team は管理者でなくなった)・練習日が無くなったら、開いた人にも読めない(新しく開けない)。停止(revoked_at)は新しく開けなくするだけで、開いた人の許可は残る。
 // 応答に出す人の情報は表示名(sharedByName・authorName)だけ。乗員(crew)・userId・メールは出さない。自分のコメントは isMine で分かる。
 // 未ログイン・共有ログインは 401、本文を待つ間に退会していたら 401、読めない・開いていないものは同じ 404。エラーは { error: { code, message } }。
@@ -181,7 +182,9 @@ export function createSharesRoute({ shares, access, accounts, sessions, comments
       if (!r) return notFound(res, '共有された練習');
       const { share, view } = r;
       const visible = new Set(view.sessions.map((s) => s.id));
-      const rows = comments.listByTargets({ day: [view.day.id], session: [...visible], video: view.videos.map((v) => v.id) });
+      const authors = view.dayCommentAuthorIds; // 練習日のコメントを書いた人の絞り込み(null は全部)
+      const rows = comments.listByTargets({ day: [view.day.id], session: [...visible], video: view.videos.map((v) => v.id) })
+        .filter((c) => c.targetType !== 'day' || !authors || authors.includes(c.authorUserId));
       const toJson = commentJsonOf(me);
       return send(res, 200, {
         practiceDay: { id: view.day.id, date: view.day.date, name: view.day.legacy_name ?? null },
