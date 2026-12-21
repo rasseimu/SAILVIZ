@@ -191,3 +191,48 @@ test('通知: 通報が 404・422 のときは送らない', { skip }, async () 
     assert.equal(mailer.sent.length, 0);
   });
 });
+
+test('回数: 通報する人ごとに 1 時間 10 件まで。超えたら 429 で、保存もメールもしない。ほかの人と 1 時間後は通る', { skip }, async () => {
+  const state = { now: clock };
+  const mailer = createStubMailer();
+  const h2 = await startApi({ mailer, reportMailTo: 'ops@example.test', authOptions: { now: () => state.now } });
+  try {
+    const u = h2.mkUser(); const other = h2.mkUser();
+    const send = (who, targetId) => report(h2, who, { targetType: 'race', targetId, reason: 'x' });
+    assert.equal((await send(u, 'nothing')).status, 404); // 受け付けなかったものは数えない
+    const first = mkRace(h2);
+    for (const id of [first, ...Array.from({ length: 8 }, () => mkRace(h2)), first]) assert.equal((await send(u, id)).status, 201); // 重複も数える
+    const over = await send(u, mkRace(h2));
+    assert.equal(over.status, 429);
+    assert.equal((await over.json()).error.code, 'rate_limited');
+    assert.equal(over.headers.get('retry-after'), '3600');
+    assert.equal(nReports(h2), 10);
+    assert.equal(mailer.sent.length, 9);
+    // 別の人は通る。同時に送っても 10 件まで
+    const ids = Array.from({ length: 15 }, () => mkRace(h2));
+    const statuses = (await Promise.all(ids.map((id) => send(other, id)))).map((r) => r.status).sort();
+    assert.deepEqual(statuses, [...Array(10).fill(201), ...Array(5).fill(429)]);
+    assert.equal(mailer.sent.length, 19);
+    state.now = clock + 3600_000 - 1;
+    assert.equal((await send(u, first)).status, 429);
+    state.now = clock + 3600_000;
+    assert.equal((await send(u, mkRace(h2))).status, 201);
+    assert.equal(mailer.sent.length, 20);
+  } finally { await h2.close(); }
+});
+
+test('重複: 同じ人が同じ対象をもう一度通報すると、保存はするがメールは送らない。ほかの対象・ほかの人は送る', { skip }, async () => {
+  await withMail({ reportMailTo: 'ops@example.test' }, async (h2, mailer) => {
+    const u = h2.mkUser(); const w = h2.mkUser();
+    const race = mkRace(h2);
+    const send = (who, targetId, reason = 'x') => report(h2, who, { targetType: 'race', targetId, reason });
+    assert.equal((await send(u, race)).status, 201);
+    assert.equal((await send(u, race, '理由を変えてもう一度')).status, 201);
+    assert.equal(nReports(h2), 2);
+    assert.equal(mailer.sent.length, 1);
+    assert.equal((await send(u, mkRace(h2))).status, 201);
+    assert.equal((await send(w, race)).status, 201);
+    assert.equal(nReports(h2), 4);
+    assert.equal(mailer.sent.length, 3);
+  });
+});

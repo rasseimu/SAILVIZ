@@ -5,7 +5,9 @@
 //   動画: practiceAccess.js の読める規則、または、その動画を共有したレースのうち主体が読めるものがある(レースの動画は、レースを読める人なら誰でも見られる)
 //   コメント: その対象(practiceAccess.js)を読めること
 //   レース: 全体公開はログインした全員、組織限定はその組織の部員(domain/race.js の canReadRace。レース API と同じ規則)
+// 回数の制限: 通報する人ごとに 1 時間 10 件まで(受け付けた通報を数える。重複も)。超えたら 429 rate_limited と retry-after で、保存しない。
 // 運営への通知: 送り先 reportMailTo(環境変数 REPORT_MAIL_TO)があるときだけ、既存の mailer(kind 'report')で送る。
+// 同じ人が同じ対象をもう一度通報したときは、保存はするがメールは送らない。
 // 送れなくても通報は残して 201(失敗はログに例外の名前だけ。例外のメッセージには宛先が入りうるので出さない)。
 // 通知の本文は、種類・対象の ID・通報の ID だけ。氏名・位置・理由(自由記述で氏名が入りうる)は載せない。理由は DB の reports を見る。
 // 未ログインは 401、本文を待つ間に退会していたら 401。エラーは { error: { code, message } }。
@@ -13,10 +15,14 @@ import { send } from './http.js';
 import { err, readJson } from './jsonApi.js';
 import { validateReport } from '../domain/comments.js';
 import { canReadRace } from '../domain/race.js';
+import { createRateLimiter } from '../domain/rateLimit.js';
 
 const KIND_LABEL = { race: 'レース', video: '動画', comment: 'コメント' };
+const LIMIT = { max: 10, windowMs: 60 * 60_000 }; // 通報する人ごと(メールを際限なく送らせない)
 
 export function createReportsRoute({ comments, access, accounts, races = null, mailer = null, reportMailTo = null, now = () => Date.now(), log = console.error }) {
+  const limiter = createRateLimiter(LIMIT);
+
   // 通報の対象を主体が読めるか。
   const readable = (subject, { targetType, targetId }) => {
     if (targetType === 'race') return !!races && canReadRace(subject, races.get(targetId));
@@ -52,8 +58,18 @@ export function createReportsRoute({ comments, access, accounts, races = null, m
     const v = validateReport(b);
     if (!v.ok) { err(res, 422, 'invalid_input', v.message); return true; }
     if (!readable(subject, v.value)) { err(res, 404, 'not_found', '通報の対象が見つかりません'); return true; }
-    const id = comments.insertReport({ ...v.value, reporterUserId: me.userId, now: now() });
-    await notify({ id, targetType: v.value.targetType, targetId: v.value.targetId });
+    // ここから record までは await を挟まない(同時に届いた通報が、上限をすり抜けない)。
+    const at = now();
+    const limit = limiter.check(me.userId, at);
+    if (limit.limited) {
+      send(res, 429, { error: { code: 'rate_limited', message: '試行回数が多すぎます。しばらくしてからやり直してください' } },
+        { 'retry-after': String(Math.max(1, Math.ceil(limit.retryAfterMs / 1000))) });
+      return true;
+    }
+    const again = comments.hasReport({ ...v.value, reporterUserId: me.userId });
+    const id = comments.insertReport({ ...v.value, reporterUserId: me.userId, now: at });
+    limiter.record(me.userId, at);
+    if (!again) await notify({ id, targetType: v.value.targetType, targetId: v.value.targetId });
     send(res, 201, { id });
     return true;
   };

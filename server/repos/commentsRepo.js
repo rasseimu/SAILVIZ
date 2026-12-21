@@ -80,6 +80,12 @@ export function createCommentsRepo({ db }) {
 
     // ---- 通報 ----
 
+    // 同じ人が同じ対象を通報したことがあるか(通知のメールを重ねて送らないために見る)。
+    hasReport({ reporterUserId, targetType, targetId }) {
+      return !!db.prepare('SELECT 1 FROM reports WHERE reporter_user_id = ? AND target_type = ? AND target_id = ? LIMIT 1')
+        .get(reporterUserId, targetType, targetId);
+    },
+
     // 通報を入れて ID を返す。
     insertReport({ targetType, targetId, reporterUserId, reason, now }) {
       const id = genId('rp');
