@@ -2,7 +2,7 @@
 // レースの参加に付いた確定済みの記録から、フィニッシュ時刻と旋回(ペナルティ)を計算して保存する(016)。
 // 呼ばれるのは次の 3 つ。
 //   - 記録の finalize のあと(routes/sessions.js の onFinalized。その記録が参加に付いていれば)
-//   - 参加に記録を付けたとき(PATCH /api/races/:id/entries/me の sessionId。確定済みの記録でも同じ計算をする)
+//   - 参加に記録を付けたとき(PATCH /api/races/:id/entries/me の sessionId。確定済みの記録でも同じ計算をする。同じ記録の再送では呼ばない)
 //   - レースの開始時刻・フィニッシュラインを直したとき(全参加を計算し直す)
 // 計算そのものは domain/race.js の analyzeTrack(純関数)。保存は racesRepo.applyAnalysis
 // (位置の点を消す・手入力のフィニッシュは上書きしない・自動のペナルティは作り直し、取り消し済みは復活させない)。

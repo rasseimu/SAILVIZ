@@ -247,6 +247,41 @@ test('analyzeTrack: スタート前とフィニッシュ後の旋回は数えず
   assert.deepEqual(analyzeTrack({ points: pts.slice(0, 50), startsAt, endsAt, finishLine: line }).finishedMs, null);
 });
 
+// ---- 点の多い航跡 ----
+
+test('detectTurns: 旋回が多くても、点の数に比例する時間で終わる(点ごとに前の旋回を全部は見ない)', () => {
+  // 10 Hz で 1 歩ごとに 90° 曲がり続ける 32 万点(旋回 4 万件)。点ごとに前の旋回を全部見ると 5 秒ほどかかる。
+  const dLat = 0.5 / M_PER_DEG; const dLon = 0.5 / (M_PER_DEG * Math.cos((35 * Math.PI) / 180));
+  const dirs = [[dLat, 0], [0, dLon], [-dLat, 0], [0, -dLon]];
+  let lat = 35; let lon = 139;
+  const pts = Array.from({ length: 320_000 }, (_, i) => {
+    const p = { t: i * 100, lat, lon };
+    lat += dirs[i % 4][0]; lon += dirs[i % 4][1];
+    return p;
+  });
+  const from = performance.now();
+  const turns = detectTurns(pts);
+  const ms = performance.now() - from;
+  assert.equal(turns.length, 40_000);
+  assert.ok(ms < 2500, `${Math.round(ms)} ms`);
+});
+
+test('analyzeTrack: 旋回の検出は 2 万点まで間引いた点で行い、フィニッシュは全部の点で判定する', () => {
+  // 10 Hz・約 10 万点。50 秒目から 25 秒で 1 周。8000 秒の直後の 1 点だけが北へ飛び出して線を越える。
+  const pts = path([{ secs: 500 }, circle(250), { secs: 100_000 }], { speed: 0.5 }).map((p) => ({ ...p, t: p.t / 10 }));
+  const spike = 80_001;
+  pts[spike] = { ...pts[spike], lat: 35.011 };
+  const line = [[35.01, pts[spike].lon - 0.001], [35.01, pts[spike].lon + 0.001]];
+  assert.ok(!thinPoints(pts, 20_000).includes(pts[spike]), '間引くと、線を越える点は残らない');
+  const r = analyzeTrack({ points: pts, startsAt: 0, endsAt: 20_000_000, finishLine: line });
+  assert.equal(r.finishedMs, finishCrossingMs(pts, line, 0));
+  assert.ok(r.finishedMs > 8_000_000 && r.finishedMs < 8_000_100, `${r.finishedMs}`);
+  const racing = pts.filter((p) => p.t <= r.finishedMs);
+  assert.notDeepEqual(detectTurns(thinPoints(racing, 20_000)), detectTurns(racing)); // 間引いたかどうかが結果で分かる航跡
+  assert.deepEqual(r.turns, detectTurns(thinPoints(racing, 20_000)));
+  assert.deepEqual(kinds(r.turns), ['turn360']);
+});
+
 // ---- 結果の並び ----
 
 const E = (entryId, finishedMs, over = {}) => ({ entryId, boatNo: entryId, name: null, finishedMs, penaltyCount: 0, joinedAt: 1, ...over });

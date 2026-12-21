@@ -182,9 +182,9 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
         if (!s || s.owner_user_id !== me.userId) return err(res, 404, 'not_found', '記録が見つかりません');
       }
       if (Object.keys(rest).length) races.updateEntry(cur.id, rest);
-      if (sessionId !== undefined) {
-        // 別の記録に替える・外すときは、前の記録から出した結果(自動のフィニッシュ・ペナルティ)を消す。同じ記録の再送は、計算し直すだけ。
-        if (sessionId !== cur.sessionId) races.setSession(cur.id, sessionId);
+      // 同じ記録の再送では何もしない(確定した記録の点は変わらない。確定前に付けた記録は、確定のあとに計算する)。
+      if (sessionId !== undefined && sessionId !== cur.sessionId) {
+        races.setSession(cur.id, sessionId); // 別の記録に替える・外すときは、前の記録から出した結果(自動のフィニッシュ・ペナルティ)も消える
         if (sessionId !== null) results?.recomputeEntry(cur.id);
       }
       return send(res, 200, entryJson(races.getEntry(cur.id), me));

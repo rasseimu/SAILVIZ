@@ -645,6 +645,32 @@ test('記録を消すと(DELETE /api/sessions/:id)、参加から外れ、その
   assert.deepEqual((await json(await api('GET', `/api/races/${race.id}/tracks`, p), 200)).tracks, []);
 });
 
+test('同じ記録を付け直す再送では計算し直さない。記録の確定の再送・線の変更・外して付け直すときは、今までどおり計算する', { skip }, async () => {
+  reset();
+  const a = mkU(); const p = mkU();
+  const pts = racePath();
+  const race = await mkRace(a, { finishLine: finishLineOf(pts) });
+  const e = await join(p, race.id);
+  const sid = await recordSession(p, pts);
+  await json(await attach(p, race.id, sid), 200);
+  // 保存した結果に印を付ける。計算し直すと FINISH_MS に戻る
+  const mark = () => h.db.prepare('UPDATE race_entries SET finished_ms = ? WHERE id = ?').run(RS + 1, e.id);
+  const finished = async () => (await results(p, race.id)).results[0].finishedMs;
+  mark();
+  await json(await attach(p, race.id, sid), 200);
+  const patched = await json(await api('PATCH', `/api/races/${race.id}/entries/me`, p, { boatNo: '88', sessionId: sid }), 200);
+  assert.equal(patched.boatNo, '88'); // ほかの項目は変わる
+  assert.equal(await finished(), RS + 1);
+  assert.equal((await api('POST', `/api/sessions/${sid}/finalize`, p, { endedMs: pts[pts.length - 1].t, chunkCount: 1 })).status, 200);
+  assert.equal(await finished(), FINISH_MS);
+  mark();
+  await json(await api('PATCH', `/api/races/${race.id}`, a, { finishLine: finishLineOf(pts) }), 200);
+  assert.equal(await finished(), FINISH_MS);
+  await json(await attach(p, race.id, null), 200);
+  await json(await attach(p, race.id, sid), 200);
+  assert.equal(await finished(), FINISH_MS);
+});
+
 // ---- 結果・ペナルティの手入力 ----
 
 test('結果: フィニッシュの早い順。同時刻は同順位。無い艇は最後で順位 null。ペナルティの件数は時間に足さない', { skip }, async () => {

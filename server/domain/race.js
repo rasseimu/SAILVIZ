@@ -7,7 +7,8 @@
 //   管理できる  canManageRace(作成者か、主催組織の管理者)
 //   フィニッシュ finishCrossingMs(startsAt 以後に、まず線分から 300 m 以上離れてから、航跡の隣り合う 2 点が線分と最初に交わる時刻を、2 点の間で線形補間。
 //               スタートとフィニッシュが同じ線でも、スタートの通過をフィニッシュにしない)
-//   旋回        detectTurns(進行方向の変化を同じ向きに積み、30 秒以内に 330°以上 = turn360、60 秒以内に 690°以上 = turn720)
+//   旋回        detectTurns(進行方向の変化を同じ向きに積み、30 秒以内に 330°以上 = turn360、60 秒以内に 690°以上 = turn720)。
+//               analyzeTrack は、点が 2 万を超えたら間引いてから detectTurns に渡す(フィニッシュは全部の点で見る)
 //   結果の並び  rankResults(フィニッシュの早い順。同時刻は同順位。無い艇は最後で順位 null)
 // 速度は m/s のまま扱う。GPS から推定した値(フィニッシュ・旋回)は source 'auto' で区別する。
 import { haversineMeters } from '../../src/gps.js';
@@ -27,6 +28,7 @@ export const LIVE_POINTS_MAX = 200; // POST /live の 1 回の点数
 export const LIVE_POINTS_PER_ENTRY_MAX = 40_000; // 1 艇に溜める点の上限(6 時間 1 秒おきの約 2 倍)
 export const TRACK_POINTS_MAX = 1500; // 1 艇の航跡の最大点数(間引く)
 export const TURN_MIN_SPEED_MPS = 0.5; // これより遅い区間は旋回の判定に使わない
+export const TURN_POINTS_MAX = 20_000; // 旋回の検出に使う点の最大数(間引く。記録の点の数に上限が無いので、計算の時間を抑える)
 export const TURN360 = { kind: 'turn360', degrees: 330, windowMs: 30_000 };
 export const TURN720 = { kind: 'turn720', degrees: 690, windowMs: 60_000 };
 export const CANCELLED_MATCH_MS = 5000; // 取り消し済みの自動ペナルティと同じ旋回とみなす時刻の差
@@ -356,12 +358,16 @@ function headingSamples(points) {
 
 // 標本の列から、spec(degrees 以上を windowMs 以内)に当たる旋回を時刻順に探す(重ならない。blocked の区間とも重ならない)。
 // 戻り値は [{ from, to }](標本の添字。to が旋回の終わり)。
+// blocked は時刻順で重ならない区間(この関数の戻り値)。添字を進めながら見るので、旋回が多くても前の区間を見直さない。
 function findSpans(samples, spec, blocked = []) {
   const spans = [];
   let lastEnd = 0;
+  let next = 0; // blocked のうち、j より前に終わっていない最初の区間
+  let blockedEnd = 0; // j より前に終わった区間の終わり
   for (let j = 1; j < samples.length; j++) {
-    if (blocked.some((b) => j > b.from && j <= b.to)) continue; // 別の旋回の途中
-    const lo = Math.max(lastEnd, blocked.reduce((m, b) => (b.to <= j ? Math.max(m, b.to) : m), 0));
+    while (next < blocked.length && blocked[next].to < j) blockedEnd = blocked[next++].to;
+    if (next < blocked.length && j > blocked[next].from) continue; // 別の旋回の途中
+    const lo = Math.max(lastEnd, blockedEnd);
     for (let k = j - 1; k >= lo; k--) {
       if (samples[j].t - samples[k].t > spec.windowMs) break;
       if (Math.abs(samples[j].h - samples[k].h) >= spec.degrees) { spans.push({ from: k, to: j }); lastEnd = j; break; }
@@ -387,7 +393,7 @@ export function analyzeTrack({ points, startsAt, endsAt, finishLine = null }) {
   const pts = cleanPoints(points);
   const finishedMs = finishLine ? finishCrossingMs(pts, finishLine, startsAt) : null;
   const upTo = finishedMs ?? endsAt;
-  const turns = detectTurns(pts.filter((p) => p.t >= startsAt && p.t <= upTo));
+  const turns = detectTurns(thinPoints(pts.filter((p) => p.t >= startsAt && p.t <= upTo), TURN_POINTS_MAX));
   return { finishedMs, turns };
 }
 
