@@ -33,6 +33,12 @@ export function pagePathFor(pathname) {
   return ACCOUNT_PAGES.has(p) ? '/account.html' : null;
 }
 
+// 共有リンクの Web ページ /s/<token>(016)。アプリで開く案内だけの静的な share.html を、どんな token にも同じに返す
+// (token が有効かどうか・練習日の情報は出さない)。token は復号も照合もしない(壊れた % でも同じ応答)。
+export function sharePageFor(pathname) {
+  return /^\/s\/[^/]+\/?$/.test(String(pathname)) ? '/share.html' : null;
+}
+
 export async function serveStatic(req, res, rootDir, { features } = {}) {
   const url = new URL(req.url, 'http://localhost');
   // 招待 API が返す url は `/?invite=<code>`(S2.9)。参加ページの正規の形は `/join/<code>` なので、
@@ -43,8 +49,9 @@ export async function serveStatic(req, res, rootDir, { features } = {}) {
     res.end();
     return;
   }
-  let rel = decodeURIComponent(url.pathname);
-  const page = pagePathFor(rel);
+  const share = sharePageFor(url.pathname);
+  let rel = share ?? decodeURIComponent(url.pathname);
+  const page = share ? null : pagePathFor(rel);
   if (page) rel = page;
   // 画面のアドレス(/home・/practices など。src/routes.js)は index.html。画面は app.js がアドレスから決める。
   else if (APP_PATHS.has(rel)) rel = '/index.html';
@@ -60,7 +67,8 @@ export async function serveStatic(req, res, rootDir, { features } = {}) {
     if (page && features?.accountExtras) buf = Buffer.from(injectFeatureMeta(buf.toString('utf8'), features), 'utf8');
     const headers = { 'content-type': contentType(full), 'cache-control': 'no-store' };
     // リンクのトークンを Referer で外へ漏らさない
-    if (page) headers['referrer-policy'] = 'no-referrer';
+    if (page || share) headers['referrer-policy'] = 'no-referrer';
+    if (share) headers['x-robots-tag'] = 'noindex';
     res.writeHead(200, headers);
     res.end(buf);
   } catch {

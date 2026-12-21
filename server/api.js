@@ -21,6 +21,7 @@ import { createVideoCommentsRoute } from './routes/videoComments.js';
 import { createCommentsRoute } from './routes/comments.js';
 import { createReportsRoute } from './routes/reports.js';
 import { createRacesRoute } from './routes/races.js';
+import { createSharesRoute } from './routes/shares.js';
 import { createRaceResultService } from './raceResultService.js';
 import { createPracticeAccess } from './practiceAccess.js';
 import { createStudyCommentsRoute } from './routes/studyComments.js';
@@ -41,7 +42,7 @@ import { describeError } from './domain/errorLog.js';
 // mailer / baseUrl は確認・再設定メール用(MAIL_PROVIDER 未設定なら log)。authOptions はテスト用の差し替え。
 export function createApi({
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, goals, videoComments, videos, comments, races, reportMailTo, r2, drive, purgeTimeoutMs, purgeBudgetMs,
+  migrationOrgId, sessions, app, goals, videoComments, videos, comments, races, shares, reportMailTo, r2, drive, purgeTimeoutMs, purgeBudgetMs,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
@@ -114,10 +115,17 @@ export function createApi({
   const reportsRoute = createReportsRoute({
     comments: accounts ? comments : null, access: practiceAccess, accounts, races: accounts ? races : null, mailer: apiMailer, reportMailTo: reportMailTo || null, now: authOptions.now,
   });
+  // 動画の再生(練習動画・レースに共有した動画・共有リンクの練習日の動画が同じ処理)。
+  const videoStreamer = createVideoStreamer({ r2: r2Client, drive: driveClient, getExpiresS: videoCfg.getExpiresS, now: authOptions.now });
   // レース(016)。races(racesRepo)は STORAGE=db のときだけ。無ければ 503。共有した動画の再生は練習動画と同じ処理(createVideoStreamer)。
   const racesRoute = createRacesRoute({
     races: accounts ? races : null, sessions: accounts ? sessions : null, videos: accounts ? videos : null, accounts, results: raceResults,
-    streamer: createVideoStreamer({ r2: r2Client, drive: driveClient, getExpiresS: videoCfg.getExpiresS, now: authOptions.now }), now: authOptions.now,
+    streamer: videoStreamer, now: authOptions.now,
+  });
+  // 練習日の共有リンク(016)。shares(sharesRepo)は STORAGE=db のときだけ。無ければ 503。読める人の規則は domain/comments.js の readableViaShare(通常の練習日 API とは別)。
+  const sharesRoute = createSharesRoute({
+    shares: accounts ? shares : null, access: practiceAccess, accounts, sessions: accounts ? sessions : null, comments: accounts ? comments : null,
+    streamer: videoStreamer, baseUrl: baseUrl || 'http://localhost:8000', now: authOptions.now,
   });
   // 練習日の器(Phase 4。§7)。app・sessions が無ければ /api/practice-days* は 503。件数(動画・コメント)は videos・comments があるときだけ。
   const practiceDaysRoute = createPracticeDaysRoute({
@@ -228,6 +236,7 @@ export function createApi({
       if (await commentsRoute(req, res, ctx)) return true;
       if (await reportsRoute(req, res, ctx)) return true;
       if (await racesRoute(req, res, ctx)) return true;
+      if (await sharesRoute(req, res, ctx)) return true;
       if (await practiceDaysRoute(req, res, ctx)) return true;
       if (await compatRoute(req, res, ctx)) return true;
       send(res, 404, { error: 'no route' });

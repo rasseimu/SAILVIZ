@@ -218,9 +218,13 @@ test('取込みのやり直し(importFromFiles の forceReimport)で置き換わ
     const sid = db.prepare('SELECT id FROM rec_sessions WHERE practice_day_id = ?').get(pd).id;
     const put = (type, id) => db.prepare("INSERT INTO comments (id, org_id, target_type, target_id, text, author_user_id, created_at, updated_at) VALUES (?, 'org_t', ?, ?, 'x', 'u1', 1, 1)").run(`cm_${type}`, type, id);
     put('day', pd); put('session', sid);
+    db.prepare("INSERT INTO practice_shares (id, token, practice_day_id, created_by_user_id, scope, permission, revoked_at, created_at) VALUES ('sh_a', 'tok_a', ?, 'u1', 'own', 'view', NULL, 1), ('sh_keep', 'tok_k', 'pd_other', 'u1', 'own', 'view', NULL, 1)").run(pd);
+    db.prepare("INSERT INTO practice_share_grants (share_id, user_id, granted_at) VALUES ('sh_a', 'u2', 1), ('sh_keep', 'u2', 1)").run();
     db.prepare("INSERT INTO comments (id, org_id, target_type, target_id, text, author_user_id, created_at, updated_at) VALUES ('cm_keep', 'org_t', 'day', 'pd_other', 'x', 'u1', 1, 1)").run();
     importFromFiles({ db, dataDir, now: 99, orgId: 'org_t', forceReimport: true });
     assert.deepEqual(db.prepare('SELECT id FROM comments ORDER BY id').all().map((r) => r.id), ['cm_keep']);
+    assert.deepEqual(db.prepare('SELECT id FROM practice_shares ORDER BY id').all().map((r) => r.id), ['sh_keep']); // 置き換わる練習日の共有リンクと許可も消える
+    assert.deepEqual(db.prepare('SELECT share_id FROM practice_share_grants ORDER BY share_id').all().map((r) => r.share_id), ['sh_keep']);
     db.close();
   } finally {
     await rm(dataDir, { recursive: true, force: true });

@@ -31,6 +31,7 @@ export async function startApi(extra = {}) {
   const { createVideosRepo } = await import('../../server/repos/videosRepo.js');
   const { createCommentsRepo } = await import('../../server/repos/commentsRepo.js');
   const { createRacesRepo } = await import('../../server/repos/racesRepo.js');
+  const { createSharesRepo } = await import('../../server/repos/sharesRepo.js');
   const { issueAuthToken } = await import('../../server/accountAuth.js');
   const db = openDb(':memory:');
   migrate(db, loadMigrations(MIG_DIR));
@@ -43,8 +44,9 @@ export async function startApi(extra = {}) {
   const videos = createVideosRepo({ db });
   const comments = createCommentsRepo({ db });
   const races = createRacesRepo({ db });
+  const shares = createSharesRepo({ db });
   // reportMailTo を渡さなければ、通報のメールは送らない。送るテストは extra で渡す。
-  const api = createApi({ repo, token: 'shared-secret', accounts, sessions, app, goals, videoComments, videos, comments, races, authOptions: { now: () => clock }, ...extra });
+  const api = createApi({ repo, token: 'shared-secret', accounts, sessions, app, goals, videoComments, videos, comments, races, shares, authOptions: { now: () => clock }, ...extra });
   const server = createServer(async (req, res) => { if (await api(req, res)) return; res.writeHead(404).end(); });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -90,5 +92,5 @@ export async function startApi(extra = {}) {
     await new Promise((r) => server.close(r));
     db.close();
   };
-  return { base, db, accounts, repo, sessions, app, goals, videos, videoComments, comments, races, mkUser, mkOrg, call, recordFull, close };
+  return { base, db, accounts, repo, sessions, app, goals, videos, videoComments, comments, races, shares, mkUser, mkOrg, call, recordFull, close };
 }

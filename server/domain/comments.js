@@ -7,7 +7,7 @@
 //
 // 「この主体はこの練習日・記録・動画を読めるか」は readableInDay の 1 か所で決める。練習日 API(routes/practiceDays.js)・
 // コメント(routes/comments.js)・通報(routes/reports.js)は、practiceAccess.js を通してここを呼ぶ(規則を複製しない)。
-// 共有リンクで読める人(Task 4)は、ここに足す。
+// 共有リンクで読める人は別の規則(readableViaShare。同じファイルの下。共有された練習 /api/shared-practice だけに効く)。
 //   記録(session)  policy.canRead(本人・乗員・公開範囲)に従う。確定した記録だけ。
 //   反省           policy.canRead に従う。
 //   練習日          見える中身が 1 つでもあるか、組織の部員、または組織なしの器の持ち主。
@@ -113,7 +113,6 @@ export function canReadSession(subject, part) {
 // dayComments は、その練習日に付けた「練習日のコメント」(targetType 'day')を読み書きできるか。
 //   組織の練習日は、その組織の部員だけ(公開の記録があって練習日が見えるだけの外の人には、チーム内の話は見せない)。
 //   個人の練習日は持ち主だけ。記録・動画のコメントは、ここでなく記録・動画そのものの読める範囲に従う。
-//   共有リンクで読める人(Task 4)を足すのもここ。
 export function readableInDay(subject, { day = null, sessions = [], reflections = [], videos = [] }) {
   const seenSessions = sessions.filter((p) => canReadSession(subject, p));
   const seenReflections = reflections.filter((p) => canRead(subject, p.target));
@@ -129,6 +128,54 @@ export function readableInDay(subject, { day = null, sessions = [], reflections 
     reflections: seenReflections.map((p) => p.row),
     videos: videos.filter((v) => canReadVideo(subject, v)),
     dayComments: isUser(subject) && (member || ownDay), // ログインアカウントだけ(共有ログインはコメントを使えない)
+  };
+}
+
+// ---- 共有リンクで読める人(練習日の共有。016 の practice_shares) ----
+// 共有された練習(/api/shared-practice。routes/shares.js)専用の、readableInDay とは別の規則。リンクを開いた人は、通常の練習日 API・
+// コメント・通報・記録 API では何も読めるようにならない(それらは readableInDay のまま)。共有では、決められた中身だけを見せる。
+//   share   = { id, practiceDayId, createdByUserId, scope: team|own, permission: view|comment, revokedAt }(sharesRepo の形)
+//   creator = { active: 退会していない, isMember: 練習日の組織の部員, isAdmin: 練習日の組織の管理者 }(呼び出し側が名簿で調べる)
+
+const PLAYABLE_VIDEO = ['ready', 'archiving', 'archived']; // 再生できる動画(レースに共有した動画と同じ)
+
+// 練習日 day の共有リンクを subject が作るときの scope。作れなければ null。
+//   組織の練習日: その組織の部員だけ。管理者は team、ほかの部員は own。個人の練習日: 持ち主だけ(own)。
+export function shareScopeFor(subject, day, { isOrgAdmin = false } = {}) {
+  if (!day || !isUser(subject)) return null;
+  if (day.org_id == null) return day.owner_user_id === subject.userId ? 'own' : null;
+  if (!isMemberOfOrg(subject, day.org_id)) return null;
+  return isOrgAdmin ? 'team' : 'own';
+}
+
+// そのリンクが今も効くか(作った人が、リンクの約束を今も守れるか)。停止(revokedAt)は見ない(停止しても、もう開いた人は読み続ける。新しく開けるかは呼び出し側が revokedAt を見る)。
+//   作った人が退会・退部したら、開いた人にも読めない。team は、作った人が今も管理者のときだけ。個人の練習日は持ち主が作った own だけ。
+export function shareUsable(share, day, creator) {
+  if (!share || !day || !creator?.active) return false;
+  if (day.org_id == null) return share.scope === 'own' && day.owner_user_id === share.createdByUserId;
+  if (!creator.isMember) return false;
+  if (share.scope === 'own') return true;
+  return share.scope === 'team' && !!creator.isAdmin;
+}
+
+// 共有リンクで subject が読める中身。読めなければ null。parts は practiceAccess.partsOfDay の形(読める・読めないの絞り込み前)。
+//   grant   subject がこのリンクを開いて許可を持っているか。
+//   team    org・public の確定した記録と、その日の再生できる動画すべて(private の記録は出さない)。
+//   own     作った人が持ち主の確定した記録(private も。自分の日を共有するので)と、作った人が上げた動画だけ。
+// 戻り値 { day, scope, permission, sessions: [行], videos: [行], canComment }。練習日のコメントは、開いた人に読める(書けるかは canComment)。反省は出さない。
+export function readableViaShare(subject, share, parts, { grant = false, creator = null } = {}) {
+  if (!isUser(subject) || !grant || !share || !parts?.day || parts.day.id !== share.practiceDayId) return null;
+  if (!shareUsable(share, parts.day, creator)) return null;
+  const finalized = (parts.sessions ?? []).map((p) => p.row).filter((r) => r.status === 'finalized');
+  const playable = (parts.videos ?? []).filter((v) => PLAYABLE_VIDEO.includes(v.status));
+  const team = share.scope === 'team';
+  return {
+    day: parts.day,
+    scope: share.scope,
+    permission: share.permission,
+    sessions: team ? finalized.filter((r) => r.visibility === 'org' || r.visibility === 'public') : finalized.filter((r) => r.owner_user_id === share.createdByUserId),
+    videos: team ? playable : playable.filter((v) => v.uploaderUserId === share.createdByUserId),
+    canComment: share.permission === 'comment',
   };
 }
 

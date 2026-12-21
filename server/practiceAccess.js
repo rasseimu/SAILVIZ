@@ -4,6 +4,7 @@
 // 読めるかの規則そのものは domain/comments.js の 1 か所(共有リンクで読める人もそこへ足す)。ここは集めるだけ。
 // 練習日の動画は、練習日の組織 × 日付(videos.org_id・practice_date)のもの。個人の練習日には動画は属さない。
 // videos が無いサーバ(テスト)では、動画は常に空。
+// partsOfDay(絞り込み前の中身)は、共有リンクで読める人の規則(readableViaShare。routes/shares.js)が使う。
 import { sessionTarget } from './routes/sessions.js';
 import { readableInDay, canReadVideo } from './domain/comments.js';
 
@@ -60,5 +61,5 @@ export function createPracticeAccess({ app, sessions, videos = null }) {
     return null;
   };
 
-  return { day, session, video, target };
+  return { day, session, video, target, partsOfDay };
 }

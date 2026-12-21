@@ -460,6 +460,8 @@ export function createDbRepo({ db, dataDir }) {
           detachSessionFromRaces(db, sid); // 消す記録から出していたレースの結果(016)
         }
         db.prepare("DELETE FROM comments WHERE target_type = 'day' AND target_id = ?").run(pd.id); // 消す練習日へのコメント(016)
+        db.prepare('DELETE FROM practice_share_grants WHERE share_id IN (SELECT id FROM practice_shares WHERE practice_day_id = ?)').run(pd.id); // 消す練習日の共有リンクと、開いた人の許可(016)
+        db.prepare('DELETE FROM practice_shares WHERE practice_day_id = ?').run(pd.id);
         db.prepare('DELETE FROM rec_sessions WHERE practice_day_id = ?').run(pd.id);
         db.prepare('DELETE FROM reflections WHERE practice_day_id = ?').run(pd.id);
         db.prepare('DELETE FROM practice_days WHERE id = ?').run(pd.id);

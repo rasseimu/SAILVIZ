@@ -29,6 +29,8 @@ function deletePd(db, pdId) {
     db.prepare("DELETE FROM comments WHERE target_type = 'session' AND target_id = ?").run(sid); // 消す記録へのコメント(016)
   }
   db.prepare("DELETE FROM comments WHERE target_type = 'day' AND target_id = ?").run(pdId); // 消す練習日へのコメント(016)
+  db.prepare('DELETE FROM practice_share_grants WHERE share_id IN (SELECT id FROM practice_shares WHERE practice_day_id = ?)').run(pdId); // 消す練習日の共有リンクと、開いた人の許可(016)
+  db.prepare('DELETE FROM practice_shares WHERE practice_day_id = ?').run(pdId);
   db.prepare('DELETE FROM rec_sessions WHERE practice_day_id = ?').run(pdId);
   db.prepare('DELETE FROM reflections WHERE practice_day_id = ?').run(pdId);
   db.prepare('DELETE FROM practice_days WHERE id = ?').run(pdId);
