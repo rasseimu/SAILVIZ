@@ -5,6 +5,7 @@
 //   動画: practiceAccess.js の読める規則、または、その動画を共有したレースのうち主体が読めるものがある(レースの動画は、レースを読める人なら誰でも見られる)
 //   コメント: その対象(practiceAccess.js)を読めること
 //   レース: 全体公開はログインした全員、組織限定はその組織の部員(domain/race.js の canReadRace。レース API と同じ規則)
+//   (この規則はブロック routes/blocks.js と共有する。server/targetAccess.js)
 // 回数の制限: 通報する人ごとに 1 時間 10 件まで(受け付けた通報を数える。重複も)。超えたら 429 rate_limited と retry-after で、保存しない。
 // 運営への通知: 送り先 reportMailTo(環境変数 REPORT_MAIL_TO)があるときだけ、既存の mailer(kind 'report')で送る。
 // 同じ人が同じ対象をもう一度通報したときは、保存はするがメールは送らない。
@@ -14,7 +15,7 @@
 import { send } from './http.js';
 import { err, readJson } from './jsonApi.js';
 import { validateReport } from '../domain/comments.js';
-import { canReadRace } from '../domain/race.js';
+import { createTargetReadable } from '../targetAccess.js';
 import { createRateLimiter } from '../domain/rateLimit.js';
 
 const KIND_LABEL = { race: 'レース', video: '動画', comment: 'コメント' };
@@ -23,13 +24,8 @@ const LIMIT = { max: 10, windowMs: 60 * 60_000 }; // 通報する人ごと(メ�
 export function createReportsRoute({ comments, access, accounts, races = null, mailer = null, reportMailTo = null, now = () => Date.now(), log = console.error }) {
   const limiter = createRateLimiter(LIMIT);
 
-  // 通報の対象を主体が読めるか。
-  const readable = (subject, { targetType, targetId }) => {
-    if (targetType === 'race') return !!races && canReadRace(subject, races.get(targetId));
-    if (targetType === 'video') return !!access.video(subject, targetId) || (!!races && races.racesOfVideo(targetId).some((r) => canReadRace(subject, r)));
-    const c = comments.get(targetId);
-    return !!c && !!access.target(subject, c.targetType, c.targetId);
-  };
+  // 通報の対象を主体が読めるか(ブロックを作れる対象と同じ規則。server/targetAccess.js)。
+  const readable = createTargetReadable({ comments, access, races });
 
   async function notify({ id, targetType, targetId }) {
     if (!reportMailTo || !mailer) return;

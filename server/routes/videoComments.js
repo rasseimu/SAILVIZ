@@ -9,6 +9,7 @@
 // コメントを読めるのはその練習の組織のメンバーだけ。練習は読めるが組織の外の主体には空の一覧を返す。
 // ③(勉強動画)の一覧・作成は routes/studyComments.js。PATCH / DELETE はここを共用し、scope 'study' の行は
 // 表示中の組織のメンバーだけが読める(canReadVideoComment)。他組織・表示中でない組織の行は 404。
+// ブロック(017)した人が書いたコメントは、GET の一覧から外す(自分がブロックした人の分だけ。ctx.getBlocked)。
 // ファイル版(repo か store.getProjectAccess が無い)はパスが一致した時点で 503。エラーは { error: { code, message } }。
 import { send } from './http.js';
 import { err, readJson } from './jsonApi.js';
@@ -16,6 +17,7 @@ import { isValidProjectId } from '../storage.js';
 import { displayNameFor } from '../domain/displayName.js';
 import { orgMemberEntries } from '../orgMembers.js';
 import { canSeeProject } from '../domain/compatAccess.js';
+import { blockedOf } from '../blocking.js';
 import {
   practiceVideoKey, practiceVideoTOf, studyVideoSizeOf, validateNewPracticeComment, validateCommentText,
   canReadPracticeComments, canWritePracticeComment, canReadVideoComment, canEditVideoComment, canDeleteVideoComment,
@@ -89,8 +91,9 @@ export function createVideoCommentsRoute({ repo, accounts, store, now = () => Da
       if (!canReadPracticeComments(subject, access)) { send(res, 200, { comments: [], canWrite: false }); return true; }
       const nameOf = nameResolver(access.orgId);
       const isOrgAdmin = isAdminOf(subject, access.orgId);
+      const blocked = blockedOf(ctx);
       const comments = repo.listByPracticeDay(id)
-        .filter((c) => c.orgId === access.orgId)
+        .filter((c) => c.orgId === access.orgId && !blocked.has(c.authorUserId))
         .map((c) => toApi(c, subject, nameOf, isOrgAdmin));
       send(res, 200, { comments, canWrite: canWritePracticeComment(subject, access) });
       return true;

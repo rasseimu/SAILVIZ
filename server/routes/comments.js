@@ -9,12 +9,14 @@
 // 対象を読めるか(練習日・記録・動画)は practiceAccess.js(domain/comments.js の readableInDay)。読めない対象は無い対象と同じ 404。
 // 練習日のコメントは、組織の練習日ならその組織の部員、個人の練習日なら持ち主だけ(公開の記録があって練習日が見えるだけの人には、読み書きも件数も出さない)。
 // コメントの組織(org_id)は対象の組織(個人の練習日は null)。PATCH・DELETE は、対象が読めなくなった人には 404。
+// ブロック(017)した人が書いたコメントと、ブロックした人がアップロードした動画へのコメントは、一覧(GET)から外す(自分がブロックした人の分だけ。ctx.getBlocked)。
 // 名前は動画の瞬間コメントと同じ createCommentPresenter。ただし旧名簿の名前は、その組織の部員にだけ見せる(外の人には表示名)。
 // 未ログインは 401、本文を待つ間に退会していたら 401。エラーは { error: { code, message } }。
 import { send } from './http.js';
 import { err, readJson } from './jsonApi.js';
 import { createCommentPresenter } from './videoComments.js';
 import { isMemberOfOrg } from '../domain/policy.js';
+import { blockedOf } from '../blocking.js';
 import {
   validateCommentCreate, validateCommentPatch, canEditComment, canDeleteComment,
 } from '../domain/comments.js';
@@ -85,7 +87,11 @@ export function createCommentsRoute({ comments, access, accounts, now = () => Da
       const v = access.day(subject, dayId);
       if (!v) return notFound('練習日');
       // 練習日のコメントは組織の部員(個人の練習日は持ち主)だけ。ほかの人には、読める記録・動画のコメントだけを返す。
-      const rows = comments.listByTargets({ day: v.dayComments ? [v.day.id] : [], session: v.sessions.map((s) => s.id), video: v.videos.map((x) => x.id) });
+      // ブロックした人のコメントと、その人の動画(一覧から外れる)へのコメントは出さない。
+      const blocked = blockedOf(ctx);
+      const rows = comments.listByTargets({
+        day: v.dayComments ? [v.day.id] : [], session: v.sessions.map((s) => s.id), video: v.videos.filter((x) => !blocked.has(x.uploaderUserId)).map((x) => x.id),
+      }).filter((c) => !blocked.has(c.authorUserId));
       const toJson = jsonOf(subject);
       send(res, 200, { comments: rows.map(toJson) });
       return true;
