@@ -3,9 +3,15 @@
 // 検証の戻り値は { ok:true, value } または { ok:false, message }(domain/comments.js と同じ形)。
 //  - POST /api/blocks の targetType・targetId(ブロックは、見ているコンテンツから作る。相手の userId は受け取らない)
 // 対象を読めるか・作成者が誰かは、呼び出し側(routes/blocks.js。読める規則は server/targetAccess.js で通報と共有)。
+// 作成者の名前を、その対象の API が出さないとき(全体公開のレース、組織の部員でなくレースの共有でしか読めない動画)は、
+// ブロックの応答・一覧にも名前を出さず、上の言葉を出す。
 
 export const BLOCK_TARGET_TYPES = ['race', 'video', 'comment'];
 export const BLOCK_TARGET_ID_MAX = 200;
+
+// 名前を出さない対象から作ったブロックの、名前の代わりの言葉(user_blocks.label。routes/blocks.js が使う)。
+export const RACE_CREATOR_LABEL = 'レースの作成者';
+export const VIDEO_UPLOADER_LABEL = '動画の投稿者';
 
 const bad = (message) => ({ ok: false, message });
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);

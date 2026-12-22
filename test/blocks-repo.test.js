@@ -23,7 +23,7 @@ test('add: 新しい行は { id, created: true }。同じ組は何も足さず {
   assert.deepEqual(Object.keys(r).sort(), ['created', 'id']);
   assert.equal(r.created, true);
   assert.match(r.id, /^bl_[0-9a-f]{24}$/);
-  assert.deepEqual({ ...db.prepare('SELECT * FROM user_blocks WHERE id = ?').get(r.id) }, { id: r.id, blocker_user_id: 'u1', blocked_user_id: 'u2', created_at: 100 });
+  assert.deepEqual({ ...db.prepare('SELECT * FROM user_blocks WHERE id = ?').get(r.id) }, { id: r.id, blocker_user_id: 'u1', blocked_user_id: 'u2', created_at: 100, label: null });
   assert.deepEqual(blocks.add('u1', 'u2', 200), { id: r.id, created: false });
   assert.equal(count(db), 1);
   assert.equal(db.prepare('SELECT created_at FROM user_blocks').get().created_at, 100, '作った時刻は変えない');
@@ -42,14 +42,14 @@ test('add: 自分自身は入れない', { skip }, async () => {
   db.close();
 });
 
-test('list: 自分のブロックだけ、新しい順(同じ時刻は後に入れたほうが先)。{ id, blockedUserId, createdAt }', { skip }, async () => {
+test('list: 自分のブロックだけ、新しい順(同じ時刻は後に入れたほうが先)。{ id, blockedUserId, createdAt, label }', { skip }, async () => {
   const { db, blocks } = await repoOf();
   const a = blocks.add('u1', 'u2', 100); const b = blocks.add('u1', 'u3', 200); const c = blocks.add('u1', 'u4', 200);
   blocks.add('u9', 'u2', 999);
   assert.deepEqual(blocks.list('u1'), [
-    { id: c.id, blockedUserId: 'u4', createdAt: 200 },
-    { id: b.id, blockedUserId: 'u3', createdAt: 200 },
-    { id: a.id, blockedUserId: 'u2', createdAt: 100 },
+    { id: c.id, blockedUserId: 'u4', createdAt: 200, label: null },
+    { id: b.id, blockedUserId: 'u3', createdAt: 200, label: null },
+    { id: a.id, blockedUserId: 'u2', createdAt: 100, label: null },
   ]);
   assert.deepEqual(blocks.list('nobody'), []);
   db.close();
@@ -91,5 +91,23 @@ test('eraseUser: その人がブロックした行とされた行を消し、ほ
   assert.deepEqual(db.prepare('SELECT blocker_user_id AS a, blocked_user_id AS b FROM user_blocks ORDER BY created_at').all().map((r) => [r.a, r.b]), [['u2', 'u3'], ['u3', 'u2']]);
   blocks.eraseUser('nobody');
   assert.equal(count(db), 2);
+  db.close();
+});
+
+test('label: 名前を出さないブロックの印。新しい行に付けられ、名前を出してよい対象から足し直すと外れる(逆はしない)', { skip }, async () => {
+  const { db, blocks } = await repoOf();
+  const hidden = blocks.add('u1', 'u2', 1, 'レースの作成者');
+  assert.deepEqual(blocks.list('u1'), [{ id: hidden.id, blockedUserId: 'u2', createdAt: 1, label: 'レースの作成者' }]);
+  // 同じ印で足し直しても、別の印で足し直しても、印は変わらない(名前を出してよい対象からでなければ外れない)
+  assert.deepEqual(blocks.add('u1', 'u2', 2, 'レースの作成者'), { id: hidden.id, created: false });
+  assert.deepEqual(blocks.add('u1', 'u2', 3, '動画の投稿者'), { id: hidden.id, created: false });
+  assert.equal(blocks.list('u1')[0].label, 'レースの作成者');
+  // 名前を出してよい対象(印なし)から足し直すと、印が外れる。時刻・id は変わらない
+  assert.deepEqual(blocks.add('u1', 'u2', 4), { id: hidden.id, created: false });
+  assert.deepEqual(blocks.list('u1'), [{ id: hidden.id, blockedUserId: 'u2', createdAt: 1, label: null }]);
+  // 一度名前が出たブロックは、印つきで足し直しても印を付け直さない
+  assert.deepEqual(blocks.add('u1', 'u2', 5, 'レースの作成者'), { id: hidden.id, created: false });
+  assert.equal(blocks.list('u1')[0].label, null);
+  assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM user_blocks').get().n), 1);
   db.close();
 });

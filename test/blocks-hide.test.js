@@ -130,7 +130,8 @@ test('ブロックした人(me)の応答から、bad のコメント・動画・
     const bad = users.bad;
     // me が bad をブロックする(bad の全体公開のレースを見て)
     const made = await s.json(await s.api('POST', '/api/blocks', users.me, { targetType: 'race', targetId: r.bad }), 201);
-    assert.equal(made.block.displayName, bad.user.name);
+    assert.equal(made.block.displayName, 'レースの作成者'); // 全体公開のレースから作ったので、アカウント名は出さない
+    assert.ok(!JSON.stringify(made).includes(bad.user.name));
     const after = await s.readAll();
     const B = before.me; const A = after.me;
     const same = (url) => assert.deepEqual(A[url], B[url], `変わらないはずの応答が変わった: ${url}`);

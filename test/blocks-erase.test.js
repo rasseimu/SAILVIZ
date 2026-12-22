@@ -35,7 +35,7 @@ test('退会: その人がブロックした行・された行が消え、ほか
     assert.deepEqual(rows(), [[C, A], [C, D], [D, C]]);
     await leave(a); // a がされた行(c→a)
     assert.deepEqual(rows(), [[C, D], [D, C]]);
-    assert.deepEqual((await (await h.call('GET', '/api/blocks', c.tok)).json()).blocks.map((x) => x.displayName), [d.user.name]);
+    assert.deepEqual((await (await h.call('GET', '/api/blocks', c.tok)).json()).blocks.map((x) => x.displayName), ['レースの作成者']); // 全体公開のレースから作ったので、名前は出ない
     assert.deepEqual([...h.blocks.blockedBy(C)], [D]);
     await leave(c);
     assert.deepEqual(rows(), []);

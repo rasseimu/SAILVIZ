@@ -36,6 +36,7 @@ test('017 は user_blocks だけを足す(列・型・NOT NULL・主キーは br
     { name: 'blocker_user_id', type: 'TEXT', notnull: 1, pk: 0, dflt: null },
     { name: 'blocked_user_id', type: 'TEXT', notnull: 1, pk: 0, dflt: null },
     { name: 'created_at', type: 'INTEGER', notnull: 1, pk: 0, dflt: null },
+    { name: 'label', type: 'TEXT', notnull: 0, pk: 0, dflt: null }, // NULL = 相手のアカウント名を出す。入っていれば、その言葉を相手の名前の代わりに出す
   ]);
   assert.equal(db.prepare('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1').get().version, 17);
   db.close();

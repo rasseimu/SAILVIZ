@@ -46,9 +46,12 @@ async function scene() {
   return { a, b, c, org };
 }
 
-test('POST /api/blocks: レースの作者をブロックして 201。応答は { block: { id, displayName, createdAt } } だけで、userId・メールを出さない', { skip }, async () => {
-  const { a, b } = await scene();
-  const race = mkRace({ created_by_user_id: b.user.id });
+const RACE_LABEL = 'レースの作成者';
+const VIDEO_LABEL = '動画の投稿者';
+
+test('POST /api/blocks: レース(組織限定)の作者をブロックして 201。応答は { block: { id, displayName, createdAt } } だけで、userId・メールを出さない', { skip }, async () => {
+  const { a, b, org } = await scene();
+  const race = mkRace({ visibility: 'org', org_id: org.id, created_by_user_id: b.user.id });
   state.now = clock + 5;
   const body = await json(await block(a, 'race', race), 201);
   assert.deepEqual(Object.keys(body), ['block']);
@@ -61,16 +64,68 @@ test('POST /api/blocks: レースの作者をブロックして 201。応答は 
   assert.deepEqual(rows().filter((r) => r.blocker_user_id === a.user.id).map((r) => [r.blocked_user_id, r.created_at]), [[b.user.id, clock + 5]]);
 });
 
-test('POST /api/blocks: 同じ人をもう一度(別の対象でも)ブロックしたら 200 で同じ形・同じ id。行は 1 件のまま', { skip }, async () => {
+test('POST /api/blocks: 同じ人をもう一度(別の対象でも)ブロックしたら 200 で同じ id。行は 1 件のまま', { skip }, async () => {
   const { a, b, org } = await scene();
-  const race = mkRace({ created_by_user_id: b.user.id });
+  const race = mkRace({ visibility: 'org', org_id: org.id, created_by_user_id: b.user.id });
   const video = mkVideo(org, b.user.id);
   const first = await json(await block(a, 'race', race), 201);
   const again = await json(await block(a, 'race', race), 200);
   const viaVideo = await json(await block(a, 'video', video.id, orgH(org)), 200);
   assert.deepEqual(again, first);
   assert.deepEqual(viaVideo, first);
+  assert.equal(first.block.displayName, b.user.name);
   assert.equal(rows().filter((r) => r.blocker_user_id === a.user.id).length, 1);
+});
+
+test('名前: 全体公開のレースから作ったブロックは、作った人のアカウント名を出さない(201・同じ対象の 200・一覧のどれも)。レースの API が作成者の名前を出さないのと同じ', { skip }, async () => {
+  const { a, b } = await scene();
+  const pub = mkRace({ visibility: 'public', created_by_user_id: b.user.id });
+  const first = await json(await block(a, 'race', pub), 201);
+  assert.deepEqual(Object.keys(first.block).sort(), ['createdAt', 'displayName', 'id']);
+  assert.equal(first.block.displayName, RACE_LABEL);
+  const again = await json(await block(a, 'race', pub), 200);
+  assert.deepEqual(again, first);
+  const list = await json(await api('GET', '/api/blocks', a), 200);
+  assert.deepEqual(list, { blocks: [first.block] });
+  for (const body of [first, again, list]) {
+    assert.ok(!JSON.stringify(body).includes(b.user.name), 'アカウント名が出ている');
+    assertNoLeak(body, [a, b]);
+  }
+  // 保存した名前の代わりの印も、DB の行以外には出ない(行は blocker・blocked・時刻と印だけ)
+  assert.equal(rows().filter((r) => r.blocker_user_id === a.user.id).length, 1);
+});
+
+test('名前: 公開のレースで作った(名前を出さない)ブロックも、名前を出してよい対象(コメント・組織の動画・組織限定のレース)から作り直せば、一覧に名前が出る。逆に公開のレースを足しても、その応答は名前を出さない', { skip }, async () => {
+  const { a, b, org } = await scene();
+  const pub = mkRace({ visibility: 'public', created_by_user_id: b.user.id });
+  const fin = await h.recordFull(b, { visibility: 'org' }, orgH(org));
+  const cm = await dayComment(b, org, fin.fin.attachedTo.id);
+  const first = await json(await block(a, 'race', pub), 201);
+  assert.equal(first.block.displayName, RACE_LABEL);
+  // 名前を出してよい対象(コメント)から。同じ id の 200 で、名前が出て、一覧もそうなる
+  const viaComment = await json(await block(a, 'comment', cm, orgH(org)), 200);
+  assert.equal(viaComment.block.id, first.block.id);
+  assert.equal(viaComment.block.displayName, b.user.name);
+  assert.deepEqual((await json(await api('GET', '/api/blocks', a), 200)).blocks.map((x) => x.displayName), [b.user.name]);
+  // もう一度、公開のレースから。この応答は名前を出さない(その人が公開レースの作成者だと名前で教えない)
+  const again = await json(await block(a, 'race', pub), 200);
+  assert.equal(again.block.id, first.block.id);
+  assert.equal(again.block.displayName, RACE_LABEL);
+  assert.ok(!JSON.stringify(again).includes(b.user.name));
+  assert.equal(rows().filter((r) => r.blocker_user_id === a.user.id).length, 1);
+});
+
+test('名前: 組織の部員でなく、公開のレースに共有された動画としてしか読めない動画のブロックも、投稿者の名前を出さない。組織の部員が読める動画は名前を出す', { skip }, async () => {
+  const { a, b, c, org } = await scene();
+  const video = mkVideo(org, b.user.id);
+  const pub = mkRace({ visibility: 'public', created_by_user_id: a.user.id });
+  h.races.shareVideo({ raceId: pub, videoId: video.id, userId: b.user.id, now: 1 });
+  const viaRace = await json(await block(c, 'video', video.id), 201); // c は組織の外。レースの共有でだけ読める
+  assert.equal(viaRace.block.displayName, VIDEO_LABEL);
+  assert.ok(!JSON.stringify(viaRace).includes(b.user.name));
+  assert.deepEqual((await json(await api('GET', '/api/blocks', c), 200)).blocks.map((x) => x.displayName), [VIDEO_LABEL]);
+  const viaOrg = await json(await block(a, 'video', video.id, orgH(org)), 201); // a は部員。組織の動画として読める
+  assert.equal(viaOrg.block.displayName, b.user.name);
 });
 
 test('作成者の割り出し: レース = 作った人、動画 = アップロードした人、コメント = 書いた人(旧動画コメントの id も comment で受ける)', { skip }, async () => {
@@ -81,8 +136,8 @@ test('作成者の割り出し: レース = 作った人、動画 = アップロ
   h.accounts.linkMember({ orgId: org.id, userId: z.user.id, rosterId: null, now: clock });
   const fin = await h.recordFull(b, { visibility: 'org' }, orgH(org));
   const dayId = fin.fin.attachedTo.id;
-  // レース: x が作った
-  const race = mkRace({ created_by_user_id: x.user.id });
+  // レース: x が作った(組織限定。名前を出してよい)
+  const race = mkRace({ visibility: 'org', org_id: org.id, created_by_user_id: x.user.id });
   assert.equal((await json(await block(a, 'race', race), 201)).block.displayName, x.user.name);
   // 動画: y がアップロードした(組織の部員 a が読める)
   const video = mkVideo(org, y.user.id);
@@ -212,8 +267,10 @@ test('本文を待つ間に退会したら 401 で保存しない', { skip }, as
 
 test('GET /api/blocks: 自分のブロックだけ、新しい順。{ blocks: [{ id, displayName, createdAt }] } で、userId・メールを出さない', { skip }, async () => {
   const a = h.mkUser(); const x = h.mkUser(); const y = h.mkUser(); const z = h.mkUser(); const other = h.mkUser();
+  const org = h.mkOrg(a, x, y, z, other);
   assert.deepEqual(await json(await api('GET', '/api/blocks', a), 200), { blocks: [] });
-  const rx = mkRace({ created_by_user_id: x.user.id }); const ry = mkRace({ created_by_user_id: y.user.id }); const rz = mkRace({ created_by_user_id: z.user.id });
+  const orgRace = (u) => mkRace({ visibility: 'org', org_id: org.id, created_by_user_id: u.user.id }); // 組織限定のレース(作った人の名前を出してよい)
+  const rx = orgRace(x); const ry = orgRace(y); const rz = orgRace(z);
   state.now = clock + 10; const bx = (await json(await block(a, 'race', rx), 201)).block;
   state.now = clock + 20; const by = (await json(await block(a, 'race', ry), 201)).block;
   state.now = clock + 20; const bz = (await json(await block(a, 'race', rz), 201)).block; // 同じ時刻は後のほうが先
