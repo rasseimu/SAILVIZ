@@ -446,3 +446,12 @@ test('POST invite-link: 取ったリンクで登録すると組織に入れる',
   const j = await (await register(`link-join${++seq}@example.test`, { inviteCode: code })).json();
   assert.deepEqual(j.invite, { status: 'joined', orgId: org.id, orgName: 'テスト組織' });
 });
+
+test('POST invite-link: 管理者が発行した最新の無期限・無制限の招待をそのまま返す', { skip }, async () => {
+  const { admin, org } = mkOrg();
+  const member = mkUser();
+  accounts.linkMember({ orgId: org.id, userId: member.user.id, rosterId: null, now: clock });
+  const issued = await mkInvite(org, admin);
+  const j = await (await call('POST', `/api/orgs/${org.id}/invite-link`, member.tok)).json();
+  assert.equal(j.code, issued.code);
+});
