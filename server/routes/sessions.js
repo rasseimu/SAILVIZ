@@ -7,7 +7,8 @@
 //   PATCH  /api/sessions/:id                艇番・乗員・種別・公開範囲
 //   GET    /api/sessions?scope=mine|crew    素の配列(新しい順)
 //   GET    /api/sessions/:id/track | /csv   閲覧権限に従う
-//   DELETE /api/sessions/:id                所有者
+//   DELETE /api/sessions/:id                所有者(以前のデータから引き継いだ記録は除く)と、記録の組織(org_id)の管理者
+//                                           ほかの人の記録は、読めれば 403・読めなければ存在を明かさず 404
 // 読めないセッションは存在を明かさないため 404。エラーは { error: { code, message } }(§10.1)。
 // 処理したら true、対象外なら false。
 import { createHash } from 'node:crypto';
@@ -302,8 +303,15 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
 
       if (oneM && method === 'DELETE') {
         if (!needUser()) return true;
-        const s = ownSession(decodeURIComponent(oneM[1])); if (!s) return true;
-        if (s.created_by_user_id !== me.userId) { err(res, 403, 'forbidden', '以前のデータから引き継いだ記録は削除できません'); return true; }
+        const s = sessions.get(decodeURIComponent(oneM[1]));
+        // 記録の組織(rec_sessions.org_id)の管理者は、その組織の記録を(持ち主・公開範囲・safety を問わず)消せる。
+        const asAdmin = !!s && s.org_id != null && accounts.isOrgAdmin(s.org_id, me.userId);
+        if (!s || (s.owner_user_id !== me.userId && !asAdmin && !canRead(subject, target(s)))) {
+          err(res, 404, 'not_found', '記録が見つかりません'); return true; // 無い記録と、読めない他人の記録は同じ 404
+        }
+        if (s.owner_user_id !== me.userId && !asAdmin) { err(res, 403, 'forbidden', 'ほかの人の記録は削除できません'); return true; }
+        // 以前のデータから引き継いだ記録(作った人が本人でない)は、持ち主でも消せない。管理者は消せる。
+        if (!asAdmin && s.created_by_user_id !== me.userId) { err(res, 403, 'forbidden', '以前のデータから引き継いだ記録は削除できません'); return true; }
         const dateBefore = sessions.practiceDateOf(s.id);
         sessions.remove(s.id, now());
         retarget(s, [dateBefore]);
