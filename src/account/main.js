@@ -623,7 +623,7 @@ async function copyText(text, inputEl) {
 
 function invitesCard(orgId) {
   const card = h('section', { id: 'ac-invites-card', class: 'ac-card' }, h('h2', {}, '招待リンク'),
-    h('p', { class: 'ac-note' }, 'リンクを知っている人は、ログインして「参加」を押すとこの組織のメンバーになれます(メール確認済みの人のみ)。配る相手を選んでください。'));
+    h('p', { class: 'ac-note' }, 'リンクを知っている人は、ログインして「参加」を押すとこの組織のメンバーになれます(メール確認済みの人のみ)。メンバーもアプリの設定から、この組織の無期限・無制限のリンクをコピーして配れます。止めたいリンクは失効させてください。'));
   const list = h('div', { id: 'ac-invites-list' }, h('p', { class: 'ac-note' }, '読み込み中…'));
   const created = h('div', { id: 'ac-invite-created', hidden: true });
   const days = h('input', { id: 'ac-invite-days', type: 'text', inputmode: 'numeric', placeholder: '空なら無期限' });

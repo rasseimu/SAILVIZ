@@ -4,6 +4,7 @@
 // GET の応答は設計書 §10.3 どおり素の配列。PUT の本文は { roster:[...] }、応答は { linked, unlinked }。
 // 旧名簿の氏名との結び付きの状態(メンバー本人): GET /api/orgs/:orgId/legacy-claim → { available, linked }。
 //   結び付けは氏名(空白を除く)の一致で自動(server/legacyAutoLink.js)。旧データを取り込んだ組織(MIGRATION_ORG_ID)だけが対象。
+// 部員用の常設招待リンク: POST /api/orgs/:orgId/invite-link → { code, url }(部員なら誰でも。管理者用の招待 API は別)。
 import { send } from './http.js';
 import { resolveIdentity } from '../accountAuth.js';
 import { validateRosterRows } from '../domain/rosterInput.js';
@@ -122,6 +123,12 @@ export function createOrgsRoute({
       });
       send(res, 201, dto(inv));
     },
+    // 部員なら誰でも取れる常設リンク(期限・回数なし)。本文は読まない。
+    'POST invite-link': async (req, res, orgId) => {
+      const id = gate(req, res, orgId, 'member'); if (!id) return;
+      const inv = accounts.getOrCreateStandingInvite({ orgId, createdByUserId: id.user.id, now: now() });
+      send(res, 200, { code: inv.code, url: inviteUrl(inv.code) });
+    },
     'GET invites': async (req, res, orgId) => {
       if (!gate(req, res, orgId, 'admin')) return;
       send(res, 200, accounts.listActiveInvites(orgId, now()).map((i) => ({ ...dto(i), useCount: i.use_count })));
@@ -180,7 +187,7 @@ export function createOrgsRoute({
       await handleInviteRevoke(req, res, orgId, inviteId);
       return true;
     }
-    m = /^\/api\/orgs\/([^/]+)\/(roster|members|invites|legacy-claim)$/.exec(ctx.path);
+    m = /^\/api\/orgs\/([^/]+)\/(roster|members|invites|invite-link|legacy-claim)$/.exec(ctx.path);
     if (!m) return false;
     const h = handlers[`${ctx.method} ${m[2]}`] || inviteHandlers[`${ctx.method} ${m[2]}`];
     if (!h) return false;

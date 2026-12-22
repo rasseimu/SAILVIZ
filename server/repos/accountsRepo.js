@@ -352,6 +352,16 @@ export function createAccountsRepo({ db }) {
       ).run(id, orgId, code, nul(createdByUserId), nul(expiresAt), nul(maxUses), now);
       return this.getInvite(id);
     },
+    // 部員用の常設リンク: 期限も回数上限も無く失効していない最新の招待を使い回し、無ければ作る。
+    getOrCreateStandingInvite({ orgId, createdByUserId, now = Date.now() }) {
+      return withTx(() => {
+        const found = db.prepare(
+          `SELECT * FROM org_invites WHERE org_id = ? AND revoked_at IS NULL AND expires_at IS NULL AND max_uses IS NULL
+           ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+        ).get(orgId);
+        return found || this.createInvite({ orgId, createdByUserId, expiresAt: null, maxUses: null, now });
+      });
+    },
     getInvite(id) {
       return db.prepare('SELECT * FROM org_invites WHERE id = ?').get(id) || null;
     },
