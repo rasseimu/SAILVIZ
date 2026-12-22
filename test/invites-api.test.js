@@ -391,3 +391,58 @@ test('login: inviteCode があればログインと同時に参加。既参加�
   const plain = await (await call('POST', '/api/auth/login', null, { email, password: PW })).json();
   assert.equal('invite' in plain, false);
 });
+
+test('repo: getOrCreateStandingInvite は無制限の有効な招待を使い回し、無ければ作る', { skip }, () => {
+  const { admin, org } = mkOrg();
+  const a = accounts.getOrCreateStandingInvite({ orgId: org.id, createdByUserId: admin.user.id, now: clock });
+  const b = accounts.getOrCreateStandingInvite({ orgId: org.id, createdByUserId: admin.user.id, now: clock });
+  assert.equal(a.id, b.id);
+  assert.equal(a.expires_at, null);
+  assert.equal(a.max_uses, null);
+  accounts.revokeInvite(org.id, a.id, clock);
+  const c = accounts.getOrCreateStandingInvite({ orgId: org.id, createdByUserId: admin.user.id, now: clock });
+  assert.notEqual(c.id, a.id);
+});
+
+test('repo: 期限付き・回数付きの招待は常設として使い回さない', { skip }, async () => {
+  const { admin, org } = mkOrg();
+  const limited = await mkInvite(org, admin, { expiresInDays: 7 });
+  const capped = await mkInvite(org, admin, { maxUses: 5 });
+  const s = accounts.getOrCreateStandingInvite({ orgId: org.id, createdByUserId: admin.user.id, now: clock });
+  assert.notEqual(s.code, limited.code);
+  assert.notEqual(s.code, capped.code);
+  assert.equal(s.expires_at, null);
+  assert.equal(s.max_uses, null);
+});
+
+test('POST invite-link: 未認証 401・非メンバー 403・未知の組織 404', { skip }, async () => {
+  const { org } = mkOrg();
+  const outsider = mkUser();
+  assert.equal((await call('POST', `/api/orgs/${org.id}/invite-link`)).status, 401);
+  assert.equal((await call('POST', `/api/orgs/${org.id}/invite-link`, outsider.tok)).status, 403);
+  assert.equal((await call('POST', '/api/orgs/o_nope/invite-link', outsider.tok)).status, 404);
+});
+
+test('POST invite-link: 一般メンバーも取れ、全員が同じ {code,url}。作成者は最初に呼んだ部員', { skip }, async () => {
+  const { admin, org } = mkOrg();
+  const member = mkUser();
+  accounts.linkMember({ orgId: org.id, userId: member.user.id, rosterId: null, now: clock });
+  const r1 = await call('POST', `/api/orgs/${org.id}/invite-link`, member.tok);
+  const r2 = await call('POST', `/api/orgs/${org.id}/invite-link`, admin.tok);
+  assert.equal(r1.status, 200);
+  const j1 = await r1.json(); const j2 = await r2.json();
+  assert.deepEqual(Object.keys(j1).sort(), ['code', 'url']);
+  assert.equal(j1.code, j2.code);
+  assert.equal(j1.url, `https://example.test/?invite=${encodeURIComponent(j1.code)}`);
+  assert.equal(accounts.listActiveInvites(org.id, clock).length, 1);
+  assert.equal(accounts.getInviteByCode(j1.code).created_by_user_id, member.user.id);
+});
+
+test('POST invite-link: 取ったリンクで登録すると組織に入れる', { skip }, async () => {
+  const { org } = mkOrg();
+  const member = mkUser();
+  accounts.linkMember({ orgId: org.id, userId: member.user.id, rosterId: null, now: clock });
+  const { code } = await (await call('POST', `/api/orgs/${org.id}/invite-link`, member.tok)).json();
+  const j = await (await register(`link-join${++seq}@example.test`, { inviteCode: code })).json();
+  assert.deepEqual(j.invite, { status: 'joined', orgId: org.id, orgName: 'テスト組織' });
+});
