@@ -5,6 +5,9 @@
 // 旧名簿の氏名との結び付きの状態(メンバー本人): GET /api/orgs/:orgId/legacy-claim → { available, linked }。
 //   結び付けは氏名(空白を除く)の一致で自動(server/legacyAutoLink.js)。旧データを取り込んだ組織(MIGRATION_ORG_ID)だけが対象。
 // 部員用の常設招待リンク: POST /api/orgs/:orgId/invite-link → { code, url }(部員なら誰でも。管理者用の招待 API は別)。
+// 部員の除籍(管理者だけ): DELETE /api/orgs/:orgId/members/:userId → 204。org_members の行(名簿との結び付きも)だけを消す。
+//   アカウント・記録・コメント・動画は消さない。自分自身・ほかの管理者は 422 invalid_input、組織の部員でない userId は 404。
+//   外された人は招待リンクでまた入れる(退会のときと同じ unlinkMember)。
 import { send } from './http.js';
 import { resolveIdentity } from '../accountAuth.js';
 import { validateRosterRows } from '../domain/rosterInput.js';
@@ -143,6 +146,17 @@ export function createOrgsRoute({
     send(res, 200, { ok: true });
   }
 
+  // 部員の除籍。外すのは組織から(org_members の行だけ)。自分自身(退会は別の操作)と管理者は外せない。
+  async function handleMemberRemove(req, res, orgId, userId) {
+    const id = gate(req, res, orgId, 'admin'); if (!id) return;
+    if (userId === id.user.id) return err(res, 422, 'invalid_input', '自分自身は除籍できません');
+    if (!accounts.isMember(orgId, userId)) return err(res, 404, 'not_found', '部員が見つかりません');
+    if (accounts.isOrgAdmin(orgId, userId)) return err(res, 422, 'invalid_input', '管理者は除籍できません');
+    accounts.unlinkMember(orgId, userId);
+    res.writeHead(204, { 'cache-control': 'no-store' });
+    res.end();
+  }
+
   async function handleInvitePreview(req, res, code) {
     if (!loggedInUser(req, res)) return;
     const inv = accounts.getInviteByCode(code);
@@ -185,6 +199,15 @@ export function createOrgsRoute({
       const orgId = dec(m[1]); const inviteId = dec(m[2]);
       if (orgId === null || inviteId === null) { err(res, 404, 'not_found', '組織が見つかりません'); return true; }
       await handleInviteRevoke(req, res, orgId, inviteId);
+      return true;
+    }
+    m = /^\/api\/orgs\/([^/]+)\/members\/([^/]+)$/.exec(ctx.path);
+    if (m) {
+      if (ctx.method !== 'DELETE') return false;
+      const orgId = dec(m[1]); const userId = dec(m[2]);
+      if (orgId === null) { err(res, 404, 'not_found', '組織が見つかりません'); return true; }
+      // 壊れた % エスケープは、どの部員にも当たらない ID として扱う(組織の管理者かどうかの判定は先に行う)。
+      await handleMemberRemove(req, res, orgId, userId ?? '');
       return true;
     }
     m = /^\/api\/orgs\/([^/]+)\/(roster|members|invites|invite-link|legacy-claim)$/.exec(ctx.path);

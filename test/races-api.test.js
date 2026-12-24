@@ -335,6 +335,38 @@ test('DELETE /api/races/:id: 参加・位置の点・ペナルティ・共有し
   assert.equal(count('race_entries', 'race_id', keep.id), 1); // ほかのレースの参加は残る
 });
 
+test('DELETE /api/races/:id: 公開範囲が org でも public でも、作成者(部員)が 204 で消せる。作成者でも管理者でもない人は 403 で何も消えない', { skip }, async () => {
+  reset();
+  const a = mkU(); const m = mkU(); const s = mkU(); const out = mkU();
+  const org = h.mkOrg(a, m, s); // a が管理者、m と s は部員
+  const exists = (id) => Number(h.db.prepare('SELECT COUNT(*) AS n FROM races WHERE id = ?').get(id).n);
+  const cases = [
+    ['org', await mkRace(m, { visibility: 'org' }, orgH(org))],
+    ['public(組織つき)', await mkRace(m, { visibility: 'public' }, orgH(org))],
+    ['public(組織なし)', await mkRace(out, { visibility: 'public' })],
+  ];
+  assert.equal(h.db.prepare('SELECT org_id FROM races WHERE id = ?').get(cases[1][1].id).org_id, org.id);
+  assert.equal(h.db.prepare('SELECT org_id FROM races WHERE id = ?').get(cases[2][1].id).org_id, null);
+  for (const [label, race] of cases) {
+    const creator = label === 'public(組織なし)' ? out : m;
+    // 読めるが作成者でも管理者でもない人(部員の s・組織の外の out/s)は 403。作成者以外が組織つきの全体公開を読めるのも同じ
+    const others = label === 'public(組織なし)' ? [s, m] : (label === 'org' ? [s] : [s, out]);
+    for (const o of others) {
+      const r = await api('DELETE', `/api/races/${race.id}`, o);
+      assert.equal(r.status, 403, `${label} ${o.user.id}`);
+      assert.equal((await r.json()).error.code, 'forbidden');
+      assert.equal(exists(race.id), 1, label);
+    }
+    assert.equal((await api('DELETE', `/api/races/${race.id}`, creator)).status, 204, label);
+    assert.equal(exists(race.id), 0, label);
+    assert.equal((await api('GET', `/api/races/${race.id}`, creator)).status, 404, label);
+  }
+  // 組織の外の人は、org のレースを読めないので 404(存在を明かさない)
+  const hidden = await mkRace(m, { visibility: 'org' }, orgH(org));
+  assert.equal((await api('DELETE', `/api/races/${hidden.id}`, out)).status, 404);
+  assert.equal(exists(hidden.id), 1);
+});
+
 // ---- 参加 ----
 
 test('参加: 201 で自分の参加の形。再送は更新(同じ参加)。表示名は未設定=アカウント名、空=出さない', { skip }, async () => {
