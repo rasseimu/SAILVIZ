@@ -136,8 +136,9 @@ export function createRacesRepo({ db }) {
     // 一覧。読める範囲(全体公開 + orgIds の組織限定)に絞った [{ ...race, entryCount, joined }]。
     // 状態が all・joined のときは live → upcoming → ended の順(各 200 件まで)。live・upcoming は今に近い順、ended は新しい順。
     // joined は userId が参加しているレースだけ。q は名前・場所・クラスの部分一致。
+    // excludeCreatorIds(ブロックした人の userId)が作ったレースは出さない(件数の上限の前に外す)。作った人が無い(退会した)レースは出す。
     // ここでの絞り込みは候補を減らすだけ。読めるかの決定は呼び出し側が domain/race.js の canReadRace で行う。
-    list({ now, status = 'all', q = '', orgIds = [], userId = null }) {
+    list({ now, status = 'all', q = '', orgIds = [], userId = null, excludeCreatorIds = [] }) {
       const groups = status === 'live' || status === 'upcoming' || status === 'ended' ? [status] : ['live', 'upcoming', 'ended'];
       const out = [];
       for (const g of groups) {
@@ -150,6 +151,10 @@ export function createRacesRepo({ db }) {
           ? `(r.visibility = 'public' OR (r.visibility = 'org' AND r.org_id IN (${orgIds.map(() => '?').join(',')})))`
           : "r.visibility = 'public'");
         args.push(...orgIds);
+        if (excludeCreatorIds.length) {
+          where.push(`(r.created_by_user_id IS NULL OR r.created_by_user_id NOT IN (${excludeCreatorIds.map(() => '?').join(',')}))`);
+          args.push(...excludeCreatorIds);
+        }
         if (status === 'joined') { where.push('EXISTS (SELECT 1 FROM race_entries j WHERE j.race_id = r.id AND j.user_id = ?)'); args.push(userId); }
         const needle = String(q ?? '').trim();
         if (needle) {

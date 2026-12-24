@@ -7,13 +7,14 @@
 //     Web の艇(started_ms が null)だけ、その器の Web 版の切り取り範囲と軌跡の除外区間を反映する(speedRanking.rankingInput)。
 // :date は YYYY-MM-DD(違えば 422)。組織のメンバーでなければ 404。未ログインは 401。
 // sessions は canRead が通るものだけ。window は時刻だけなので公開範囲を見ない。
-// videos は uploading・failed を出さず、archiving は ready として返す。エラーは { error: { code, message } }。
+// videos は uploading・failed を出さず、archiving は ready として返す。ブロック(017)した人がアップロードした動画は出さない(ctx.getBlocked)。エラーは { error: { code, message } }。
 import { send } from './http.js';
 import { err } from './jsonApi.js';
 import { sessionTarget } from './sessions.js';
 import { rankDay, rankingInput } from '../domain/speedRanking.js';
 import { canRead, isMemberOfOrg } from '../domain/policy.js';
 import { canDeleteVideo } from '../domain/videoDelete.js';
+import { blockedOf } from '../blocking.js';
 
 const RE = /^\/api\/orgs\/([^/]+)\/practice\/([^/]+)\/(sessions|videos|window|ranking)$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -71,8 +72,9 @@ export function createOrgPracticeRoute({ sessions, videos }) {
       return true;
     }
     const admin = !!ctx.accounts?.isOrgAdmin?.(orgId, subject.userId);
+    const blocked = blockedOf(ctx);
     send(res, 200, videos.listByDay(orgId, date)
-      .filter((v) => v.status !== 'failed' && v.status !== 'uploading')
+      .filter((v) => v.status !== 'failed' && v.status !== 'uploading' && !blocked.has(v.uploaderUserId))
       .map((v) => ({
         id: v.id,
         originalName: v.originalName,

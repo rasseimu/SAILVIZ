@@ -20,11 +20,14 @@
 //   GET    /api/races/:id/videos/:videoId/stream | /media   再生(練習動画と同じ処理 createVideoStreamer)
 // 読めるのは domain/race.js の canReadRace(全体公開はログインした全員、組織限定はその組織の部員。読めないレースは無いレースと同じ 404)。
 // 編集・終了・削除・結果の手入力・ペナルティの追加と取り消しは、作成者か主催組織の管理者(ほかの人は 403)。
+// ブロック(017)した人が作ったレースは、一覧から外し、詳細と配下の API(参加・結果・航跡・動画など全部)を 404 にする(ctx.getBlocked)。
+// 共有した動画は、アップロードした人か共有した人がブロックした人なら、一覧・再生から外す。他人のレースの参加者の艇・結果は隠さない。
 // 応答に出す人の情報は、艇番・表示名・自分かどうか(isMe)だけ。乗員(crew)・ほかの人の userId・メールは出さない。
 // 記録の公開範囲(rec_sessions.visibility)はレースに参加しても変えない。航跡は、参加に付けた記録のうち、レースの時間の中だけを返す。
 // 未ログイン・共有ログインは 401、本文を待つ間に退会していたら 401。エラーは { error: { code, message } }。
 import { send } from './http.js';
 import { err, readJson } from './jsonApi.js';
+import { blockedOf } from '../blocking.js';
 import {
   raceStatus, raceWindow, canReadRace, canManageRace, entryName, rankResults, thinPoints,
   validateRaceCreate, validateRacePatch, validateEntryCreate, validateEntryPatch, validateLivePoints,
@@ -108,15 +111,24 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
     return { results: rows, penalties: pens.map(penaltyJson) };
   };
 
-  // ---- 各ルート。ctx = { req, res, me(主体), race(読めたレース)、body, m(正規表現の一致) } ----
+  // 共有した動画 s(アップロードした人 v.uploaderUserId・共有した人 s.sharedByUserId)が、ブロックした人のものか。
+  const hiddenVideo = (blocked, v, s) => blocked.has(v.uploaderUserId) || blocked.has(s.sharedByUserId);
+  // レースに共有した動画の行(ブロックした人のものは無いのと同じ)。
+  const playableShared = (race, videoId, blocked) => {
+    const s = races.getSharedVideo(race.id, videoId);
+    const v = s ? videos.get(videoId) : null;
+    return v && !hiddenVideo(blocked, v, s) ? v : null;
+  };
+
+  // ---- 各ルート。ctx = { req, res, me(主体), race(読めたレース)、body, m(正規表現の一致)、blocked(ブロックした人の userId の Set) } ----
   const H = {
     // 一覧
-    list({ req, res, me }) {
+    list({ req, res, me, blocked }) {
       const sp = new URL(req.url, 'http://localhost').searchParams;
       const status = sp.get('status') ?? 'all';
       if (!STATUSES.includes(status)) return err(res, 422, 'invalid_input', `status は ${STATUSES.join('・')} のどれかにしてください`);
       const q = (sp.get('q') ?? '').slice(0, Q_MAX);
-      const rows = races.list({ now: now(), status, q, orgIds: me.orgIds ?? [], userId: me.userId }).filter((r) => canReadRace(me, r));
+      const rows = races.list({ now: now(), status, q, orgIds: me.orgIds ?? [], userId: me.userId, excludeCreatorIds: [...blocked] }).filter((r) => canReadRace(me, r));
       return send(res, 200, { races: rows.map((r) => summaryJson(r, r)) });
     },
 
@@ -264,13 +276,13 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
     },
 
     // ---- 動画 ----
-    listVideos({ res, me, race }) {
+    listVideos({ res, me, race, blocked }) {
       const entries = races.entriesOf(race.id);
       const canManage = manageOf(me, race);
       const out = [];
       for (const s of races.sharedVideos(race.id)) {
         const v = videos.get(s.videoId);
-        if (!v || !PLAYABLE.includes(v.status)) continue;
+        if (!v || !PLAYABLE.includes(v.status) || hiddenVideo(blocked, v, s)) continue;
         out.push({
           id: v.id, durationS: v.durationS, recordedAt: v.recordedAt, offsetMs: v.offsetMs, sharedAt: s.sharedAt,
           entryId: entries.find((e) => e.userId === s.sharedByUserId)?.id ?? null,
@@ -303,14 +315,14 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
       return res.writeHead(204, { 'cache-control': 'no-store' }).end();
     },
 
-    streamVideo({ res, race, m }) {
-      const v = races.getSharedVideo(race.id, m[1]) ? videos.get(m[1]) : null;
+    streamVideo({ res, race, m, blocked }) {
+      const v = playableShared(race, m[1], blocked);
       if (!v) return err(res, 404, 'not_found', '動画が見つかりません');
       return streamer.stream(res, v, `/api/races/${race.id}/videos/${v.id}/media`);
     },
 
-    mediaVideo({ req, res, race, m }) {
-      const v = races.getSharedVideo(race.id, m[1]) ? videos.get(m[1]) : null;
+    mediaVideo({ req, res, race, m, blocked }) {
+      const v = playableShared(race, m[1], blocked);
       if (!v) return err(res, 404, 'not_found', '動画が見つかりません');
       return streamer.media(req, res, v);
     },
@@ -341,11 +353,12 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
       if (accounts.isGone(me.userId)) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; } // 本文を待つ間に退会した
     }
 
+    const blocked = blockedOf(ctx);
     let race = null;
     if (hit !== 'list' && hit !== 'create') {
       const raw = seg[0] == null ? null : races.get(seg[0]);
-      // 読めないレースは、無いレースと同じ 404。
-      if (!raw || !canReadRace(me, raw)) { err(res, 404, 'not_found', 'レースが見つかりません'); return true; }
+      // 読めないレース・ブロックした人が作ったレースは、無いレースと同じ 404。
+      if (!raw || !canReadRace(me, raw) || blocked.has(raw.createdByUserId)) { err(res, 404, 'not_found', 'レースが見つかりません'); return true; }
       race = raw;
       if (MANAGE.has(hit) && !manageOf(me, race)) {
         err(res, 403, 'forbidden', 'レースを変えられるのは、作成者か主催組織の管理者だけです');
@@ -354,7 +367,7 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
     }
     // 2 つ目の ID(参加・ペナルティ・動画)が壊れた % エスケープなら、どれにも当たらない ID にする。
     const mm = [null, ...(seg.length > 1 ? seg.slice(1).map((s) => s ?? '') : [])];
-    await H[hit]({ req, res, me, race, body, m: mm });
+    await H[hit]({ req, res, me, race, body, m: mm, blocked });
     return true;
   };
 }

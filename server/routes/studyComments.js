@@ -5,6 +5,7 @@
 // 編集・削除は②の PATCH / DELETE /api/video-comments/:cid を共用する(scope 'study' の行は表示中の組織のメンバーだけ)。
 // コメントは表示中の組織(activeOrgOf)のもの。表は②の video_comments(scope 'study'、practice_day_id NULL)。
 // 動画は 名前 + ファイルサイズ で指す(フォルダの場所は見ない)。コメントの形は②と同じで videoSize が付く。
+// ブロック(017)した人が書いたコメントは、GET の一覧から外す(自分がブロックした人の分だけ。ctx.getBlocked)。
 // 判定順: 503(ファイル版)→ 401(未ログイン)→ 403 org_forbidden(所属外ヘッダー)→ 403 no_org(組織が無い)
 //   → POST は 403 forbidden(共有ログイン)→ 422(本文)。エラーは { error: { code, message } }。
 import { send } from './http.js';
@@ -14,6 +15,7 @@ import {
   studyVideoKey, normalizeStudyVideoName, validateNewStudyComment, canReadStudyComments, canWriteStudyComment,
 } from '../domain/videoComments.js';
 import { createCommentPresenter, readCommentBody } from './videoComments.js';
+import { blockedOf } from '../blocking.js';
 
 export const STUDY_COMMENTS_LIMIT = 5000;
 const PATH = '/api/study-comments';
@@ -35,7 +37,8 @@ export function createStudyCommentsRoute({ repo, accounts, now = () => Date.now(
     if (method === 'GET') {
       const nameOf = nameResolver(orgId);
       const isOrgAdmin = isAdminOf(subject, orgId);
-      const comments = repo.listStudy(orgId, limit).map((c) => toApi(c, subject, nameOf, isOrgAdmin));
+      const blocked = blockedOf(ctx);
+      const comments = repo.listStudy(orgId, limit).filter((c) => !blocked.has(c.authorUserId)).map((c) => toApi(c, subject, nameOf, isOrgAdmin));
       send(res, 200, { comments, canWrite: canWriteStudyComment(subject, orgId) });
       return true;
     }

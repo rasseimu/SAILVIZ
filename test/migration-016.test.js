@@ -26,7 +26,7 @@ const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all();
 // 015 までを当てた DB と、016 を含む全部。
 function upTo015() {
   const db = openDb(':memory:');
-  const all = loadMigrations(MIG_DIR);
+  const all = loadMigrations(MIG_DIR).filter((m) => m.version <= 16); // 017 以降は別のテスト(migration-017.test.js)
   assert.ok(all.find((m) => m.version === 16), '016 がある');
   migrate(db, all.filter((m) => m.version <= 15), 1);
   return { db, all };

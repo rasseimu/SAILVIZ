@@ -20,6 +20,7 @@ import { createVideosRoute, createVideoStreamer } from './routes/videos.js';
 import { createVideoCommentsRoute } from './routes/videoComments.js';
 import { createCommentsRoute } from './routes/comments.js';
 import { createReportsRoute } from './routes/reports.js';
+import { createBlocksRoute } from './routes/blocks.js';
 import { createRacesRoute } from './routes/races.js';
 import { createSharesRoute } from './routes/shares.js';
 import { createRaceResultService } from './raceResultService.js';
@@ -42,7 +43,7 @@ import { describeError } from './domain/errorLog.js';
 // mailer / baseUrl は確認・再設定メール用(MAIL_PROVIDER 未設定なら log)。authOptions はテスト用の差し替え。
 export function createApi({
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, goals, videoComments, videos, comments, races, shares, reportMailTo, r2, drive, purgeTimeoutMs, purgeBudgetMs,
+  migrationOrgId, sessions, app, goals, videoComments, videos, comments, races, shares, blocks, reportMailTo, r2, drive, purgeTimeoutMs, purgeBudgetMs,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
@@ -115,6 +116,11 @@ export function createApi({
   const reportsRoute = createReportsRoute({
     comments: accounts ? comments : null, access: practiceAccess, accounts, races: accounts ? races : null, mailer: apiMailer, reportMailTo: reportMailTo || null, now: authOptions.now,
   });
+  // ユーザーのブロック(017)。blocks(blocksRepo)は STORAGE=db のときだけ。無ければ 503。隠す側は下の ctx.getBlocked を各ルートが使う。
+  const blocksRoute = createBlocksRoute({
+    blocks: accounts ? blocks : null, comments: accounts ? comments : null, access: practiceAccess, accounts, races: accounts ? races : null,
+    videos: accounts ? videos : null, videoComments: accounts ? videoComments : null, store, now: authOptions.now,
+  });
   // 動画の再生(練習動画・レースに共有した動画・共有リンクの練習日の動画が同じ処理)。
   const videoStreamer = createVideoStreamer({ r2: r2Client, drive: driveClient, getExpiresS: videoCfg.getExpiresS, now: authOptions.now });
   // レース(016)。races(racesRepo)は STORAGE=db のときだけ。無ければ 503。共有した動画の再生は練習動画と同じ処理(createVideoStreamer)。
@@ -171,9 +177,20 @@ export function createApi({
       return subject;
     };
 
+    // この主体がブロックしている人の userId の Set(リクエストごとに 1 回だけ引く)。コメント・動画・レースの一覧・詳細・再生で、その人のものを隠すのに使う。
+    // 未ログイン・共有ログインの主体、blocks が無いサーバは空(何も隠さない)。
+    let blocked;
+    const getBlocked = () => {
+      if (blocked === undefined) {
+        const s = getSubject();
+        blocked = blocks && accounts && s?.kind === 'user' && s.userId != null ? blocks.blockedBy(s.userId) : new Set();
+      }
+      return blocked;
+    };
+
     const ctx = {
       store, token, geminiKey, viewEnabled, viewSecret, viewUser, viewPassword,
-      secureCookie, path, method, requireViewer, requireWrite, getSubject, accounts,
+      secureCookie, path, method, requireViewer, requireWrite, getSubject, getBlocked, accounts,
       now: authOptions.now || Date.now, trash,
     };
 
@@ -235,6 +252,7 @@ export function createApi({
       if (await studyCommentsRoute(req, res, ctx)) return true;
       if (await commentsRoute(req, res, ctx)) return true;
       if (await reportsRoute(req, res, ctx)) return true;
+      if (await blocksRoute(req, res, ctx)) return true;
       if (await racesRoute(req, res, ctx)) return true;
       if (await sharesRoute(req, res, ctx)) return true;
       if (await practiceDaysRoute(req, res, ctx)) return true;

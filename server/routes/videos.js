@@ -9,6 +9,7 @@
 //   GET  /api/videos/:id/parts    → { done:[partNumber], parts:[{partNumber,url}] }(不足分のみ。アップロードした本人だけ)
 //   POST /api/videos/:id/complete → { video }(R2 の parts 一覧から確定 → ready → 撮影対象の判定。本人だけ)
 //   R2 未設定は 503 video_storage_unavailable。
+//   (stream・media は、ブロック(017)した人がアップロードした動画なら 404。ctx.getBlocked)
 //   GET  /api/videos/:id/stream   → ready/archiving は { url: 署名付き GET, expiresAt }、archived は { url: '/api/videos/:id/media', expiresAt: null }、他は 409
 //   GET  /api/videos/:id/media    → archived の動画を Drive から Range 付きで中継(206/200)。Drive 未設定は 503
 //   PATCH /api/videos/:id { offsetMs }  → { video }(整数・|offsetMs| ≤ 600000。組織のメンバーなら誰でも。撮影対象を判定し直す)
@@ -21,6 +22,7 @@ import { send } from './http.js';
 import { err, readJson } from './jsonApi.js';
 import { isMemberOfOrg } from '../domain/policy.js';
 import { canDeleteVideo } from '../domain/videoDelete.js';
+import { blockedOf } from '../blocking.js';
 
 const TARGET_RE = /^\/api\/videos\/([^/]+)\/target$/;
 const UPLOAD_RE = /^\/api\/videos\/([^/]+)\/(parts|complete|restart)$/;
@@ -270,7 +272,12 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
       await upload(req, res, up[2], v);
       return true;
     }
-    if (sm) { if (sm[2] === 'stream') stream(res, v); else await media(req, res, v); return true; }
+    if (sm) {
+      // ブロックした人の動画は、無い動画と同じ 404(再生の API でも隠す)。
+      if (blockedOf(ctx).has(v.uploaderUserId)) { err(res, 404, 'not_found', '動画が見つかりません'); return true; }
+      if (sm[2] === 'stream') stream(res, v); else await media(req, res, v);
+      return true;
+    }
     if (dm) { remove(res, ctx, subject, v); return true; }
     if (im) { await patchOffset(req, res, v); return true; }
     let b;

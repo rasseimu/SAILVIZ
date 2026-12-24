@@ -19,6 +19,8 @@
 //   練習日のコメントは開いた人に読める(own では、作った人と読んでいる本人が書いた分だけ。部員と team は全部)。見えない記録・動画のコメントは出さない。
 //   通常の練習日・コメント・記録の API の読める範囲は、リンクを開いても変わらない。
 // 作った人が退会・退部(team は管理者でなくなった)・練習日が無くなったら、開いた人にも読めない(新しく開けない)。停止(revoked_at)は新しく開けなくするだけで、開いた人の許可は残る。
+// ブロック(017)した人がアップロードした動画は、共有された練習の動画・再生から外し(その動画へのコメントも出さない)、ブロックした人が書いたコメントも外す(ctx.getBlocked)。
+// 記録・航跡・共有リンクそのものは隠さない。
 // 応答に出す人の情報は表示名(sharedByName・authorName)だけ。乗員(crew)・userId・メールは出さない。自分のコメントは isMine で分かる。
 // 未ログイン・共有ログインは 401、本文を待つ間に退会していたら 401、読めない・開いていないものは同じ 404。エラーは { error: { code, message } }。
 import { send } from './http.js';
@@ -26,6 +28,7 @@ import { err, readJson } from './jsonApi.js';
 import { displayNameFor } from '../domain/displayName.js';
 import { validateCommentCreate, shareScopeFor, shareUsable, readableViaShare } from '../domain/comments.js';
 import { validateShareCreate, validateShareOpen } from '../domain/shares.js';
+import { blockedOf } from '../blocking.js';
 
 const dec = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
 
@@ -75,13 +78,14 @@ export function createSharesRoute({ shares, access, accounts, sessions, comments
   const usable = (share, day) => !!day && shareUsable(share, day, creatorOf(share.createdByUserId, day));
 
   // 開いた人 me が共有 shareId から読める中身 { share, view }。開いていない・効かない・読めないは null(同じ 404)。
-  const resolve = (me, shareId) => {
+  // ブロックした人(blocked)がアップロードした動画は view.videos から外す(一覧・再生・コメントの対象のどれにも出ない)。
+  const resolve = (me, shareId, blocked) => {
     const share = shares.get(shareId);
     if (!share || !shares.hasGrant(share.id, me.userId)) return null;
     const parts = access.partsOfDay(share.practiceDayId);
     if (!parts) return null;
     const view = readableViaShare(me, share, parts, { grant: true, creator: creatorOf(share.createdByUserId, parts.day) });
-    return view ? { share, view } : null;
+    return view ? { share, view: { ...view, videos: view.videos.filter((v) => !blocked.has(v.uploaderUserId)) } } : null;
   };
 
   // ---- 応答の形 ----
@@ -177,14 +181,15 @@ export function createSharesRoute({ shares, access, accounts, sessions, comments
       })));
     },
 
-    detail({ res, me, m }) {
-      const r = resolve(me, m[1]);
+    detail({ res, me, m, blocked }) {
+      const r = resolve(me, m[1], blocked);
       if (!r) return notFound(res, '共有された練習');
       const { share, view } = r;
       const visible = new Set(view.sessions.map((s) => s.id));
       const authors = view.dayCommentAuthorIds; // 練習日のコメントを書いた人の絞り込み(null は全部)
       const rows = comments.listByTargets({ day: [view.day.id], session: [...visible], video: view.videos.map((v) => v.id) })
-        .filter((c) => c.targetType !== 'day' || !authors || authors.includes(c.authorUserId));
+        .filter((c) => c.targetType !== 'day' || !authors || authors.includes(c.authorUserId))
+        .filter((c) => !blocked.has(c.authorUserId));
       const toJson = commentJsonOf(me);
       return send(res, 200, {
         practiceDay: { id: view.day.id, date: view.day.date, name: view.day.legacy_name ?? null },
@@ -196,8 +201,8 @@ export function createSharesRoute({ shares, access, accounts, sessions, comments
       });
     },
 
-    track({ res, me, m }) {
-      const r = resolve(me, m[1]);
+    track({ res, me, m, blocked }) {
+      const r = resolve(me, m[1], blocked);
       const s = r?.view.sessions.find((x) => x.id === m[2]);
       if (!s) return notFound(res, '記録');
       const t = sessions.track(s.id);
@@ -205,22 +210,22 @@ export function createSharesRoute({ shares, access, accounts, sessions, comments
       return send(res, 200, trackJson(s, t));
     },
 
-    stream({ res, me, m }) {
-      const r = resolve(me, m[1]);
+    stream({ res, me, m, blocked }) {
+      const r = resolve(me, m[1], blocked);
       const v = r?.view.videos.find((x) => x.id === m[2]);
       if (!v) return notFound(res, '動画');
       return streamer.stream(res, v, `/api/shared-practice/${r.share.id}/videos/${v.id}/media`);
     },
 
-    media({ req, res, me, m }) {
-      const r = resolve(me, m[1]);
+    media({ req, res, me, m, blocked }) {
+      const r = resolve(me, m[1], blocked);
       const v = r?.view.videos.find((x) => x.id === m[2]);
       if (!v) return notFound(res, '動画');
       return streamer.media(req, res, v);
     },
 
-    comment({ res, me, body, m }) {
-      const r = resolve(me, m[1]);
+    comment({ res, me, body, m, blocked }) {
+      const r = resolve(me, m[1], blocked);
       if (!r) return notFound(res, '共有された練習');
       if (!r.view.canComment) return err(res, 403, 'forbidden', 'このリンクではコメントを書けません');
       const v = validateCommentCreate(body);
@@ -256,7 +261,7 @@ export function createSharesRoute({ shares, access, accounts, sessions, comments
       if (body === undefined) return true;
       if (accounts.isGone(me.userId)) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; } // 本文を待つ間に退会した
     }
-    await H[hit]({ req, res, me, body, m: seg });
+    await H[hit]({ req, res, me, body, m: seg, blocked: blockedOf(ctx) });
     return true;
   };
 }
