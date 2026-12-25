@@ -238,7 +238,7 @@ function forgotForm() {
   const email = h('input', { id: 'ac-forgot-email', type: 'email', autocomplete: 'email', required: true });
   const btn = h('button', { id: 'ac-forgot-submit', class: 'ac-btn', type: 'submit' }, '再設定メールを送る');
   const form = h('form', { class: 'ac-form', novalidate: true },
-    h('p', { class: 'ac-note' }, 'メールアドレスを確認済みのアカウントに、再設定のリンクを送ります。'),
+    h('p', { class: 'ac-note' }, '登録したメールアドレスに、再設定のリンクを送ります。'),
     field('メールアドレス', email), btn);
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -247,7 +247,7 @@ function forgotForm() {
       const r = await api('POST', '/api/auth/password-reset/request', { email: email.value });
       if (r.status !== 200) return setMsg(apiErrorMessage(r.status, r.json), 'error');
       // 登録の有無は返さない(サーバと同じ)ので、文言も断定しない
-      setMsg('登録済み(確認済み)のメールアドレスであれば、再設定のリンクを送りました。', 'ok');
+      setMsg('登録済みのメールアドレスであれば、再設定のリンクを送りました。届かないときは、迷惑メールのフォルダと、登録したアドレスかどうかを確かめてください。', 'ok');
     });
   });
   return form;

@@ -116,6 +116,12 @@ export function createAuthRoute({
     // 発行時のアドレスを保存し、確認時に「今のアドレスと同じ」を必須にする(変更前アドレス宛てのリンクで新アドレスを確認済みにさせない)
     ? issueEmailToken(accounts, { userId: user.id, purpose: 'verify', newEmail: user.email, now: now() }) : null);
 
+  // 再設定トークンがこのユーザーに使えるか。トークンには発行時の宛先を保存してあり、今のアドレスと同じなら
+  // 未確認でもよい(そのアドレスで受け取れた = 本人のもの)。メール変更前のアドレス宛てのリンクは使わせない。
+  // 宛先の無いトークン(この変更より前に発行したもの)は、これまでどおり確認済みのときだけ。
+  const canReset = (hit, user) => !!hit && !!user && user.deleted_at == null
+    && (hit.newEmail ? hit.newEmail === user.email : user.email_verified_at != null);
+
   const handlers = {
     // ---- POST /api/auth/register ----
     async register(req, res, body) {
@@ -215,9 +221,10 @@ export function createAuthRoute({
       if (isValidEmail(email) && !limiters.resetRequestEmail.check(email, now()).limited) {
         limiters.resetRequestEmail.record(email, now());
         const user = accounts.getUserByEmail(email);
-        // 確認済みのユーザーだけ(§4.2)。それ以外も同じ応答を返し、登録の有無を漏らさない。
-        if (user && user.deleted_at == null && user.email_verified_at != null) {
-          const t = issueEmailToken(accounts, { userId: user.id, purpose: 'reset', now: now() });
+        // 未確認のユーザーにも送る(確認前にパスワードを忘れると戻れなくなるため)。リンクで再設定できたら確認済みにする。
+        // 不在・退会済みでも同じ応答を返し、登録の有無を漏らさない。
+        if (user && user.deleted_at == null) {
+          const t = issueEmailToken(accounts, { userId: user.id, purpose: 'reset', newEmail: user.email, now: now() });
           void sendMail(user.email, 'reset', t.token); // 応答時間を揃えるため待たない
         }
       }
@@ -237,19 +244,22 @@ export function createAuthRoute({
       // まず消費せずに検証する(ハッシュ計算や更新が失敗してもトークンが使用済みにならないように)
       const peek = peekEmailToken(accounts, body.resetToken, 'reset', now());
       const peeked = peek && accounts.getUser(peek.userId);
-      // 削除済み、またはメール未確認(§4.2: 再設定は確認後のみ)は無効
-      if (!peeked || peeked.deleted_at != null || peeked.email_verified_at == null) return invalid();
+      if (!canReset(peek, peeked)) return invalid(); // 削除済み・発行後にメールを変えた
       const passwordHash = await hash(body.newPassword, hashParams);
       // 消費・パスワード更新・全トークン失効を 1 つのトランザクションに。並行して先に使われていたら無効と同じ。
-      // ハッシュ計算中に退会・メール未確認に変わりうるので、トランザクション内でユーザーの状態を確かめ直す。
+      // ハッシュ計算中に退会・メール変更がありうるので、トランザクション内でユーザーの状態を確かめ直す。
       const done = accounts.withTx(() => {
         const p = peekEmailToken(accounts, body.resetToken, 'reset', now());
         const u = p && accounts.getUser(p.userId);
-        if (!u || u.deleted_at != null || u.email_verified_at == null) return false; // トークンは消費しない
+        if (!canReset(p, u)) return false; // トークンは消費しない
         const hit = consumeEmailToken(accounts, body.resetToken, 'reset', now());
         if (!hit) return false;
         accounts.updateUser(hit.userId, { passwordHash });
         accounts.revokeAllAuthTokens(hit.userId, now()); // §4.3: パスワード変更で全トークン失効
+        if (u.email_verified_at == null) { // 再設定メールを受け取れた = 確認メールと同じ扱い(名簿照合も行う)
+          accounts.markEmailVerified(u.id, now());
+          linkVerifiedUser(accounts, accounts.getUser(u.id), now());
+        }
         return true;
       });
       if (!done) return invalid();

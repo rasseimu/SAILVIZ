@@ -285,13 +285,15 @@ test('Cookie sailviz_session でも認証でき、旧共有の書込トークン
   assert.equal((await call('GET', '/api/me')).status, 401);
 });
 
-test('password-reset/request: 登録の有無で応答が同じ。確認済みユーザーにだけメールを送る', { skip }, async () => {
+test('password-reset/request: 登録の有無で応答が同じ。未確認でも登録済みなら送り、不在・退会済みには送らない', { skip }, async () => {
   await register();
   const sentBefore = mailer.sent.length;
   const unverified = await call('POST', '/api/auth/password-reset/request', { email: REG.email });
   const ghost = await call('POST', '/api/auth/password-reset/request', { email: 'ghost@example.test' });
   assert.deepEqual(unverified.json, { ok: true }); assert.deepEqual(ghost.json, { ok: true });
-  assert.equal(mailer.sent.length, sentBefore); // 未確認(§4.2)・不在には送らない
+  await new Promise((r) => setImmediate(r));
+  assert.equal(mailer.sent.length, sentBefore + 1); // 未確認には送り、不在には送らない
+  assert.equal(mailer.sent.at(-1).kind, 'reset'); assert.equal(mailer.sent.at(-1).to, REG.email);
   await call('POST', '/api/auth/verify-email', { verifyToken: tokenFrom(mailer.last('verify').url) });
   const known = await call('POST', '/api/auth/password-reset/request', { email: REG.email });
   assert.deepEqual(known.json, unverified.json);
@@ -299,6 +301,36 @@ test('password-reset/request: 登録の有無で応答が同じ。確認済み�
   const mail = mailer.last('reset');
   assert.ok(mail.url.startsWith(`${BASE_URL}/reset-password?token=`));
   assert.equal((await call('POST', '/api/auth/password-reset/request', {})).status, 200);
+  accounts.markUserDeleted(accounts.getUserByEmail(REG.email).id, clock.t);
+  const n = mailer.sent.length;
+  assert.deepEqual((await call('POST', '/api/auth/password-reset/request', { email: REG.email })).json, { ok: true });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(mailer.sent.length, n); // 退会済みには送らない
+});
+
+test('password-reset: 未確認の人も再設定でき、確認済みになって名簿と紐付く', { skip }, async () => {
+  const reg = await register();
+  const org = accounts.createOrg({ name: 'テスト部' });
+  accounts.replaceRoster(org.id, [{ name: REG.name, email: REG.email }], clock.t);
+  await call('POST', '/api/auth/password-reset/request', { email: REG.email });
+  await new Promise((r) => setImmediate(r));
+  const t = tokenFrom(mailer.last('reset').url);
+  assert.equal(accounts.getUser(reg.json.user.id).email_verified_at, null); // 申請しただけでは確認済みにしない
+  assert.equal((await call('POST', '/api/auth/password-reset/confirm', { resetToken: t, newPassword: 'new-pass-word-2' })).status, 200);
+  const login = await call('POST', '/api/auth/login', { email: REG.email, password: 'new-pass-word-2' });
+  assert.equal(login.json.user.emailVerified, true);
+  assert.ok(accounts.isMember(org.id, reg.json.user.id));
+  assert.equal((await call('GET', '/api/me', undefined, { token: reg.json.token })).status, 401);
+});
+
+test('password-reset/confirm: 申請後にメールを変えたら、前のアドレス宛てのリンクは 422', { skip }, async () => {
+  const reg = await register();
+  await call('POST', '/api/auth/password-reset/request', { email: REG.email });
+  await new Promise((r) => setImmediate(r));
+  const t = tokenFrom(mailer.last('reset').url);
+  assert.equal((await call('PATCH', '/api/me', { email: 'new@example.test' }, { token: reg.json.token })).status, 200);
+  assert.equal((await call('POST', '/api/auth/password-reset/confirm', { resetToken: t, newPassword: 'new-pass-word-2' })).status, 422);
+  assert.equal(accounts.getUser(reg.json.user.id).email_verified_at, null); // 新アドレスを確認済みにもしない
 });
 
 test('password-reset/confirm: 新パスワードで入れ、旧パスワードと全トークンは無効。再利用・期限切れ・弱いパスワード', { skip }, async () => {
@@ -324,7 +356,7 @@ test('password-reset/confirm: 新パスワードで入れ、旧パスワード�
   assert.equal((await call('POST', '/api/auth/password-reset/confirm', { resetToken: t2, newPassword: 'another-pass-3' })).status, 422);
 });
 
-test('password-reset/confirm: 未確認ユーザー・削除済みユーザーのトークンは無効', { skip }, async () => {
+test('password-reset/confirm: 宛先の無い旧トークンは未確認なら無効。削除済みユーザーのトークンも無効', { skip }, async () => {
   const reg = await register();
   const u = accounts.getUser(reg.json.user.id);
   const { issueEmailToken } = await import('../server/accountAuth.js');
@@ -402,14 +434,14 @@ test('password-reset/confirm: ハッシュ計算中に退会されたら 422 inv
   assert.equal(accounts.getEmailTokenByHash(hashToken(t)).used_at, null); // トークン未使用のまま
 });
 
-test('password-reset/confirm: ハッシュ計算中にメール未確認に戻ったら 422 invalid_token で、password_hash は書かれない', { skip }, async () => {
+test('password-reset/confirm: ハッシュ計算中にメールが変わったら 422 invalid_token で、password_hash は書かれない', { skip }, async () => {
   const gate = useGatedHash();
   const { reg, t } = await verifiedResetToken();
   const before = accounts.getUser(reg.json.user.id).password_hash;
   const entered = gate.arm();
   const p = call('POST', '/api/auth/password-reset/confirm', { resetToken: t, newPassword: 'new-pass-word-2' });
   await entered;
-  db.prepare('UPDATE users SET email_verified_at = NULL WHERE id = ?').run(reg.json.user.id);
+  accounts.updateUser(reg.json.user.id, { email: 'new@example.test' });
   gate.release();
   const r = await p;
   assert.equal(r.status, 422); assert.equal(r.json.error.code, 'invalid_token');
