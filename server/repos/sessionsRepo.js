@@ -233,6 +233,15 @@ export function createSessionsRepo({ db }) {
       return { mode: typeof r.m === 'string' ? r.m : null, crop };
     },
 
+    // 器の Web 版のマーク { rev, marks }(風軸の推定用)。cropStateOf と同じく web_state 全体は JSON.parse しない。器が無ければ null。
+    marksOf(pdId) {
+      const r = db.prepare(
+        `SELECT rev, CASE WHEN json_valid(web_state) AND json_type(web_state, '$.marks') = 'array' THEN json_extract(web_state, '$.marks') END AS m
+           FROM practice_days WHERE id = ?`,
+      ).get(pdId ?? null);
+      return r ? { rev: r.rev, marks: r.m == null ? [] : JSON.parse(r.m) } : null;
+    },
+
     // 組織の練習日(YYYY-MM-DD。練習日の器の日付)のセッション行。finalized のみ、開始の昇順。
     listByOrgDate: (orgId, date) => db.prepare(
       `SELECT rs.* FROM rec_sessions rs JOIN practice_days pd ON pd.id = rs.practice_day_id

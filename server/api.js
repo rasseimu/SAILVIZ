@@ -11,6 +11,7 @@ import { compatRoute } from './routes/compat.js';
 import { createAuthRoute, unavailableRoute } from './routes/auth.js';
 import { createOrgsRoute } from './routes/orgs.js';
 import { createOrgPracticeRoute } from './routes/orgPractice.js';
+import { createDayAnalysisService } from './dayAnalysisService.js';
 import { createSessionsRoute } from './routes/sessions.js';
 import { createMeRoute } from './routes/me.js';
 import { createGoalsRoute } from './routes/goals.js';
@@ -64,7 +65,9 @@ export function createApi({
     })
     : async () => false;
   // 組織の練習日ごとの艇・動画・時間窓(Phase 6)。sessions・videos が無ければ 503。
-  const orgPracticeRoute = createOrgPracticeRoute({ sessions: accounts ? sessions : null, videos: accounts ? videos : null });
+  // 練習日の風軸・タック/ジャイブ・VMG(アプリの地図用。Web 版の画面と同じ計算)。組織・個人・共有の練習日が共用する。
+  const analyzeDay = accounts && sessions ? createDayAnalysisService({ sessions }) : null;
+  const orgPracticeRoute = createOrgPracticeRoute({ sessions: accounts ? sessions : null, videos: accounts ? videos : null, analyzeDay });
   // 動画の撮影対象の判定(Phase 6)。セッションの確定・更新で練習日ぶんを再判定する。
   const videoTarget = accounts && videos && sessions
     ? createVideoTargetService({ videos, sessions, cfg: resolveVideoConfig(process.env) }) : null;
@@ -131,11 +134,11 @@ export function createApi({
   // 練習日の共有リンク(016)。shares(sharesRepo)は STORAGE=db のときだけ。無ければ 503。読める人の規則は domain/comments.js の readableViaShare(通常の練習日 API とは別)。
   const sharesRoute = createSharesRoute({
     shares: accounts ? shares : null, access: practiceAccess, accounts, sessions: accounts ? sessions : null, comments: accounts ? comments : null,
-    streamer: videoStreamer, baseUrl: baseUrl || 'http://localhost:8000', now: authOptions.now,
+    streamer: videoStreamer, analyzeDay, baseUrl: baseUrl || 'http://localhost:8000', now: authOptions.now,
   });
   // 練習日の器(Phase 4。§7)。app・sessions が無ければ /api/practice-days* は 503。件数(動画・コメント)は videos・comments があるときだけ。
   const practiceDaysRoute = createPracticeDaysRoute({
-    app: accounts ? app : null, sessions: accounts ? sessions : null, access: practiceAccess, comments: accounts ? comments : null, now: authOptions.now,
+    app: accounts ? app : null, sessions: accounts ? sessions : null, access: practiceAccess, comments: accounts ? comments : null, analyzeDay, now: authOptions.now,
   });
   // 閲覧ゲート: user/password が両方設定されている時のみ有効。
   // 有効時はランダム秘密を発行し、ログイン成功で Cookie に載せる(パスワードは載せない)。

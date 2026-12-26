@@ -5,6 +5,7 @@
 //     アカウントだけ。コメントを読めない主体は 0)、boatCount=読める記録の艇番の種類数、venue=読める記録の航跡の範囲の中心 {lat, lon}(無ければ null)。
 //     航跡は範囲(tracks.bounds)だけ読み、点列は読まない。コメントはまとめて数える(コメントの数によらず問い合わせは一定)。
 //   GET   /api/practice-days/:id                     {practiceDay: {id, date, name, orgId, webState}, sessions, reflections}
+//   GET   /api/practice-days/:id/analysis            {boats, vmg}(読める記録の風軸・タック/ジャイブ・VMG。形は domain/dayAnalysis.js)
 //   GET   /api/race-records?scope=mine|public        [{id, ownerUserId, raceDate, title, venue, sessionCount}](raceDate の新しい順)
 //   GET   /api/race-records/:id                      {raceRecord: {id, ownerUserId, raceDate, title, venue}, sessions}
 //   (レースは常に公開。mine は要ログイン、public(既定)と 1 件は未ログインでも読める。設計書 §8)
@@ -25,7 +26,7 @@ const parseWs = (day) => {
 };
 const dayJson = (day) => ({ id: day.id, date: day.date, name: day.legacy_name ?? null, orgId: day.org_id ?? null, webState: parseWs(day) });
 
-export function createPracticeDaysRoute({ app, sessions, access, comments = null, now = () => Date.now() }) {
+export function createPracticeDaysRoute({ app, sessions, access, comments = null, analyzeDay = null, now = () => Date.now() }) {
   return async function practiceDaysRoute(req, res, ctx) {
     const { path, method } = ctx;
     const isRace = path === '/api/race-records' || path.startsWith('/api/race-records/');
@@ -92,8 +93,8 @@ export function createPracticeDaysRoute({ app, sessions, access, comments = null
       return true;
     }
 
-    const m = /^\/api\/practice-days\/([^/]+)$/.exec(path);
-    if (!m || (method !== 'GET' && method !== 'PATCH')) return false;
+    const m = /^\/api\/practice-days\/([^/]+)(\/analysis)?$/.exec(path);
+    if (!m || (method !== 'GET' && (method !== 'PATCH' || m[2]))) return false;
     const notFound = () => err(res, 404, 'not_found', '練習日が見つかりません');
     let pdId;
     try { pdId = decodeURIComponent(m[1]); } catch { notFound(); return true; }
@@ -101,6 +102,11 @@ export function createPracticeDaysRoute({ app, sessions, access, comments = null
     if (method === 'GET') {
       const v = visibleDay(pdId);
       if (!v) { notFound(); return true; }
+      if (m[2]) {
+        if (!analyzeDay) { err(res, 503, 'unavailable', 'このサーバでは使えません'); return true; }
+        send(res, 200, analyzeDay(v.sessions.filter((s) => s.status === 'finalized')));
+        return true;
+      }
       send(res, 200, {
         practiceDay: dayJson(v.day),
         sessions: v.sessions.map((s) => sessionJson(sessions, s)),
