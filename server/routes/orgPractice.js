@@ -5,6 +5,7 @@
 //   GET /api/orgs/:orgId/practice/:date/window   → { startMs, endMs }(その日の finalized 全セッションの最小開始・最大終了。無ければ null)
 //   GET /api/orgs/:orgId/practice/:date/ranking  → [{ sessionId, boatNo, topSpeedKn, topAtMs, topEndMs, avgSailingKn, distanceM }](最高速の降順。公開範囲が通る sailing のみ)
 //     Web の艇(started_ms が null)だけ、その器の Web 版の切り取り範囲と軌跡の除外区間を反映する(speedRanking.rankingInput)。
+//   GET /api/orgs/:orgId/practice/:date/analysis → { boats: [{ sessionId, wind, maneuvers }], vmg }(風軸・タック/ジャイブ・VMG。Web 版の画面と同じ計算。形は domain/dayAnalysis.js。公開範囲が通る sailing のみ)
 // :date は YYYY-MM-DD(違えば 422)。組織のメンバーでなければ 404。未ログインは 401。
 // sessions は canRead が通るものだけ。window は時刻だけなので公開範囲を見ない。
 // videos は uploading・failed を出さず、archiving は ready として返す。ブロック(017)した人がアップロードした動画は出さない(ctx.getBlocked)。エラーは { error: { code, message } }。
@@ -16,10 +17,10 @@ import { canRead, isMemberOfOrg } from '../domain/policy.js';
 import { canDeleteVideo } from '../domain/videoDelete.js';
 import { blockedOf } from '../blocking.js';
 
-const RE = /^\/api\/orgs\/([^/]+)\/practice\/([^/]+)\/(sessions|videos|window|ranking)$/;
+const RE = /^\/api\/orgs\/([^/]+)\/practice\/([^/]+)\/(sessions|videos|window|ranking|analysis)$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-export function createOrgPracticeRoute({ sessions, videos }) {
+export function createOrgPracticeRoute({ sessions, videos, analyzeDay = null }) {
   return async function orgPracticeRoute(req, res, ctx) {
     const m = RE.exec(ctx.path);
     if (!m) return false;
@@ -57,6 +58,11 @@ export function createOrgPracticeRoute({ sessions, videos }) {
           ...rankingInput(s, sessions.track(s.id), s.started_ms == null ? cropOf(s.practice_day_id) : null),
         }));
       send(res, 200, rankDay(boats));
+      return true;
+    }
+    if (m[3] === 'analysis') {
+      if (!analyzeDay) { err(res, 503, 'unavailable', 'このサーバでは使えません'); return true; }
+      send(res, 200, analyzeDay(rows.filter((s) => canRead(subject, sessionTarget(sessions, s)))));
       return true;
     }
     if (m[3] === 'sessions') {

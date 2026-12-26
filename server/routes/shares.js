@@ -12,6 +12,7 @@
 //          sessions: [{ id, role, boatNo, startedMs, endedMs }], videos: [{ id, durationS, recordedAt, offsetMs, targetSessionId, alsoInShot }],
 //          comments: [{ id, targetType, targetId, positionMs, tag, text, createdAt, updatedAt, authorName, isMine }] }
 //   GET    /api/shared-practice/:shareId/sessions/:sid/track                { id, name(艇番), color, points, bounds, tRange, excludedIntervals? }
+//   GET    /api/shared-practice/:shareId/analysis?with=sid,sid              { boats, vmg }(風軸・タック/ジャイブ・VMG。形は domain/dayAnalysis.js)。with は地図に重ねる自分の記録(自分のもの以外は無視)
 //   GET    /api/shared-practice/:shareId/videos/:vid/stream | /media         再生(練習動画と同じ処理 createVideoStreamer)
 //   POST   /api/shared-practice/:shareId/comments { targetType: day|session|video, targetId, positionMs?, tag?, text } → 201 で 1 件(上のコメントの形)。permission が comment のときだけ(view は 403)
 // 共有で読めるものは、通常の練習日 API とは別の規則 domain/comments.js の readableViaShare:
@@ -39,6 +40,7 @@ const ROUTES = [
   ['DELETE', /^\/api\/shares\/([^/]+)$/, 'revoke'],
   ['GET', /^\/api\/shared-practice$/, 'listShared'],
   ['GET', /^\/api\/shared-practice\/([^/]+)$/, 'detail'],
+  ['GET', /^\/api\/shared-practice\/([^/]+)\/analysis$/, 'analysis'],
   ['GET', /^\/api\/shared-practice\/([^/]+)\/sessions\/([^/]+)\/track$/, 'track'],
   ['GET', /^\/api\/shared-practice\/([^/]+)\/videos\/([^/]+)\/stream$/, 'stream'],
   ['GET', /^\/api\/shared-practice\/([^/]+)\/videos\/([^/]+)\/media$/, 'media'],
@@ -46,9 +48,11 @@ const ROUTES = [
 ];
 // 本文を読むルート(読んだあとに退会していないかも確かめる)。
 const WITH_BODY = new Set(['create', 'open', 'comment']);
+// 共有された練習の解析に重ねる自分の記録の上限。
+const WITH_MAX = 10;
 const NEEDS_STREAMER = new Set(['stream', 'media']);
 
-export function createSharesRoute({ shares, access, accounts, sessions, comments, streamer = null, baseUrl, now = () => Date.now() }) {
+export function createSharesRoute({ shares, access, accounts, sessions, comments, streamer = null, analyzeDay = null, baseUrl, now = () => Date.now() }) {
   const base = String(baseUrl || 'http://localhost:8000').replace(/\/+$/, '');
 
   // 本文(JSON)を読む。読めなければ応答を送って undefined。
@@ -208,6 +212,17 @@ export function createSharesRoute({ shares, access, accounts, sessions, comments
       const t = sessions.track(s.id);
       if (!t) return notFound(res, '記録');
       return send(res, 200, trackJson(s, t));
+    },
+
+    analysis({ req, res, me, m, blocked }) {
+      const r = resolve(me, m[1], blocked);
+      if (!r) return notFound(res, '共有された練習');
+      if (!analyzeDay) return err(res, 503, 'unavailable', 'このサーバでは使えません');
+      const known = new Set(r.view.sessions.map((s) => s.id));
+      const ids = (new URL(req.url, 'http://localhost').searchParams.get('with') ?? '').split(',').filter(Boolean);
+      const mine = [...new Set(ids)].slice(0, WITH_MAX).filter((id) => !known.has(id)).map((id) => sessions.get(id))
+        .filter((s) => s && s.owner_user_id === me.userId);
+      return send(res, 200, analyzeDay([...r.view.sessions, ...mine].filter((s) => s.status === 'finalized')));
     },
 
     stream({ res, me, m, blocked }) {
