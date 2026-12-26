@@ -110,8 +110,10 @@ test('guideHtml: 細かい説明は「くわしく」に畳み、風軸が推定
 
 test('appGuideHtml: まとまりごとに見出し・手順・画像を出し、画像はリポジトリにある', () => {
   const html = appGuideHtml();
-  const items = APP_GUIDE.flatMap((g) => g.items);
-  assert.equal((html.match(/class="hs-app-item"/g) || []).length, items.length);
+  const items = APP_GUIDE.flatMap((g) => g.steps);
+  assert.equal((html.match(/class="hs-app-step"/g) || []).length, items.length);
+  assert.equal((html.match(/<ol /g) || []).length, APP_GUIDE.filter((g) => g.flow).length, '順番のある流れは番号付き');
+  assert.match(html, /レースに出る <span class="hs-beta">beta<\/span>/);
   assert.match(html, /招待リンクをコピー/);
   assert.match(html, /所属チームの招待コード/);
   for (const it of items) {

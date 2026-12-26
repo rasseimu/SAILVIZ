@@ -131,18 +131,21 @@ export const GUIDE_STEPS = [
     text: 'メールアドレスの変更、組織の追加、招待リンクの発行と失効ができます。' },
 ];
 
-const appItemHtml = (it, storeUrl) => '<li class="hs-app-item">'
-  + `<img class="hs-app-shot" src="${escapeHtml(it.shot.src)}" alt="${escapeHtml(it.shot.alt)}" width="603" height="1311" loading="lazy" />`
-  + `<div class="hs-app-body"><h4>${escapeHtml(it.title)}</h4>`
-  + `<ol class="hs-app-steps">${it.steps.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ol>`
-  + (it.note ? `<p class="hs-app-note">${escapeHtml(it.note)}</p>` : '')
-  + (it.store && storeUrl ? `<a class="hs-btn hs-btn-primary hs-store" href="${escapeHtml(storeUrl)}" target="_blank" rel="noopener">App Store で開く</a>` : '')
+const appStepHtml = (st, storeUrl) => '<li class="hs-app-step">'
+  + `<img class="hs-app-shot" src="${escapeHtml(st.shot.src)}" alt="${escapeHtml(st.shot.alt)}" width="603" height="1311" loading="lazy" />`
+  + `<div class="hs-app-body"><h4>${escapeHtml(st.title)}</h4>`
+  + (st.text ? `<p>${escapeHtml(st.text)}</p>` : '')
+  + (st.note ? `<p class="hs-app-note">${escapeHtml(st.note)}</p>` : '')
+  + (st.store && storeUrl ? `<a class="hs-btn hs-btn-primary hs-store" href="${escapeHtml(storeUrl)}" target="_blank" rel="noopener">App Store で開く</a>` : '')
   + '</div></li>';
 
-// アプリの使い方(画面の画像つき)。まとまりごとに見出しを付ける。
+// アプリの使い方(画面の画像つき)。flow のまとまりは、番号と矢印(styles.css)で順番を示す。
 export function appGuideHtml(groups = APP_GUIDE, storeUrl = APP_STORE_URL) {
-  return groups.map((g) => `<section class="hs-app-group"><h3>${escapeHtml(g.title)}</h3>`
-    + `<ul class="hs-app-items">${g.items.map((it) => appItemHtml(it, storeUrl)).join('')}</ul></section>`).join('');
+  return groups.map((g) => {
+    const tag = g.flow ? 'ol' : 'ul';
+    return `<section class="hs-app-group"><h3>${escapeHtml(g.title)}${g.beta ? ' <span class="hs-beta">beta</span>' : ''}</h3>`
+      + `<${tag} class="hs-app-steps${g.flow ? ' hs-app-flow' : ''}">${g.steps.map((st) => appStepHtml(st, storeUrl)).join('')}</${tag}></section>`;
+  }).join('');
 }
 
 export function guideHtml(steps = GUIDE_STEPS) {
