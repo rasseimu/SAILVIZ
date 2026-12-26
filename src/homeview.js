@@ -132,7 +132,7 @@ export const GUIDE_STEPS = [
 ];
 
 const appItemHtml = (it, storeUrl) => '<li class="hs-app-item">'
-  + `<img class="hs-app-shot" src="${escapeHtml(it.shot.src)}" alt="${escapeHtml(it.shot.alt)}" width="603" height="840" loading="lazy" />`
+  + `<img class="hs-app-shot" src="${escapeHtml(it.shot.src)}" alt="${escapeHtml(it.shot.alt)}" width="603" height="1311" loading="lazy" />`
   + `<div class="hs-app-body"><h4>${escapeHtml(it.title)}</h4>`
   + `<ol class="hs-app-steps">${it.steps.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ol>`
   + (it.note ? `<p class="hs-app-note">${escapeHtml(it.note)}</p>` : '')

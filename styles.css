@@ -326,14 +326,16 @@ body.view-top #color-menu { display: none !important; }
 .hs-app-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 32px 24px;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); }
 .hs-app-item { display: flex; gap: 20px; align-items: flex-start; min-width: 0; }
-.hs-app-shot { flex: 0 0 auto; width: 220px; height: auto; border: 1px solid var(--gd-border-strong); border-radius: 16px; }
+/* iPhone 17 の画面(402×874pt、角の丸み 62pt)と同じ比率。幅を変えるときは角の丸みも合わせる(幅の 62/402) */
+.hs-app-shot { flex: 0 0 auto; box-sizing: content-box; width: 220px; height: auto; aspect-ratio: 402 / 874;
+  border: 6px solid #15181d; border-radius: 40px; }
 .hs-app-body { min-width: 0; }
 .hs-app-body h4 { margin: 4px 0 8px; font-size: 16px; font-weight: 600; }
 .hs-app-steps { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.7; }
 .hs-app-steps li + li { margin-top: 4px; }
 .hs-app-note { margin: 12px 0 0; font-size: 13px; line-height: 1.6; color: var(--gd-text2); }
 .hs-store { display: inline-block; margin-top: 12px; text-decoration: none; }
-@media (max-width: 640px) { .hs-app-item { flex-direction: column; gap: 12px; } .hs-app-shot { width: min(100%, 240px); } }
+@media (max-width: 640px) { .hs-app-item { flex-direction: column; gap: 12px; } .hs-app-shot { width: 220px; } }
 /* Web の使い方 */
 .hs-guide { list-style: none; margin: 0; padding: 0; display: grid; gap: 20px 24px;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
