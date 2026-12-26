@@ -8,6 +8,7 @@ import {
   pickOrg, orgRoleLabel, checkEmailChange, orgSwitchItems,
 } from './logic.js';
 import { resolveActiveOrg, setActiveOrgId } from '../activeorg.js';
+import { APP_STORE_URL } from '../appguide.js';
 
 // 凍結した入口(名簿・招待の期限と回数・後任の選択)。サーバが meta を差し込んだときだけ出す(FZ1。FEATURE_ACCOUNT_EXTRAS=1)。
 const EXTRAS = accountExtrasFromMeta(document.querySelector('meta[name="sailviz-features"]')?.content);
@@ -714,8 +715,27 @@ async function afterJoinAuth(json) {
   await render();
 }
 
+// アプリで入る人への案内。招待コードの欄に貼るリンクは、いま開いているこのページのアドレス。
+function joinAppCard() {
+  const url = location.origin + location.pathname;
+  const input = h('input', { id: 'ac-join-app-url', class: 'ac-invite-url', type: 'text', readonly: true, value: url, 'aria-label': '招待リンク' });
+  const copy = h('button', { id: 'ac-join-app-copy', class: 'ac-btn ac-btn-ghost', type: 'button' }, 'リンクをコピー');
+  copy.addEventListener('click', async () => {
+    const ok = await copyText(url, input);
+    setMsg(ok ? '招待リンクをコピーしました。' : 'コピーできませんでした。リンクを選択して手動でコピーしてください。', ok ? 'ok' : 'error');
+  });
+  return h('section', { id: 'ac-join-app', class: 'ac-card' }, h('h2', {}, 'アプリで参加する'),
+    h('ol', { class: 'ac-list' },
+      h('li', {}, 'App Store で「Sailviz Field」を入れます。'),
+      h('li', {}, 'はじめての人は「新規登録」の「所属チームの招待コード」に、下のリンクを貼ります。'),
+      h('li', {}, '登録済みの人は「設定」の「所属チーム」に貼り、「参加する」を押します。')),
+    input,
+    h('div', { class: 'ac-row' }, ...(APP_STORE_URL ? [h('a', { class: 'ac-btn', href: APP_STORE_URL, target: '_blank', rel: 'noopener' }, 'App Store で開く')] : []), copy));
+}
+
 function joinedCard(orgName) {
   return joinCard(h('p', { id: 'ac-join-result', 'data-state': 'ok' }, `${orgName} に参加しました。すでに参加済みだった場合も、この表示になります。`),
+    h('p', {}, 'アプリ「Sailviz Field」には、同じアカウントでログインします。'),
     h('div', { class: 'ac-row' }, h('a', { class: 'ac-btn', href: '/' }, 'SailViz へ'), h('a', { class: 'ac-btn ac-btn-ghost', href: '/account' }, 'アカウントのページへ')));
 }
 
@@ -724,8 +744,8 @@ function renderJoinLoggedOut(tab) {
   const tabs = h('div', { class: 'ac-tabs', role: 'tablist' },
     ...[['login', 'ログイン'], ['register', '新規登録']].map(([id, label]) =>
       h('button', { id: `ac-tab-${id}`, class: 'ac-tab', type: 'button', role: 'tab', 'aria-selected': String(id === tab), onclick: () => renderJoinLoggedOut(id) }, label)));
-  mount(joinCard(
-    h('p', { id: 'ac-join-login-note' }, '組織への招待リンクです。ログインまたは新規登録をすると、この組織に参加します。'),
+  mount(joinAppCard(), joinCard(
+    h('p', { id: 'ac-join-login-note' }, 'Web でログインまたは新規登録をしても、この組織に参加できます。アプリには、同じアカウントでログインします。'),
     tabs, tab === 'register' ? registerForm(afterJoinAuth, code) : loginForm(afterJoinAuth, code)));
 }
 

@@ -2,8 +2,10 @@
 // ホーム画面(直近の練習・全体目標・使い方ガイド)の純関数。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { APP_GUIDE } from '../src/appguide.js';
 import {
-  TEAM_GOAL_KEY, teamGoalOf, setTeamGoal, latestPractice, recentPracticeHtml, memberGoalsHtml, guideHtml, GUIDE_STEPS,
+  TEAM_GOAL_KEY, teamGoalOf, setTeamGoal, latestPractice, recentPracticeHtml, memberGoalsHtml, guideHtml, appGuideHtml, GUIDE_STEPS,
 } from '../src/homeview.js';
 import { decomposeRoadmap, assembleRoadmap } from '../server/domain/overlayRows.js';
 
@@ -90,11 +92,36 @@ test('memberGoalsHtml: 目標がある部員だけ、段階の進み具合つき
   assert.match(memberGoalsHtml({}, members), /まだ登録されていません/);
 });
 
-test('guideHtml: 全手順を番号付きで出し、画面遷移か組織管理へのリンクを持つ', () => {
+test('guideHtml: 全項目を出し、画面遷移か組織管理へのリンクを持つ', () => {
   const html = guideHtml();
   assert.equal((html.match(/class="hs-guide-step"/g) || []).length, GUIDE_STEPS.length);
   assert.match(html, /data-home-nav="progress"/);
   assert.match(html, /data-home-nav="study"/);
   assert.match(html, /「プロ動画」「コーチング\(beta\)」フォルダの動画/, '勉強ページのガイドは両方のフォルダ');
   assert.match(html, /href="\/account#org"/);
+});
+
+test('guideHtml: 細かい説明は「くわしく」に畳み、風軸が推定値であることは畳まず出す', () => {
+  const html = guideHtml();
+  assert.equal((html.match(/<details/g) || []).length, GUIDE_STEPS.filter((s) => s.more).length);
+  const vmg = GUIDE_STEPS.find((s) => s.title.startsWith('VMG'));
+  assert.match(vmg.text, /推定値/);
+});
+
+test('appGuideHtml: まとまりごとに見出し・手順・画像を出し、画像はリポジトリにある', () => {
+  const html = appGuideHtml();
+  const items = APP_GUIDE.flatMap((g) => g.items);
+  assert.equal((html.match(/class="hs-app-item"/g) || []).length, items.length);
+  assert.match(html, /招待リンクをコピー/);
+  assert.match(html, /所属チームの招待コード/);
+  for (const it of items) {
+    assert.ok(it.shot.alt, it.title);
+    assert.ok(existsSync(new URL(`..${it.shot.src}`, import.meta.url)), it.shot.src);
+  }
+});
+
+test('appGuideHtml: App Store のボタンは、アドレスがあるときだけ出す', () => {
+  assert.doesNotMatch(appGuideHtml(APP_GUIDE, null), /App Store で開く/);
+  const html = appGuideHtml(APP_GUIDE, 'https://apps.apple.com/jp/app/id1');
+  assert.equal((html.match(/href="https:\/\/apps\.apple\.com\/jp\/app\/id1"/g) || []).length, 1);
 });

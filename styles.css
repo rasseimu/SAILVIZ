@@ -319,14 +319,30 @@ body.view-top #color-menu { display: none !important; }
 .hs-member-name { font-weight: 600; min-width: 6em; }
 .hs-member-text { flex: 1; min-width: 10em; word-break: break-word; }
 .hs-member-prog { font-size: 12px; color: var(--gd-blue); }
-.hs-guide { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px;
+.hs-guide-card > h2 { font-size: 20px; }
+.hs-guide-card h3 { margin: 32px 0 12px; font-size: 16px; color: var(--gd-text); }
+.hs-guide-card .hs-app-group:first-child h3 { margin-top: 16px; }
+/* アプリの使い方: 画面の画像と手順を横に並べる */
+.hs-app-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 32px 24px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); }
+.hs-app-item { display: flex; gap: 20px; align-items: flex-start; min-width: 0; }
+.hs-app-shot { flex: 0 0 auto; width: 220px; height: auto; border: 1px solid var(--gd-border-strong); border-radius: 16px; }
+.hs-app-body { min-width: 0; }
+.hs-app-body h4 { margin: 4px 0 8px; font-size: 16px; font-weight: 600; }
+.hs-app-steps { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.7; }
+.hs-app-steps li + li { margin-top: 4px; }
+.hs-app-note { margin: 12px 0 0; font-size: 13px; line-height: 1.6; color: var(--gd-text2); }
+.hs-store { display: inline-block; margin-top: 12px; text-decoration: none; }
+@media (max-width: 640px) { .hs-app-item { flex-direction: column; gap: 12px; } .hs-app-shot { width: min(100%, 240px); } }
+/* Web の使い方 */
+.hs-guide { list-style: none; margin: 0; padding: 0; display: grid; gap: 20px 24px;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
-.hs-guide-step { display: flex; gap: 12px; padding: 12px; border: 1px solid var(--gd-border); border-radius: var(--radius); }
-.hs-guide-num { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
-  border-radius: 50%; background: var(--gd-blue-soft); color: var(--gd-blue); font-size: 13px; font-weight: 700; }
-.hs-guide-body { min-width: 0; }
+.hs-guide-step { min-width: 0; padding-top: 12px; border-top: 1px solid var(--gd-border); }
 .hs-guide-title { font-weight: 600; font-size: 14px; }
-.hs-guide-body p { margin: 4px 0 6px; font-size: 13px; color: var(--gd-text2); line-height: 1.6; }
+.hs-guide-step p { margin: 4px 0 6px; font-size: 13px; color: var(--gd-text2); line-height: 1.6; }
+.hs-guide-more { margin: 0 0 6px; font-size: 13px; line-height: 1.6; color: var(--gd-text2); }
+.hs-guide-more summary { cursor: pointer; }
+.hs-guide-more ul { margin: 4px 0; padding-left: 18px; }
 .hs-guide-link { font: inherit; font-size: 13px; padding: 0; color: var(--gd-blue); background: none; border: 0;
   cursor: pointer; text-decoration: none; }
 .hs-guide-link:hover { text-decoration: underline; }

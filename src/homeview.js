@@ -4,6 +4,7 @@
 import { formatKt, formatDuration, formatWindDeg } from './daysummaryview.js';
 import { roadmapProgress } from './roadmapstore.js';
 import { icon } from './icons.js';
+import { APP_GUIDE, APP_STORE_URL } from './appguide.js';
 
 // 部全体の目標は roadmap オーバーレイの予約キーに置く(部員のキーはフルネームなので衝突しない)。
 // 形は部員エントリと同じ {goal, milestones} にして、DB の行分解(overlayRows.js)をそのまま通す。
@@ -101,41 +102,58 @@ export function memberGoalsHtml(roadmap, members) {
   return `<ul class="hs-member-goals">${rows.join('')}</ul>`;
 }
 
-// 使い方ガイド。nav は押したときに開く画面(data-home-nav。app.js の NAV_ACTIONS のキー)。
+// Web の使い方。nav は押したときに開く画面(data-home-nav。app.js の NAV_ACTIONS のキー)。more は「くわしく」で開く細かい説明。
 export const GUIDE_STEPS = [
   { icon: 'folder', title: '練習データを取り込む', nav: 'home',
-    text: '「練習データ」で「新規練習」を押し、各艇の GPS ログ(CSV)を読み込みます。動画フォルダを選ぶと、練習時間内の動画も自動で取り込めます。' },
-  { icon: 'map', title: '軌跡を再生して振り返る', nav: 'home',
-    text: '地図上で全艇の軌跡を同時に再生できます。「VMG」で区間ごとに速かった艇を強調し、「サマリ」で練習全体の数字を確認します。'
-      + '「速度」では各艇の速度の推移を1つのグラフで表示します。再生時刻(赤い縦線)を中央に、波形が右から左へ流れ、ホイールや −/+ で表示する時間の幅を変えられます(初期は20秒)。背景と下バーは推定走種で、薄い灰色がクローズ、濃い灰色がランニングです(パネルはドラッグで移動、右下の角で拡大縮小)。'
-      + '速度は GPS 座標の移動距離から求めています(前後±5秒で平均)。' },
-  { icon: 'award', title: 'VMG で艇どうしを比べる', nav: 'home',
-    text: '「VMG」を ON にすると、30秒ごとに同じ走種で VMG(推定風軸方向の前進成分)が最も良い艇が発光します。'
-      + 'パネルの勝率は、各艇が比較に参加した時間のうち最良だった割合です。'
-      + 'タック・ジャイブ(推定風軸を艇首・艇尾が横切った時点)の位置には地図にピン(T/G)が立ち、前後3秒で減速が最も小さかったタック・ジャイブ各上位3本をパネルに表示します(行を押すとその3秒前へ移動)。減速がほぼ 0 のタックは誤検出として自動で外します。ほかの誤検出は下バーで区間を選び、右クリック →「タック/ジャイブを除外」で外せます。'
-      + '風軸は GPS からの推定値(または手動設定)で、実測値ではありません。' },
-  { icon: 'edit-3', title: '反省を書いて保存する', nav: 'home',
-    text: '左の「反省を追加」で今日の目標・課題・発見を記録し、「保存」で部内に共有します。議事録からの一括取込もできます。' },
-  { icon: 'trending-up', title: '進捗と目標を管理する', nav: 'progress',
-    text: '「進捗管理」で部員ごとの課題の変化やコメントを確認し、目標ロードマップで段階ごとの達成を管理します。' },
+    text: '「新規練習」を押し、各艇の GPS ログ(CSV)を読み込みます。動画フォルダを選ぶと、練習時間内の動画も取り込めます。' },
+  { icon: 'map', title: '軌跡を再生する', nav: 'home',
+    text: '地図の上で全艇の軌跡を同時に再生し、「サマリ」で練習全体の数字を確認します。',
+    more: ['「速度」は、各艇の速度の推移を1つのグラフに重ねます。赤い縦線が再生中の時刻です。',
+      'ホイールか −/+ で、表示する時間の幅を変えられます(初期は20秒)。パネルはドラッグで動かせ、右下の角で大きさを変えられます。',
+      '背景と下バーは推定した走りの種類です。薄い灰色がクローズ、濃い灰色がランニングです。',
+      '速度は、GPS の位置の変化から求めています(前後±5秒の平均)。'] },
+  { icon: 'award', title: 'VMG で艇を比べる', nav: 'home',
+    text: '「VMG」を ON にすると、30秒ごとに、風上・風下へいちばん速く進んだ艇が光ります。風軸は GPS からの推定値か手動の設定で、実測値ではありません。',
+    more: ['勝率は、比較に参加した時間のうち、その艇が最良だった割合です。',
+      'タック(T)とジャイブ(G)の位置には、地図にピンが立ちます。',
+      'パネルには、減速が小さかったタックとジャイブが3本ずつ並びます。押すと、その3秒前へ移動します。',
+      '減速がほぼ 0 のタックは、誤検出として自動で外します。ほかの誤検出は、下バーで区間を選び、右クリックの「タック/ジャイブを除外」で外せます。'] },
+  { icon: 'edit-3', title: '反省を書く', nav: 'home',
+    text: '「反省を追加」で目標・課題・発見を書き、「保存」で部内に共有します。議事録からまとめて取り込むこともできます。' },
+  { icon: 'trending-up', title: '進捗と目標を見る', nav: 'progress',
+    text: '部員ごとの課題の変化とコメントを確認し、目標ロードマップで段階ごとの達成を管理します。' },
   { icon: 'film', title: 'プロ動画で勉強する', nav: 'study',
-    text: '「プロ動画」で、動画フォルダ(練習動画)の中の「プロ動画」「コーチング(beta)」フォルダの動画を一覧から選んで再生します。'
-      + '「今の位置にコメント」でその瞬間にコメントを付けると、組織のメンバーが再生中にその瞬間で見られます。動画はサーバーに送りません。' },
+    text: '一覧から動画を選んで再生します。「今の位置にコメント」で、その瞬間にコメントを残せます。',
+    more: ['動画フォルダ(練習動画)の中の「プロ動画」「コーチング(beta)」フォルダの動画が並びます。', 'コメントは、組織のメンバーが同じ瞬間に見られます。動画はサーバーに送りません。'] },
   { icon: 'tool', title: 'セッティングを比べる', nav: 'dashboard',
-    text: '「チューニングダッシュボード」で艇ごとのリグ設定と風速を並べ、速かった日の設定を再現します。' },
+    text: '艇ごとのリグ設定と風速を並べ、速かった日の設定を再現します。' },
   { icon: 'building-2', title: '組織とメンバーを管理する', href: '/account#org',
-    text: '左下のアカウント → 「組織管理」で、メールアドレスの変更・組織の追加・招待リンクの発行ができます。' },
+    text: 'メールアドレスの変更、組織の追加、招待リンクの発行と失効ができます。' },
 ];
 
+const appItemHtml = (it, storeUrl) => '<li class="hs-app-item">'
+  + `<img class="hs-app-shot" src="${escapeHtml(it.shot.src)}" alt="${escapeHtml(it.shot.alt)}" width="603" height="840" loading="lazy" />`
+  + `<div class="hs-app-body"><h4>${escapeHtml(it.title)}</h4>`
+  + `<ol class="hs-app-steps">${it.steps.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ol>`
+  + (it.note ? `<p class="hs-app-note">${escapeHtml(it.note)}</p>` : '')
+  + (it.store && storeUrl ? `<a class="hs-btn hs-btn-primary hs-store" href="${escapeHtml(storeUrl)}" target="_blank" rel="noopener">App Store で開く</a>` : '')
+  + '</div></li>';
+
+// アプリの使い方(画面の画像つき)。まとまりごとに見出しを付ける。
+export function appGuideHtml(groups = APP_GUIDE, storeUrl = APP_STORE_URL) {
+  return groups.map((g) => `<section class="hs-app-group"><h3>${escapeHtml(g.title)}</h3>`
+    + `<ul class="hs-app-items">${g.items.map((it) => appItemHtml(it, storeUrl)).join('')}</ul></section>`).join('');
+}
+
 export function guideHtml(steps = GUIDE_STEPS) {
-  return '<ol class="hs-guide">' + steps.map((s, i) => {
+  return '<ul class="hs-guide">' + steps.map((s) => {
     const target = s.href
       ? `<a class="hs-guide-link" href="${escapeHtml(s.href)}">開く ${icon('arrow-right')}</a>`
       : `<button type="button" class="hs-guide-link" data-home-nav="${escapeHtml(s.nav)}">開く ${icon('arrow-right')}</button>`;
+    const more = s.more
+      ? `<details class="hs-guide-more"><summary>くわしく</summary><ul>${s.more.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul></details>` : '';
     return '<li class="hs-guide-step">'
-      + `<span class="hs-guide-num">${i + 1}</span>`
-      + `<div class="hs-guide-body"><div class="hs-guide-title">${icon(s.icon)} ${escapeHtml(s.title)}</div>`
-      + `<p>${escapeHtml(s.text)}</p>${target}</div>`
-      + '</li>';
-  }).join('') + '</ol>';
+      + `<div class="hs-guide-title">${icon(s.icon)} ${escapeHtml(s.title)}</div>`
+      + `<p>${escapeHtml(s.text)}</p>${more}${target}</li>`;
+  }).join('') + '</ul>';
 }

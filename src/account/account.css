@@ -44,6 +44,8 @@
 .ac-table-wrap { overflow-x: auto; }
 .ac-table { border-collapse: collapse; width: 100%; font-size: 14px; }
 .ac-table th, .ac-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--ac-border); overflow-wrap: anywhere; }
+#ac-join-app { display: grid; gap: 12px; }
+#ac-join-app h2 { margin: 0; }
 .ac-list { margin: 0; padding-left: 20px; font-size: 14px; }
 #ac-invites { list-style: none; padding-left: 0; display: grid; gap: 12px; }
 .ac-invite-row { border: 1px solid var(--ac-border); border-radius: 8px; padding: 10px; display: grid; gap: 6px; }
