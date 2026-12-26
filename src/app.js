@@ -69,7 +69,7 @@ import {
 import { renderDaySummaryHtml } from './daysummaryview.js';
 import { isDaySummaryShape } from './daysummaryschema.js';
 import {
-  teamGoalOf, setTeamGoal, latestPractice, recentPracticeHtml, memberGoalsHtml, guideHtml,
+  teamGoalOf, setTeamGoal, latestPractice, recentPracticeHtml, memberGoalsHtml, guideHtml, appGuideHtml,
 } from './homeview.js';
 
 // トラック自動割当＆色変更メニューの共通パレット(識別しやすい12色)。
@@ -1078,6 +1078,7 @@ $('ds-modal').addEventListener('click', async (e) => {
 let topRecent = null; // ホームに出している直近の練習(要約)
 
 async function renderTop() {
+  $('top-app-guide').innerHTML = appGuideHtml();
   $('top-guide').innerHTML = guideHtml();
   const recentEl = $('top-recent');
   try {
