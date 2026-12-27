@@ -2,7 +2,7 @@
 // 退会した人のデータを DB から消す(設計書 v2 §4.3・プライバシーポリシー §4)。戻せない。
 // トランザクションは張らない(呼び出し側 deleteMe の中で、アカウントの匿名化と一緒に確定・巻き戻しする)。
 //  消す:   本人の記録(点列・チャンク・乗員)・レース記録・個人の練習日・反省(進捗とコメントも)・ロードマップ
-//          016 の表: 大会の予定・レースへの参加(位置の点・ペナルティも)・本人が書いたコメント・本人が作った共有と許可・
+//          016 の表: 大会の予定・レースへの参加(位置の点・ペナルティも)・本人が書いたコメント(018 の宛先の行も。本人が宛先の行も)・本人が作った共有と許可・
 //          本人への許可・本人が共有した動画。消える記録と個人の練習日につくコメント・共有(と許可)も消す。
 //          017 の表: ブロック(本人がブロックした行と、本人がブロックされた行)。
 //  戻す:   旧名簿の名前で本人に結び付いた部の旧データ(結び付ける前の持ち主なしへ)。名前の一致は本人の証明にならず、
@@ -64,7 +64,9 @@ export function eraseUserData(db, { userId, now }) {
   db.prepare('DELETE FROM race_entries WHERE user_id = ?').run(userId);
   for (const sid of gone) db.prepare('UPDATE race_entries SET session_id = NULL WHERE session_id = ?').run(sid);
   db.prepare('DELETE FROM race_videos WHERE shared_by_user_id = ?').run(userId);
-  // コメント: 本人が書いたもの(どこへでも)と、消える記録・個人の練習日につくもの(書いた人が誰でも)。
+  // コメント: 本人が書いたもの(どこへでも)と、消える記録・個人の練習日につくもの(書いた人が誰でも)。消したコメントの宛先は DB のトリガー(018)が消す。
+  // ほかの人のコメントに残る、本人が宛先の行も消す。
+  db.prepare('DELETE FROM comment_mentions WHERE user_id = ?').run(userId);
   db.prepare('DELETE FROM comments WHERE author_user_id = ?').run(userId);
   for (const sid of gone) db.prepare("DELETE FROM comments WHERE target_type = 'session' AND target_id = ?").run(sid);
   for (const pd of personalDays) db.prepare("DELETE FROM comments WHERE target_type = 'day' AND target_id = ?").run(pd);

@@ -12,6 +12,7 @@ import { createAuthRoute, unavailableRoute } from './routes/auth.js';
 import { createOrgsRoute } from './routes/orgs.js';
 import { createOrgPracticeRoute } from './routes/orgPractice.js';
 import { createDayAnalysisService } from './dayAnalysisService.js';
+import { createCommentMomentService } from './commentMomentService.js';
 import { createSessionsRoute } from './routes/sessions.js';
 import { createMeRoute } from './routes/me.js';
 import { createGoalsRoute } from './routes/goals.js';
@@ -20,6 +21,7 @@ import { createPracticeDaysRoute } from './routes/practiceDays.js';
 import { createVideosRoute, createVideoStreamer } from './routes/videos.js';
 import { createVideoCommentsRoute } from './routes/videoComments.js';
 import { createCommentsRoute } from './routes/comments.js';
+import { createReflectionFeedRoute } from './routes/reflectionFeed.js';
 import { createReportsRoute } from './routes/reports.js';
 import { createBlocksRoute } from './routes/blocks.js';
 import { createRacesRoute } from './routes/races.js';
@@ -113,8 +115,15 @@ export function createApi({
   });
   // 練習日・記録・動画を主体が読めるかの窓口(練習日 API・コメント・通報が共有。規則は domain/comments.js の 1 か所)。
   const practiceAccess = accounts && app && sessions ? createPracticeAccess({ app, sessions, videos }) : null;
+  // コメントを作るときの、時刻・走り・レースの判定(018。コメントと共有リンクが共用する)。
+  const commentMoment = practiceAccess
+    ? createCommentMomentService({ sessions, videos, races: accounts ? races : null, access: practiceAccess }) : null;
   // コメント(016。練習日・記録・動画につく)。comments(commentsRepo)は STORAGE=db のときだけ。無ければ 503。
-  const commentsRoute = createCommentsRoute({ comments: accounts ? comments : null, access: practiceAccess, accounts, now: authOptions.now });
+  const commentsRoute = createCommentsRoute({ comments: accounts ? comments : null, access: practiceAccess, accounts, moment: commentMoment, now: authOptions.now });
+  // 反省の一覧(018。自分宛てのコメント)。保存値だけを返すので、解析(analyzeDay)も走りの判定(commentMoment)も渡さない。
+  const reflectionFeedRoute = createReflectionFeedRoute({
+    comments: accounts ? comments : null, access: practiceAccess, accounts, races: accounts ? races : null,
+  });
   // 通報(016)。運営への通知は、送り先 reportMailTo(index.js が環境変数 REPORT_MAIL_TO から渡す)があるときだけ。
   const reportsRoute = createReportsRoute({
     comments: accounts ? comments : null, access: practiceAccess, accounts, races: accounts ? races : null, mailer: apiMailer, reportMailTo: reportMailTo || null, now: authOptions.now,
@@ -134,7 +143,7 @@ export function createApi({
   // 練習日の共有リンク(016)。shares(sharesRepo)は STORAGE=db のときだけ。無ければ 503。読める人の規則は domain/comments.js の readableViaShare(通常の練習日 API とは別)。
   const sharesRoute = createSharesRoute({
     shares: accounts ? shares : null, access: practiceAccess, accounts, sessions: accounts ? sessions : null, comments: accounts ? comments : null,
-    streamer: videoStreamer, analyzeDay, baseUrl: baseUrl || 'http://localhost:8000', now: authOptions.now,
+    streamer: videoStreamer, analyzeDay, moment: commentMoment, baseUrl: baseUrl || 'http://localhost:8000', now: authOptions.now,
   });
   // 練習日の器(Phase 4。§7)。app・sessions が無ければ /api/practice-days* は 503。件数(動画・コメント)は videos・comments があるときだけ。
   const practiceDaysRoute = createPracticeDaysRoute({
@@ -254,6 +263,7 @@ export function createApi({
       if (await videoCommentsRoute(req, res, ctx)) return true;
       if (await studyCommentsRoute(req, res, ctx)) return true;
       if (await commentsRoute(req, res, ctx)) return true;
+      if (await reflectionFeedRoute(req, res, ctx)) return true;
       if (await reportsRoute(req, res, ctx)) return true;
       if (await blocksRoute(req, res, ctx)) return true;
       if (await racesRoute(req, res, ctx)) return true;

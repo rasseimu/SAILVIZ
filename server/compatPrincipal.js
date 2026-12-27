@@ -11,6 +11,12 @@ import { isViewer, extractCredentials, parseCookies } from './auth.js';
 import { resolveIdentity, sameSecret } from './accountAuth.js';
 import { legacySharedPrincipal, user } from './domain/policy.js';
 
+// そのアカウントが所属する組織の ID(所属した順)。
+const orgIdsOf = (accounts, userId) => (accounts ? accounts.listMembershipsOfUser(userId).map((m) => m.org_id) : []);
+
+// リクエストの無いところで「そのユーザーは読めるか」を調べるための主体(所属は今の DB の状態)。メンションの宛先の確認が使う。
+export const userSubject = (accounts, userId) => user(userId, orgIdsOf(accounts, userId), null);
+
 export function resolveSubject(req, {
   token, viewEnabled, viewSecret, accounts, migrationOrgId, now = Date.now(),
 }) {
@@ -24,7 +30,7 @@ export function resolveSubject(req, {
         && sameSecret(parseCookies(req.headers.cookie).sailviz_view, viewSecret)) {
       return legacySharedPrincipal({ orgId, canWrite: true });
     }
-    const orgIds = accounts ? accounts.listMembershipsOfUser(id.user.id).map((m) => m.org_id) : [];
+    const orgIds = orgIdsOf(accounts, id.user.id);
     // 表示中の組織: X-Sailviz-Org ヘッダー(所属組織のみ有効)。なし/空は所属の先頭。所属外は orgForbidden。
     const wanted = String(req.headers['x-sailviz-org'] ?? '').trim();
     if (!wanted) return user(id.user.id, orgIds, orgIds[0] ?? null);

@@ -14,7 +14,10 @@
 //   GET    /api/shared-practice/:shareId/sessions/:sid/track                { id, name(艇番), color, points, bounds, tRange, excludedIntervals? }
 //   GET    /api/shared-practice/:shareId/analysis?with=sid,sid              { boats, vmg }(風軸・タック/ジャイブ・VMG。形は domain/dayAnalysis.js)。with は地図に重ねる自分の記録(自分のもの以外は無視)
 //   GET    /api/shared-practice/:shareId/videos/:vid/stream | /media         再生(練習動画と同じ処理 createVideoStreamer)
-//   POST   /api/shared-practice/:shareId/comments { targetType: day|session|video, targetId, positionMs?, tag?, text } → 201 で 1 件(上のコメントの形)。permission が comment のときだけ(view は 403)
+//   POST   /api/shared-practice/:shareId/comments { targetType: day|session|video, targetId, positionMs?, tag?, text, atMs?, attributes? } → 201 で 1 件(上のコメントの形)。permission が comment のときだけ(view は 403)
+//          時刻・走り・レース(018)は通常のコメントと同じように保存する。走りとレースは、この共有で見える記録だけから決める(レースは開いた人が読めるものだけ)。
+//          撮影対象の艇が共有で見えない動画は、多数決にせず、走りもレースも付けない。
+//          メンション(空でない mentions)と note は受け付けない(422)。応答に宛先(userId を含む)は出さない。
 // 共有で読めるものは、通常の練習日 API とは別の規則 domain/comments.js の readableViaShare:
 //   team = org・public の確定した記録とその日の再生できる動画すべて / own = 作った人が持ち主の記録(private も)と、作った人が上げた動画だけ。反省は出さない。
 //   練習日のコメントは開いた人に読める(own では、作った人と読んでいる本人が書いた分だけ。部員と team は全部)。見えない記録・動画のコメントは出さない。
@@ -27,7 +30,7 @@
 import { send } from './http.js';
 import { err, readJson } from './jsonApi.js';
 import { displayNameFor } from '../domain/displayName.js';
-import { validateCommentCreate, shareScopeFor, shareUsable, readableViaShare } from '../domain/comments.js';
+import { validateCommentCreate, orderedAttributes, shareScopeFor, shareUsable, readableViaShare } from '../domain/comments.js';
 import { validateShareCreate, validateShareOpen } from '../domain/shares.js';
 import { blockedOf } from '../blocking.js';
 
@@ -52,7 +55,7 @@ const WITH_BODY = new Set(['create', 'open', 'comment']);
 const WITH_MAX = 10;
 const NEEDS_STREAMER = new Set(['stream', 'media']);
 
-export function createSharesRoute({ shares, access, accounts, sessions, comments, streamer = null, analyzeDay = null, baseUrl, now = () => Date.now() }) {
+export function createSharesRoute({ shares, access, accounts, sessions, comments, streamer = null, analyzeDay = null, moment = null, baseUrl, now = () => Date.now() }) {
   const base = String(baseUrl || 'http://localhost:8000').replace(/\/+$/, '');
 
   // 本文(JSON)を読む。読めなければ応答を送って undefined。
@@ -243,11 +246,21 @@ export function createSharesRoute({ shares, access, accounts, sessions, comments
       const r = resolve(me, m[1], blocked);
       if (!r) return notFound(res, '共有された練習');
       if (!r.view.canComment) return err(res, 403, 'forbidden', 'このリンクではコメントを書けません');
+      const m0 = body?.mentions;
+      if (m0 !== undefined && m0 !== null && !(Array.isArray(m0) && m0.length === 0)) return err(res, 422, 'invalid_input', '共有された練習ではメンションできません');
+      if (body?.targetType === 'note') return err(res, 422, 'invalid_input', '共有された練習に note は書けません');
       const v = validateCommentCreate(body);
       if (!v.ok) return err(res, 422, 'invalid_input', v.message);
       const orgId = orgOfTarget(r.view, v.value);
       if (orgId === undefined) return notFound(res, '対象');
-      const c = comments.insert({ ...v.value, orgId, authorUserId: me.userId, now: now() });
+      const { targetType, targetId, positionMs } = v.value;
+      // sessionRows: 走りの多数決とレースは、この共有で見える記録だけから決める。
+      const found = moment?.resolve(me, { targetType, targetId, positionMs, atMs: v.value.atMs, sessionRows: r.view.sessions })
+        ?? { atMs: v.value.atMs, sail: null, raceId: null };
+      const c = comments.insert({
+        ...v.value, atMs: found.atMs, raceId: found.raceId, attributes: orderedAttributes([...v.value.attributes, found.sail]),
+        orgId, authorUserId: me.userId, now: now(),
+      });
       return send(res, 201, commentJsonOf(me)(c));
     },
   };

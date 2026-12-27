@@ -1,8 +1,8 @@
 // server/domain/comments.js
 // コメント・通報の入力検証と、練習日・記録・動画を主体が読めるかの判定(純関数。DB・HTTP・時刻に触れない)。016。
 // 検証の戻り値は { ok:true, value } または { ok:false, message }(domain/goals.js と同じ形)。
-//  - POST /api/comments の targetType・targetId・positionMs・tag・text(text は旧動画コメントと同じ validateCommentText)
-//  - PATCH /api/comments/:id の text・tag
+//  - POST /api/comments の targetType・targetId・positionMs・tag・text(text は旧動画コメントと同じ validateCommentText)・atMs・attributes・mentions
+//  - PATCH /api/comments/:id の text・tag・attributes・mentions
 //  - POST /api/reports の targetType・targetId・reason
 //
 // 「この主体はこの練習日・記録・動画を読めるか」は readableInDay の 1 か所で決める。練習日 API(routes/practiceDays.js)・
@@ -13,10 +13,13 @@
 //   練習日          見える中身が 1 つでもあるか、組織の部員、または組織なしの器の持ち主。
 //   練習日のコメント  組織の練習日は組織の部員だけ、個人の練習日は持ち主だけ(readableInDay の dayComments)。
 //   動画            その動画の組織の部員(ログインアカウント)だけ。アップロード中・失敗は出さない。
+//   note(反省ページの反省。018) 書いた本人だけ(canReadNote)。
 import { canRead, isMemberOfOrg } from './policy.js';
 import { validateCommentText, validPositionMs } from './videoComments.js';
 
-export const COMMENT_TARGET_TYPES = ['day', 'session', 'video'];
+export const COMMENT_TARGET_TYPES = ['day', 'session', 'video', 'note'];
+export const COMMENT_ATTRIBUTES = ['rig', 'upwind', 'reach', 'downwind', 'tactics']; // 保存と応答はこの順
+export const MENTIONS_MAX = 20;
 export const COMMENT_TAGS = ['good', 'issue'];
 export const REPORT_TARGET_TYPES = ['race', 'video', 'comment'];
 export const REPORT_REASON_MAX = 500;
@@ -29,31 +32,72 @@ const isUser = (s) => !!s && s.kind === 'user' && s.userId != null && !s.orgForb
 
 // ---- 入力の検証 ----
 
+// 属性を、重複を除いて決まった順にする(知らない値は落とす。検証は validAttributes)。
+export const orderedAttributes = (list) => COMMENT_ATTRIBUTES.filter((a) => list.includes(a));
+const validAttributes = (v) => Array.isArray(v) && v.every((a) => COMMENT_ATTRIBUTES.includes(a));
+const ATTRIBUTES_MESSAGE = `attributes は ${COMMENT_ATTRIBUTES.join('・')} の配列にしてください`;
+const MENTIONS_MESSAGE = `mentions は userId の配列(${MENTIONS_MAX} 人まで)にしてください`;
+// mentions の配列 → 重複を除いた userId の配列。形が違う・多すぎるなら null。
+const mentionIds = (v) => {
+  if (!Array.isArray(v) || !v.every(validId)) return null;
+  const ids = [...new Set(v)];
+  return ids.length <= MENTIONS_MAX ? ids : null;
+};
+const absent = (v) => v === undefined || v === null;
+
 // POST /api/comments。positionMs は動画だけ必須(0〜24 時間の整数 ms)。動画以外に付けたら不可(null は付けなかったことにする)。
-export function validateCommentCreate(body) {
+// atMs(海上の時刻。0 以上の整数 ms)は day・session だけ。attributes・mentions は任意。
+// note(反省ページの反省)は、対象が書いた本人(userId)。targetId は省ける(付けるなら本人の ID だけ)。mentions・positionMs・tag は付けられない。
+export function validateCommentCreate(body, { userId = null } = {}) {
   if (!isObj(body)) return bad('本文は JSON オブジェクトにしてください');
-  if (!COMMENT_TARGET_TYPES.includes(body.targetType)) return bad(`targetType は ${COMMENT_TARGET_TYPES.join('・')} のどれかにしてください`);
-  if (!validId(body.targetId)) return bad(`targetId は 1〜${TARGET_ID_MAX} 字の文字列にしてください`);
+  const { targetType } = body;
+  if (!COMMENT_TARGET_TYPES.includes(targetType)) return bad(`targetType は ${COMMENT_TARGET_TYPES.join('・')} のどれかにしてください`);
+  const note = targetType === 'note';
+  let targetId = body.targetId;
+  if (note) {
+    if (!absent(targetId) && targetId !== userId) return bad('note の targetId は省くか、自分の ID にしてください');
+    targetId = userId;
+  } else if (!validId(targetId)) return bad(`targetId は 1〜${TARGET_ID_MAX} 字の文字列にしてください`);
   let positionMs = null;
-  if (body.targetType === 'video') {
+  if (targetType === 'video') {
     if (!validPositionMs(body.positionMs)) return bad('動画のコメントには positionMs(0 以上 24 時間以内の整数 ms)が必要です');
     positionMs = body.positionMs;
-  } else if (body.positionMs !== undefined && body.positionMs !== null) {
+  } else if (!absent(body.positionMs)) {
     return bad('positionMs は動画のコメントだけに付けられます');
   }
   let tag = null;
-  if (body.tag !== undefined && body.tag !== null) {
+  if (!absent(body.tag)) {
+    if (note) return bad('note に tag は付けられません');
     if (!COMMENT_TAGS.includes(body.tag)) return bad(`tag は ${COMMENT_TAGS.join('・')} か null にしてください`);
     tag = body.tag;
   }
   const t = validateCommentText(body.text);
   if (t) return bad(t);
-  return { ok: true, value: { targetType: body.targetType, targetId: body.targetId, positionMs, tag, text: body.text } };
+  let atMs = null;
+  if (!absent(body.atMs)) {
+    if (targetType !== 'day' && targetType !== 'session') return bad('atMs は練習日・記録のコメントだけに付けられます');
+    if (!Number.isSafeInteger(body.atMs) || body.atMs < 0) return bad('atMs は 0 以上の整数 ms にしてください');
+    atMs = body.atMs;
+  }
+  let attributes = [];
+  if (!absent(body.attributes)) {
+    if (!validAttributes(body.attributes)) return bad(ATTRIBUTES_MESSAGE);
+    attributes = orderedAttributes(body.attributes);
+  }
+  let mentions = [];
+  if (!absent(body.mentions)) {
+    mentions = mentionIds(body.mentions);
+    if (!mentions) return bad(MENTIONS_MESSAGE);
+    if (note && mentions.length) return bad('note に mentions は付けられません');
+  }
+  return { ok: true, value: { targetType, targetId, positionMs, tag, text: body.text, atMs, attributes, mentions } };
 }
 
-// PATCH /api/comments/:id。送ったキーだけ検証する(tag は null で消せる)。空の更新は不可。位置は変えられない。
-export function validateCommentPatch(body) {
+// PATCH /api/comments/:id。送ったキーだけ検証する(tag は null で消せる。attributes・mentions は空の配列で消せる)。空の更新は不可。位置は変えられない。
+// targetType が note のコメントには、tag と mentions(空でないもの)を付けられない。
+export function validateCommentPatch(body, { targetType = null } = {}) {
   if (!isObj(body)) return bad('本文は JSON オブジェクトにしてください');
+  const note = targetType === 'note';
   const value = {};
   if (body.text !== undefined) {
     const t = validateCommentText(body.text);
@@ -61,8 +105,19 @@ export function validateCommentPatch(body) {
     value.text = body.text;
   }
   if (body.tag !== undefined) {
+    if (note && body.tag !== null) return bad('note に tag は付けられません');
     if (body.tag !== null && !COMMENT_TAGS.includes(body.tag)) return bad(`tag は ${COMMENT_TAGS.join('・')} か null にしてください`);
     value.tag = body.tag;
+  }
+  if (body.attributes !== undefined) {
+    if (!validAttributes(body.attributes)) return bad(ATTRIBUTES_MESSAGE);
+    value.attributes = orderedAttributes(body.attributes);
+  }
+  if (body.mentions !== undefined) {
+    const ids = mentionIds(body.mentions);
+    if (!ids) return bad(MENTIONS_MESSAGE);
+    if (note && ids.length) return bad('note に mentions は付けられません');
+    value.mentions = ids;
   }
   if (!Object.keys(value).length) return bad('更新する項目がありません');
   return { ok: true, value };
@@ -93,6 +148,11 @@ export function canDeleteComment(subject, comment, { isOrgAdmin = false } = {}) 
 }
 
 // ---- 読めるか(練習日・記録・動画) ----
+
+// note(反省ページの反省。対象は書いた本人): 本人だけ。組織の管理者にも読めない。
+export function canReadNote(subject, ownerUserId) {
+  return isUser(subject) && subject.userId === ownerUserId;
+}
 
 // 動画: その動画の組織の部員(ログインアカウント。共有ログインは不可)だけ。作りかけ(uploading)と失敗(failed)は出さない。
 // video は videosRepo の形 { orgId, status }。

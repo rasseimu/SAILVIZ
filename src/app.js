@@ -60,7 +60,7 @@ import {
   speedChartDatasets, SPEED_WINDOW_DEFAULT_MS, SPEED_WINDOW_MIN_MS, zoomWindowMs, followWindow, dataRangeFor,
   bucketMsForWindow, speedYMaxKt,
 } from './speedchart.js';
-import { pointOfSailBands } from './sailbands.js';
+import { pointOfSailBands, SAIL_BAND_FILL } from './sailbands.js';
 import { maneuverSpeedRows, topByKind, dropImplausibleManeuvers, maneuverAxisMarks } from './maneuverspeed.js';
 import { detectManeuverEvents, excludeManeuvers, addManeuverExclusion, removeManeuverExclusions } from './maneuverdetect.js';
 import {
@@ -160,11 +160,12 @@ function recomputeWindAxis() {
   recomputeVmgWinners();
 }
 
-// クローズ/ランニングの推定の帯(軸時刻)。速度の推移グラフと下バーの背景に使う。風軸を求め直したときに作り直す。
+// クローズ/リーチング/ランニングの推定の帯(軸時刻)。速度の推移グラフと下バーの背景に使う。
+// 風軸を求め直したときと、タック/ジャイブの除外を変えたとき(除外したタックは帯の風向に使わない)に作り直す。
 let sailBands = [];
 function recomputeSailBands() {
   try {
-    sailBands = pointOfSailBands(state.tracks, windSeriesByTrack, { range: globalRange(state.tracks, state.mode), mode: state.mode });
+    sailBands = pointOfSailBands(state.tracks, { range: globalRange(state.tracks, state.mode), mode: state.mode, marks: state.marks });
   } catch {
     sailBands = [];
   }
@@ -343,7 +344,7 @@ function renderVmgLegend() {
 
 // 速度の推移パネル(#speed-panel)。可視艇の速度を1つのグラフに重ねる。再生時刻を中央に置いた幅 speedWindowMs の窓を
 // 表示し、再生につれて右から左へ流れる(赤い縦線 = 再生時刻は常に中央)。ホイール / −+ で横軸(時間の幅)だけを変え、
-// 縦軸は練習全体の最大速度で固定する。背景はクローズ(薄い灰色)/ランニング(濃い灰色)の推定走種。
+// 縦軸は練習全体の最大速度で固定する。背景はクローズ(薄い灰色)/リーチング(橙)/ランニング(濃い灰色)の推定走種。
 // 系列は表示範囲の前後に余裕を持たせて作り、窓がその外に出たとき・窓幅が変わったときだけ作り直す。
 // パネルは #stage 内でドラッグ移動・右下で拡大縮小でき、位置と大きさは localStorage に保持(この端末のブラウザ内のみ)。
 // 未移動のうちは VMG 凡例の上(凡例が無ければマップ右下)に置く。
@@ -376,8 +377,7 @@ const speedCursorPlugin = {
     ctx.restore();
   },
 };
-// クローズ/ランニングの背景(下バーと同じ色)。帯は軸時刻。
-const SAIL_BAND_FILL = { upwind: 'rgba(60,64,67,0.08)', downwind: 'rgba(60,64,67,0.22)' };
+// クローズ/リーチング/ランニングの背景(下バーと同じ色 SAIL_BAND_FILL)。帯は軸時刻。
 const speedBandPlugin = {
   id: 'speedBands',
   beforeDatasetsDraw(chart) {
@@ -2396,6 +2396,7 @@ function setManeuverExclusionForCrop(exclude) {
       ? addManeuverExclusion(tr.maneuverExclusions, range)
       : removeManeuverExclusions(tr.maneuverExclusions, range);
   }
+  recomputeSailBands();
   recomputeVmgWinners();
   draw();
   statusEl.textContent = exclude

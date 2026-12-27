@@ -15,11 +15,11 @@ const ng = (r) => { assert.equal(r.ok, false); assert.equal(typeof r.message, 's
 
 test('validateCommentCreate: 練習日・記録は positionMs なし、動画は positionMs 必須', () => {
   assert.deepEqual(ok(validateCommentCreate({ targetType: 'day', targetId: 'pd_1', text: 'よい練習' })),
-    { targetType: 'day', targetId: 'pd_1', positionMs: null, tag: null, text: 'よい練習' });
+    { targetType: 'day', targetId: 'pd_1', positionMs: null, tag: null, text: 'よい練習', atMs: null, attributes: [], mentions: [] });
   assert.deepEqual(ok(validateCommentCreate({ targetType: 'session', targetId: 's1', text: 'a', tag: 'issue', positionMs: null })),
-    { targetType: 'session', targetId: 's1', positionMs: null, tag: 'issue', text: 'a' });
+    { targetType: 'session', targetId: 's1', positionMs: null, tag: 'issue', text: 'a', atMs: null, attributes: [], mentions: [] });
   assert.deepEqual(ok(validateCommentCreate({ targetType: 'video', targetId: 'v1', positionMs: 0, tag: 'good', text: 'a' })),
-    { targetType: 'video', targetId: 'v1', positionMs: 0, tag: 'good', text: 'a' });
+    { targetType: 'video', targetId: 'v1', positionMs: 0, tag: 'good', text: 'a', atMs: null, attributes: [], mentions: [] });
   // 動画で positionMs が無い・負・小数・文字列・24 時間超は不可
   for (const p of [undefined, null, -1, 1.5, '100', NaN, 86_400_001]) ng(validateCommentCreate({ targetType: 'video', targetId: 'v1', positionMs: p, text: 'a' }));
   assert.equal(ok(validateCommentCreate({ targetType: 'video', targetId: 'v1', positionMs: 86_400_000, text: 'a' })).positionMs, 86_400_000);

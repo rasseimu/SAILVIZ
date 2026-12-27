@@ -207,6 +207,11 @@ export function createAppRepo({ db }) {
     return [];
   }
 
+  // 組織のその日付の器の ID(作った順)。Web の取込で同じ日に複数できることがある。
+  function dayIdsOn(orgId, date) {
+    return db.prepare('SELECT id FROM practice_days WHERE org_id = ? AND date = ? ORDER BY created_at, id').all(orgId, date).map((r) => r.id);
+  }
+
   // 器 1 つと、その中のセッション・反省の行(位置順)。器が無ければ null。
   function dayParts(pdId) {
     const day = db.prepare('SELECT * FROM practice_days WHERE id = ?').get(pdId);
@@ -253,6 +258,6 @@ export function createAppRepo({ db }) {
     return { raceRecord: rr, sessions: db.prepare('SELECT * FROM rec_sessions WHERE race_record_id = ? ORDER BY started_ms, id').all(id) };
   }
 
-  return { listRaceRecords, raceRecordWithSessions, listDays, dayParts, patchDayWebState, getMyRoadmap, putMyRoadmap, findReflectionRows, upsertMyReflection, listMyReflections, deleteMyReflection, reflectionTarget, reflectionJson,
+  return { listRaceRecords, raceRecordWithSessions, listDays, dayIdsOn, dayParts, patchDayWebState, getMyRoadmap, putMyRoadmap, findReflectionRows, upsertMyReflection, listMyReflections, deleteMyReflection, reflectionTarget, reflectionJson,
     readableReflection, getProgress, putProgress, listComments, addComment };
 }

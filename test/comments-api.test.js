@@ -49,6 +49,7 @@ test('POST: 練習日・記録・動画にコメントを書け、1 件の形で
     id: undefined, targetType: 'day', targetId: pdId, positionMs: null, tag: 'good', text: 'よい練習でした',
     createdAt: clock, updatedAt: clock,
     author: { userId: b.user.id, name: b.user.name, accountKind: 'coach' }, canEdit: true, canDelete: true,
+    atMs: null, attributes: [], raceId: null, mentions: [],
   });
   assert.equal(h.db.prepare('SELECT org_id FROM comments WHERE id = ?').get(day.id).org_id, org.id);
 
@@ -211,6 +212,7 @@ test('GET: createdAt の昇順(同時刻は id 順)で、1 件の形で返る', 
   assert.deepEqual(got[0], {
     id: 'cm_a1', targetType: 'day', targetId: pdId, positionMs: null, tag: null, text: 'cm_a1', createdAt: 10, updatedAt: 10,
     author: { userId: a.user.id, name: a.user.name, accountKind: null }, canEdit: true, canDelete: true,
+    atMs: null, attributes: [], raceId: null, mentions: [],
   });
 });
 

@@ -122,8 +122,10 @@ export function createRacesRepo({ db }) {
     },
 
     // レースと、参加・位置の点・ペナルティ・共有した動画の紐付けを消す(記録・動画そのものは消さない)。
+    // このレースを指すコメント(018)は残し、race_id だけ外す。
     remove(id) {
       return tx(() => {
+        db.prepare('UPDATE comments SET race_id = NULL WHERE race_id = ?').run(id);
         const ids = db.prepare('SELECT id FROM race_entries WHERE race_id = ?').all(id).map((r) => r.id);
         for (const e of ids) db.prepare('DELETE FROM race_live_points WHERE entry_id = ?').run(e);
         db.prepare('DELETE FROM race_penalties WHERE race_id = ?').run(id);
@@ -168,6 +170,20 @@ export function createRacesRepo({ db }) {
         for (const r of rows) out.push({ ...raceRow(r), entryCount: Number(r.entry_count), joined: Number(r.joined) === 1 });
       }
       return out;
+    },
+
+    // その時刻に開催中で、sessionIds の記録を付けた参加があるレースの ID(コメントのレースの判定。018)。ids は何件でもよい。
+    raceIdsAt(sessionIds, atMs) {
+      const out = new Set();
+      const all = [...new Set(sessionIds)];
+      for (let i = 0; i < all.length; i += 500) {
+        const part = all.slice(i, i + 500);
+        const rows = db.prepare(`SELECT DISTINCT r.id FROM race_entries e JOIN races r ON r.id = e.race_id
+          WHERE e.session_id IN (${part.map(() => '?').join(',')}) AND r.starts_at <= ? AND (r.ended_at IS NULL OR ? <= r.ended_at)`)
+          .all(...part, atMs, atMs);
+        for (const r of rows) out.add(r.id);
+      }
+      return [...out];
     },
 
     // ---- 参加 ----
