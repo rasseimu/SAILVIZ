@@ -1,4 +1,5 @@
 import { clamp } from './timeaxis.js';
+import { SAIL_BAND_FILL } from './sailbands.js';
 
 const HANDLE_PX = 8;
 const LONG_PRESS_MS = 400;
@@ -52,9 +53,9 @@ export function createTimeline(canvas, { onCropChange, onScrub, onVideoClick, on
     state = next;
     const w = canvas.width, h = canvas.height;
     ctx.clearRect(0, 0, w, h);
-    // クローズ(薄い灰色)/ランニング(濃い灰色)の推定走種の背景(速度の推移グラフと同じ色)
+    // クローズ(薄い灰色)/リーチング(橙)/ランニング(濃い灰色)の推定走種の背景(速度の推移グラフと同じ色)
     for (const b of state.bands || []) {
-      ctx.fillStyle = b.kind === 'downwind' ? 'rgba(60,64,67,0.22)' : 'rgba(60,64,67,0.08)';
+      ctx.fillStyle = SAIL_BAND_FILL[b.kind];
       ctx.fillRect(tToX(b.start), 0, tToX(b.end) - tToX(b.start), h);
     }
     // ベースライン
@@ -62,8 +63,15 @@ export function createTimeline(canvas, { onCropChange, onScrub, onVideoClick, on
     ctx.fillRect(0, h / 2 - 2, w, 4);
     // クロップ範囲(長押し成立中はオレンジで「掴んでいる」ことを示す)
     const xL = tToX(state.crop.start), xR = tToX(state.crop.end);
-    ctx.fillStyle = lpActive ? 'rgba(230,126,34,0.30)' : 'rgba(28,114,184,0.25)';
-    ctx.fillRect(xL, 0, xR - xL, h);
+    if (state.bands?.length && !lpActive) {
+      // 帯があるときは青を重ねない(リーチングの橙が緑に見え、凡例と違ってしまう)。選んでいない側を薄くして範囲を示す
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.fillRect(0, 0, xL, h);
+      ctx.fillRect(xR, 0, w - xR, h);
+    } else {
+      ctx.fillStyle = lpActive ? 'rgba(230,126,34,0.30)' : 'rgba(28,114,184,0.25)';
+      ctx.fillRect(xL, 0, xR - xL, h);
+    }
     // タグ
     for (const ev of state.events) {
       if (ev.kind === 'range' && ev.tEnd != null) {

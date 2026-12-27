@@ -25,11 +25,12 @@ function upTo016() {
   migrate(db, all.filter((m) => m.version <= 16), 1);
   return { db, all };
 }
+const only17 = (all) => all.filter((m) => m.version <= 17); // 018 以降は別のテスト(migration-018.test.js)
 
 test('017 は user_blocks だけを足す(列・型・NOT NULL・主キーは brief のとおり)', { skip }, () => {
   const { db, all } = upTo016();
   const before = tables(db);
-  assert.equal(migrate(db, all, 2), 1);
+  assert.equal(migrate(db, only17(all), 2), 1);
   assert.deepEqual(tables(db).filter((t) => !before.includes(t)), ['user_blocks']);
   assert.deepEqual(db.prepare('PRAGMA table_info(user_blocks)').all().map((c) => ({ name: c.name, type: c.type, notnull: c.notnull, pk: c.pk, dflt: c.dflt_value })), [
     { name: 'id', type: 'TEXT', notnull: 0, pk: 1, dflt: null },
@@ -44,7 +45,7 @@ test('017 は user_blocks だけを足す(列・型・NOT NULL・主キーは br
 
 test('017: (blocker, blocked) は一意。同じ人を 2 度は入れられず、向きが逆・相手が違えば入る', { skip }, () => {
   const { db, all } = upTo016();
-  migrate(db, all, 2);
+  migrate(db, only17(all), 2);
   const uniq = db.prepare('PRAGMA index_list(user_blocks)').all().filter((i) => i.unique && i.origin === 'u')
     .map((i) => db.prepare(`PRAGMA index_info(${i.name})`).all().map((c) => c.name).join(','));
   assert.deepEqual(uniq, ['blocker_user_id,blocked_user_id']);
@@ -59,7 +60,7 @@ test('017: (blocker, blocked) は一意。同じ人を 2 度は入れられず�
 
 test('017: 退会の消去が引く blocked_user_id には索引がある', { skip }, () => {
   const { db, all } = upTo016();
-  migrate(db, all, 2);
+  migrate(db, only17(all), 2);
   const idx = db.prepare('PRAGMA index_list(user_blocks)').all().filter((i) => i.name.startsWith('idx_'))
     .map((i) => [i.name, db.prepare(`PRAGMA index_info(${i.name})`).all().map((c) => c.name).join(',')]);
   assert.deepEqual(idx, [['idx_user_blocks_blocked', 'blocked_user_id']]);
@@ -74,10 +75,10 @@ test('017 は 016 までのデータがある DB に当たり、既存の行を�
   const old = tables(db).filter((t) => t !== 'schema_migrations');
   const snap = () => Object.fromEntries(old.map((t) => [t, db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all().map((r) => ({ ...r }))]));
   const before = snap();
-  assert.equal(migrate(db, all, 2), 1);
+  assert.equal(migrate(db, only17(all), 2), 1);
   assert.deepEqual(snap(), before);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM user_blocks').get().n, 0);
-  assert.equal(migrate(db, all, 3), 0);
+  assert.equal(migrate(db, only17(all), 3), 0);
   assert.deepEqual(snap(), before);
   db.close();
 });
@@ -89,6 +90,6 @@ test('017 が途中で失敗したら戻り、記録されない(直したもの
   assert.throws(() => migrate(db, [...all.filter((m) => m.version <= 16), broken], 2), /migration 17 failed/);
   assert.equal(tables(db).includes('user_blocks'), false);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM schema_migrations WHERE version = 17').get().n, 0);
-  assert.equal(migrate(db, all, 3), 1);
+  assert.equal(migrate(db, only17(all), 3), 1);
   db.close();
 });

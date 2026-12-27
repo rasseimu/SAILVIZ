@@ -429,8 +429,10 @@
           <button type="button" id="speed-zoom-in" class="sp-zoom" title="表示する時間を狭める(ホイールでも可)" aria-label="ズームイン">+</button>
           <button type="button" id="speed-panel-close" title="閉じる" aria-label="速度の推移を閉じる">×</button>
         </div>
-        <div id="speed-panel-legend" title="背景は推定風軸に対する進路から求めた走種(表示中の艇の多数決)。推定値です">
-          <span class="sp-band sp-band-upwind"></span>クローズ <span class="sp-band sp-band-downwind"></span>ランニング（推定）
+        <div id="speed-panel-legend" title="背景は、各艇のタックから推定した風向(手で直した風軸があればそれ)に対する進路で求めた走種。表示中の艇でいちばん多い走種(同数は色なし)。推定値です">
+          <span class="sp-key"><span class="sp-band sp-band-upwind"></span>クローズ</span>
+          <span class="sp-key"><span class="sp-band sp-band-reach"></span>リーチング</span>
+          <span class="sp-key"><span class="sp-band sp-band-downwind"></span>ランニング（推定）</span>
         </div>
         <div id="speed-panel-body"><canvas id="speed-canvas"></canvas></div>
       </div>

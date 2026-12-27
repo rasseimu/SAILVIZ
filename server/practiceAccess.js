@@ -6,7 +6,7 @@
 // videos が無いサーバ(テスト)では、動画は常に空。
 // partsOfDay(絞り込み前の中身)は、共有リンクで読める人の規則(readableViaShare。routes/shares.js)が使う。
 import { sessionTarget } from './routes/sessions.js';
-import { readableInDay, canReadVideo } from './domain/comments.js';
+import { readableInDay, canReadVideo, canReadNote } from './domain/comments.js';
 
 export function createPracticeAccess({ app, sessions, videos = null }) {
   const sessionPart = (row) => ({ row, target: sessionTarget(sessions, row) });
@@ -29,6 +29,10 @@ export function createPracticeAccess({ app, sessions, videos = null }) {
     return parts ? readableInDay(subject, parts) : null;
   };
 
+  // 動画の日(組織 × 日付)の練習日の ID(読めるかは見ない。作った順)と、そのうち主体に読めるもの(day と同じ形)。無ければ空。
+  const dayIdsOfVideo = (v) => (v ? app.dayIdsOn(v.orgId, v.practiceDate) : []);
+  const daysOfVideo = (subject, v) => dayIdsOfVideo(v).map((id) => day(subject, id)).filter(Boolean);
+
   // 記録が主体に読めれば { session: 行, day: 練習日の行 | null }、読めない・無ければ null。練習日に属す記録は、その練習日の中で判定する。
   const session = (subject, sessionId) => {
     const row = sessions.get(sessionId);
@@ -44,8 +48,10 @@ export function createPracticeAccess({ app, sessions, videos = null }) {
     return canReadVideo(subject, v) ? v : null;
   };
 
-  // コメントの対象(day・session・video)が主体に読めれば { orgId }(day は練習日のコメントを読める人だけ。session・video はその記録・動画が読める人)(コメントに付ける組織。個人の練習日は null)、読めなければ null。
+  // コメントの対象(day・session・video・note)が主体に読めれば { orgId }(day は練習日のコメントを読める人だけ。session・video はその記録・動画が読める人。
+  // note は本人だけ)(コメントに付ける組織。個人の練習日と note は null)、読めなければ null。
   const target = (subject, type, id) => {
+    if (type === 'note') return canReadNote(subject, id) ? { orgId: null } : null;
     if (type === 'day') {
       const v = day(subject, id);
       return v?.dayComments ? { orgId: v.day.org_id ?? null } : null; // 練習日のコメントは組織の部員(個人の練習日は持ち主)だけ
@@ -61,5 +67,5 @@ export function createPracticeAccess({ app, sessions, videos = null }) {
     return null;
   };
 
-  return { day, session, video, target, partsOfDay };
+  return { day, dayIdsOfVideo, daysOfVideo, session, video, target, partsOfDay };
 }
