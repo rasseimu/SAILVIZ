@@ -1,5 +1,5 @@
 // server/repos/racesRepo.js
-// レース(races・race_entries・race_live_points・race_penalties・race_videos。016)の DB 窓口。
+// レース(races・race_entries・race_live_points・race_penalties・race_videos。016、race_rounds・race_round_results・race_entry_past_sessions。019)の DB 窓口。
 // 入力の検査は domain/race.js、認可は routes/races.js。ここは読み書きだけ(時刻は呼び出し側が渡す)。
 // 返す行は camelCase。参加の行は userId を持つが、API の応答には載せない(routes/races.js が項目を選んで返す)。
 import { randomBytes } from 'node:crypto';
@@ -23,6 +23,7 @@ const raceRow = (r) => (r ? {
   className: r.class_name ?? null,
   course: r.course ?? null,
   finishLine: parseLine(r.finish_line),
+  discards: Number(r.discards ?? 0),
   visibility: r.visibility,
   orgId: r.org_id ?? null,
   createdByUserId: r.created_by_user_id ?? null,
@@ -41,6 +42,15 @@ const entryRow = (r) => (r ? {
   finishSource: r.finish_source ?? null,
   joinedAt: Number(r.joined_at),
   hasTrack: Number(r.has_track ?? 0) === 1,
+} : null);
+const roundRow = (r) => (r ? {
+  id: r.id,
+  raceId: r.race_id,
+  startsAt: Number(r.starts_at),
+  goalAt: Number(r.goal_at),
+  startLine: parseLine(r.start_line),
+  finishLine: parseLine(r.finish_line),
+  windDeg: r.wind_deg ?? null,
 } : null);
 const penaltyRow = (r) => ({
   id: r.id,
@@ -62,7 +72,17 @@ const STATUS_SQL = {
 
 // その記録を指す参加から、記録・記録から出した結果(自動のフィニッシュ・自動のペナルティ)を外す。
 // 記録を消す経路(sessionsRepo.remove・dbRepo.deleteProject)が、同じトランザクションの中で呼ぶ。
+// 区切ったレース(019)は、その記録の時間の中の自動のフィニッシュだけ外す(ほかの記録から出した結果は残る)。
 export function detachSessionFromRaces(db, sessionId) {
+  const span = db.prepare('SELECT started_ms, ended_ms FROM rec_sessions WHERE id = ?').get(sessionId);
+  const entries = db.prepare(`SELECT id FROM race_entries WHERE session_id = ?1
+    UNION SELECT entry_id FROM race_entry_past_sessions WHERE session_id = ?1`).all(sessionId).map((r) => r.id);
+  for (const id of entries) {
+    db.prepare(`UPDATE race_round_results SET finished_ms = NULL, finish_source = NULL
+      WHERE entry_id = ? AND finish_source = 'auto' AND finished_ms >= ? AND finished_ms <= ?`)
+      .run(id, span?.started_ms ?? 0, span?.ended_ms ?? Number.MAX_SAFE_INTEGER);
+  }
+  db.prepare('DELETE FROM race_entry_past_sessions WHERE session_id = ?').run(sessionId);
   const ids = db.prepare('SELECT id FROM race_entries WHERE session_id = ?').all(sessionId).map((r) => r.id);
   for (const id of ids) {
     db.prepare("DELETE FROM race_penalties WHERE entry_id = ? AND source = 'auto'").run(id);
@@ -87,8 +107,23 @@ export function createRacesRepo({ db }) {
   // 参加の行(アカウント名・航跡があるか付き)。
   const ENTRY_SELECT = `SELECT e.*, u.name AS account_name,
       (EXISTS (SELECT 1 FROM rec_sessions rs JOIN tracks t ON t.session_id = rs.id WHERE rs.id = e.session_id AND rs.status = 'finalized')
+       OR EXISTS (SELECT 1 FROM race_entry_past_sessions ps JOIN rec_sessions rs ON rs.id = ps.session_id JOIN tracks t ON t.session_id = rs.id
+         WHERE ps.entry_id = e.id AND rs.status = 'finalized')
        OR EXISTS (SELECT 1 FROM race_live_points p WHERE p.entry_id = e.id)) AS has_track
     FROM race_entries e LEFT JOIN users u ON u.id = e.user_id`;
+
+  const roundsOf = (raceId) => db.prepare('SELECT * FROM race_rounds WHERE race_id = ? ORDER BY starts_at, id').all(raceId).map(roundRow);
+  const deleteRound = (id) => {
+    db.prepare('DELETE FROM race_round_results WHERE round_id = ?').run(id);
+    db.prepare('DELETE FROM race_rounds WHERE id = ?').run(id);
+  };
+  const insertRound = (raceId, r, now) => {
+    const id = genId('rr');
+    db.prepare(`INSERT INTO race_rounds (id, race_id, starts_at, goal_at, start_line, finish_line, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, raceId, r.startsAt, r.goalAt, r.startLine ? JSON.stringify(r.startLine) : null, r.finishLine ? JSON.stringify(r.finishLine) : null, now, now);
+    return id;
+  };
 
   const getRace = (id) => raceRow(db.prepare('SELECT * FROM races WHERE id = ?').get(id));
 
@@ -127,7 +162,11 @@ export function createRacesRepo({ db }) {
       return tx(() => {
         db.prepare('UPDATE comments SET race_id = NULL WHERE race_id = ?').run(id);
         const ids = db.prepare('SELECT id FROM race_entries WHERE race_id = ?').all(id).map((r) => r.id);
-        for (const e of ids) db.prepare('DELETE FROM race_live_points WHERE entry_id = ?').run(e);
+        for (const e of ids) {
+          db.prepare('DELETE FROM race_live_points WHERE entry_id = ?').run(e);
+          db.prepare('DELETE FROM race_entry_past_sessions WHERE entry_id = ?').run(e);
+        }
+        for (const r of roundsOf(id)) deleteRound(r.id);
         db.prepare('DELETE FROM race_penalties WHERE race_id = ?').run(id);
         db.prepare('DELETE FROM race_entries WHERE race_id = ?').run(id);
         db.prepare('DELETE FROM race_videos WHERE race_id = ?').run(id);
@@ -178,9 +217,11 @@ export function createRacesRepo({ db }) {
       const all = [...new Set(sessionIds)];
       for (let i = 0; i < all.length; i += 500) {
         const part = all.slice(i, i + 500);
+        const marks = part.map(() => '?').join(',');
         const rows = db.prepare(`SELECT DISTINCT r.id FROM race_entries e JOIN races r ON r.id = e.race_id
-          WHERE e.session_id IN (${part.map(() => '?').join(',')}) AND r.starts_at <= ? AND (r.ended_at IS NULL OR ? <= r.ended_at)`)
-          .all(...part, atMs, atMs);
+          WHERE (e.session_id IN (${marks}) OR e.id IN (SELECT entry_id FROM race_entry_past_sessions WHERE session_id IN (${marks})))
+            AND r.starts_at <= ? AND (r.ended_at IS NULL OR ? <= r.ended_at)`)
+          .all(...part, ...part, atMs, atMs);
         for (const r of rows) out.add(r.id);
       }
       return [...out];
@@ -198,7 +239,15 @@ export function createRacesRepo({ db }) {
       return entryRow(db.prepare(`${ENTRY_SELECT} WHERE e.race_id = ? AND e.user_id = ?`).get(raceId, userId));
     },
     entriesBySession(sessionId) {
-      return db.prepare(`${ENTRY_SELECT} WHERE e.session_id = ? ORDER BY e.joined_at, e.id`).all(sessionId).map(entryRow);
+      return db.prepare(`${ENTRY_SELECT} WHERE e.session_id = ?1 OR e.id IN (SELECT entry_id FROM race_entry_past_sessions WHERE session_id = ?1)
+        ORDER BY e.joined_at, e.id`).all(sessionId).map(entryRow);
+    },
+    // 参加に付いている記録の ID(前に付けていたもの → いまの記録)。
+    sessionIdsOf(entryId) {
+      const past = db.prepare(`SELECT ps.session_id AS id FROM race_entry_past_sessions ps LEFT JOIN rec_sessions rs ON rs.id = ps.session_id
+        WHERE ps.entry_id = ? ORDER BY rs.started_ms, ps.session_id`).all(entryId).map((r) => r.id);
+      const cur = db.prepare('SELECT session_id AS id FROM race_entries WHERE id = ?').get(entryId)?.id;
+      return cur ? [...past.filter((id) => id !== cur), cur] : past;
     },
 
     // 参加する。同じ人・同じレースの再送は艇番・表示名の更新(記録・フィニッシュ・参加の時刻はそのまま)。参加の行を返す。
@@ -230,13 +279,30 @@ export function createRacesRepo({ db }) {
       return tx(() => {
         db.prepare('DELETE FROM race_live_points WHERE entry_id = ?').run(id);
         db.prepare('DELETE FROM race_penalties WHERE entry_id = ?').run(id);
+        db.prepare('DELETE FROM race_round_results WHERE entry_id = ?').run(id);
+        db.prepare('DELETE FROM race_entry_past_sessions WHERE entry_id = ?').run(id);
         return Number(db.prepare('DELETE FROM race_entries WHERE id = ?').run(id).changes) > 0;
       });
     },
 
     // 記録を付ける・外す(sessionId が null)。外すときは、その記録から出した結果(自動のフィニッシュ・自動のペナルティ)も消す。
-    setSession(id, sessionId) {
+    // 別の記録に替えるとき、いまの記録と時間が重ならなければ、いまの記録も「前に付けていた記録」として残す(1 日の途中での録り直し。019)。
+    // keepPast が false なら残さない。外すときは、前に付けていた記録も全部外す。
+    setSession(id, sessionId, { keepPast = true } = {}) {
       tx(() => {
+        const cur = db.prepare('SELECT session_id FROM race_entries WHERE id = ?').get(id)?.session_id ?? null;
+        if (sessionId === null) {
+          db.prepare('DELETE FROM race_entry_past_sessions WHERE entry_id = ?').run(id);
+          db.prepare("UPDATE race_round_results SET finished_ms = NULL, finish_source = NULL WHERE entry_id = ? AND finish_source = 'auto'").run(id);
+        } else {
+          db.prepare('DELETE FROM race_entry_past_sessions WHERE entry_id = ? AND session_id = ?').run(id, sessionId);
+          const span = (sid) => db.prepare('SELECT started_ms AS a, ended_ms AS b FROM rec_sessions WHERE id = ?').get(sid);
+          const p = cur && cur !== sessionId && keepPast ? span(cur) : null;
+          const n = span(sessionId);
+          if (p && n && (n.a >= (p.b ?? p.a) || (n.b != null && n.b <= p.a))) {
+            db.prepare('INSERT OR IGNORE INTO race_entry_past_sessions (entry_id, session_id) VALUES (?, ?)').run(id, cur);
+          }
+        }
         db.prepare("DELETE FROM race_penalties WHERE entry_id = ? AND source = 'auto'").run(id);
         db.prepare("UPDATE race_entries SET finished_ms = NULL, finish_source = NULL WHERE id = ? AND finish_source = 'auto'").run(id);
         db.prepare('UPDATE race_entries SET session_id = ? WHERE id = ?').run(sessionId, id);
@@ -271,12 +337,12 @@ export function createRacesRepo({ db }) {
     // ---- 記録から出した結果 ----
 
     // 確定した記録から出した結果を入れる(1 つのトランザクション)。
-    //   位置の点: 消す(確定した航跡が代わりになる)
+    //   位置の点: 消す(確定した航跡が代わりになる)。keepLive なら残す(前に付けていた記録が、まだ確定していないとき)
     //   フィニッシュ: 手入力があれば触らない。無ければ自動の値(null なら無し)
     //   ペナルティ: 取り消していない自動のものを作り直す。取り消し済みの自動と同じ旋回(同じ種類で時刻が 5 秒以内)は作り直さない
-    applyAnalysis(entryId, raceId, { finishedMs, turns, now }) {
+    applyAnalysis(entryId, raceId, { finishedMs, turns, now, keepLive = false }) {
       tx(() => {
-        db.prepare('DELETE FROM race_live_points WHERE entry_id = ?').run(entryId);
+        if (!keepLive) db.prepare('DELETE FROM race_live_points WHERE entry_id = ?').run(entryId);
         const e = db.prepare('SELECT finish_source FROM race_entries WHERE id = ?').get(entryId);
         if (!e) return;
         if (e.finish_source !== 'manual') {
@@ -292,6 +358,77 @@ export function createRacesRepo({ db }) {
           ins.run(genId('rp'), raceId, entryId, t.kind, t.t, t.lat, t.lon, now);
         }
       });
+    },
+
+    // ---- 区切ったレース(019) ----
+
+    // 早い順。何レース目かは、この並びの番号。
+    roundsOf,
+
+    // 区切りを丸ごと入れ替える。id が今ある区切りと同じものは、手で付けた記号と、新しい時間の中に入る手入力のフィニッシュを残す(自動の時刻は呼び出し側が計算し直す)。
+    // 知らない id は新しい区切りとして扱う。
+    replaceRounds(raceId, list, now) {
+      tx(() => {
+        const old = new Set(roundsOf(raceId).map((r) => r.id));
+        const keep = new Set(list.map((r) => r.id).filter((id) => old.has(id)));
+        for (const id of old) if (!keep.has(id)) deleteRound(id);
+        for (const r of list) {
+          if (!keep.has(r.id)) { insertRound(raceId, r, now); continue; }
+          db.prepare('UPDATE race_rounds SET starts_at = ?, goal_at = ?, start_line = ?, finish_line = ?, updated_at = ? WHERE id = ?')
+            .run(r.startsAt, r.goalAt, r.startLine ? JSON.stringify(r.startLine) : null, JSON.stringify(r.finishLine), now, r.id);
+          db.prepare('UPDATE race_round_results SET finished_ms = NULL, finish_source = NULL WHERE round_id = ? AND (finished_ms <= ? OR finished_ms > ?)')
+            .run(r.id, r.startsAt, r.goalAt);
+        }
+        db.prepare('UPDATE races SET updated_at = ? WHERE id = ?').run(now, raceId);
+      });
+      return roundsOf(raceId);
+    },
+
+    // 区切る前からある 1 本だけのレース round を、区切りとして保存する。参加ごとのフィニッシュ(手入力かどうかも)を引き継ぐ。
+    saveSingleRound(raceId, round, now) {
+      return tx(() => {
+        const id = insertRound(raceId, round, now);
+        db.prepare(`INSERT INTO race_round_results (round_id, entry_id, finished_ms, finish_source)
+          SELECT ?, id, finished_ms, finish_source FROM race_entries WHERE race_id = ? AND finished_ms IS NOT NULL`).run(id, raceId);
+        return roundRow(db.prepare('SELECT * FROM race_rounds WHERE id = ?').get(id));
+      });
+    },
+
+    // [{ roundId, entryId, finishedMs, finishSource, code }]
+    roundResultsOf(raceId) {
+      return db.prepare('SELECT x.* FROM race_round_results x JOIN race_rounds r ON r.id = x.round_id WHERE r.race_id = ?').all(raceId).map((r) => ({
+        roundId: r.round_id, entryId: r.entry_id, finishedMs: r.finished_ms == null ? null : Number(r.finished_ms),
+        finishSource: r.finish_source ?? null, code: r.code ?? null,
+      }));
+    },
+
+    // 風向の推定(度。計算できなければ null)。
+    setRoundWind(roundId, windDeg) { db.prepare('UPDATE race_rounds SET wind_deg = ? WHERE id = ?').run(windDeg, roundId); },
+
+    // 自動のフィニッシュを入れる(手入力があれば触らない。null なら無し)。
+    setAutoRoundFinish(roundId, entryId, finishedMs) {
+      db.prepare(`INSERT INTO race_round_results (round_id, entry_id, finished_ms, finish_source) VALUES (?1, ?2, ?3, CASE WHEN ?3 IS NULL THEN NULL ELSE 'auto' END)
+        ON CONFLICT (round_id, entry_id) DO UPDATE SET finished_ms = excluded.finished_ms, finish_source = excluded.finish_source
+        WHERE race_round_results.finish_source IS NOT 'manual'`).run(roundId, entryId, finishedMs);
+    },
+
+    // 手で決める。code(記号。null なら航跡のとおり = 手入力の時刻も消す)か finishedMs(手入力。記号は消える)のどちらか。
+    setRoundResult(roundId, entryId, { code, finishedMs }) {
+      db.prepare('INSERT OR IGNORE INTO race_round_results (round_id, entry_id) VALUES (?, ?)').run(roundId, entryId);
+      const where = 'WHERE round_id = ? AND entry_id = ?';
+      if (finishedMs !== undefined) {
+        db.prepare(`UPDATE race_round_results SET finished_ms = ?, finish_source = 'manual', code = NULL ${where}`).run(finishedMs, roundId, entryId);
+      } else if (code === null) {
+        db.prepare(`UPDATE race_round_results SET finished_ms = CASE WHEN finish_source = 'manual' THEN NULL ELSE finished_ms END,
+          finish_source = CASE WHEN finish_source = 'manual' THEN NULL ELSE finish_source END, code = NULL ${where}`).run(roundId, entryId);
+      } else {
+        db.prepare(`UPDATE race_round_results SET code = ? ${where}`).run(code, roundId, entryId);
+      }
+    },
+
+    setDiscards(raceId, discards, now) {
+      db.prepare('UPDATE races SET discards = ?, updated_at = ? WHERE id = ?').run(discards, now, raceId);
+      return getRace(raceId);
     },
 
     // ---- ペナルティ ----
