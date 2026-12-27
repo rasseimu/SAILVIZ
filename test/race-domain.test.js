@@ -16,18 +16,18 @@ const H = 3600_000;
 
 // ---- 状態 ----
 
-test('raceStatus: 開始前は upcoming、開始ちょうどから live、終了の操作か 6 時間を過ぎたら ended', () => {
+test('raceStatus: 開始前は upcoming、開始ちょうどから live、終了の操作か 12 時間を過ぎたら ended', () => {
   const r = { startsAt: 1000 * H, endedAt: null };
   assert.equal(raceStatus(r, r.startsAt - 1), 'upcoming');
   assert.equal(raceStatus(r, r.startsAt), 'live');
-  assert.equal(raceStatus(r, r.startsAt + RACE_MAX_MS), 'live'); // ちょうど 6 時間はまだ live
+  assert.equal(raceStatus(r, r.startsAt + RACE_MAX_MS), 'live'); // ちょうど 12 時間はまだ live
   assert.equal(raceStatus(r, r.startsAt + RACE_MAX_MS + 1), 'ended');
   const ended = { startsAt: 1000 * H, endedAt: 1000 * H + 3 * H };
   assert.equal(raceStatus(ended, ended.startsAt + H), 'ended'); // 終了の操作が入ったら、時間が残っていても ended
   assert.equal(raceStatus(ended, ended.startsAt - 1), 'upcoming'); // 開始前の判定が先
 });
 
-test('raceWindow: 開始の 30 分前から、終了(無ければ開始 + 6 時間)まで', () => {
+test('raceWindow: 開始の 30 分前から、終了(無ければ開始 + 12 時間)まで', () => {
   assert.deepEqual(raceWindow({ startsAt: 1000, endedAt: null }), { from: 1000 - RACE_PRE_MS, to: 1000 + RACE_MAX_MS });
   assert.deepEqual(raceWindow({ startsAt: 1000, endedAt: 5000 }), { from: 1000 - RACE_PRE_MS, to: 5000 });
 });

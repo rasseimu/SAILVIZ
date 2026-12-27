@@ -180,7 +180,7 @@ test('GET /api/races: status ごとの並び・件数・joined・entryCount。al
   const upNear = await mk('upNear', now + HOUR);
   const liveOld = await mk('liveOld', now - 2 * HOUR);
   const liveNew = await mk('liveNew', now - 10 * MIN);
-  const endedTime = await mk('endedTime', now - 8 * HOUR); // 6 時間を過ぎた
+  const endedTime = await mk('endedTime', now - 14 * HOUR); // 12 時間を過ぎた
   const endedOld = await mk('endedOld', now - 20 * HOUR);
   const endedManual = await mk('endedManual', now - HOUR);
   assert.equal((await api('POST', `/api/races/${endedManual.id}/end`, a)).status, 200);
@@ -301,8 +301,8 @@ test('POST /api/races/:id/end: live を終了にする。終了済みは何も�
   const r2 = await api('POST', `/api/races/${upcoming.id}/end`, a);
   assert.equal(r2.status, 409); assert.equal((await r2.json()).error.code, 'race_not_started');
   assert.equal(h.db.prepare('SELECT ended_at FROM races WHERE id = ?').get(upcoming.id).ended_at, null);
-  // 6 時間を過ぎて自然に終わったレース: 200 のまま、endedAt は入れない
-  const old = await mkRace(a, { startsAt: state.now - 7 * HOUR });
+  // 12 時間を過ぎて自然に終わったレース: 200 のまま、endedAt は入れない
+  const old = await mkRace(a, { startsAt: state.now - 13 * HOUR });
   const r3 = await json(await api('POST', `/api/races/${old.id}/end`, a), 200);
   assert.equal(r3.status, 'ended'); assert.equal(r3.endedAt, null);
   reset();
@@ -484,7 +484,7 @@ test('POST /live: 参加者だけ・live のときだけ・200 点まで。重�
   assert.deepEqual(rows.map((r) => r.t), [RS, RS + 1000, RS + 2000]);
   assert.ok(rows[1].lat < 35.4); // 先に入った点が残る
   // レースの時間の外(開始の 30 分より前・終了より後)は入れない
-  assert.equal((await post(p, [lp(RS - 31 * MIN), lp(RS + 6 * HOUR + 1), lp(RS + 3000)])).status, 204);
+  assert.equal((await post(p, [lp(RS - 31 * MIN), lp(RS + 12 * HOUR + 1), lp(RS + 3000)])).status, 204);
   assert.deepEqual(h.db.prepare('SELECT t FROM race_live_points WHERE entry_id = ? ORDER BY t').all(e.id).map((r) => r.t), [RS, RS + 1000, RS + 2000, RS + 3000]);
   // 1 回 200 点まで、1 点でも不正なら全部不可
   assert.equal((await post(p, Array.from({ length: 201 }, (_, i) => lp(RS + 10_000 + i)))).status, 422);
@@ -512,7 +512,7 @@ test('GET /tracks: 位置の点を since より後だけ・レースの時間の
   const ep = await join(p, race.id); await join(q, race.id);
   await api('POST', `/api/races/${race.id}/live`, p, { points: [lp(RS), lp(RS + 1000), lp(RS + 2000)] });
   // レースの時間の外の点が(別の経路で)入っていても出さない
-  h.races.insertLive(ep.id, [lp(RS - 40 * MIN), lp(RS + 7 * HOUR)]);
+  h.races.insertLive(ep.id, [lp(RS - 40 * MIN), lp(RS + 13 * HOUR)]);
   const get = async (qs = '') => json(await api('GET', `/api/races/${race.id}/tracks${qs}`, q), 200);
   const all = await get();
   assert.equal(all.now, state.now);
@@ -744,8 +744,8 @@ test('結果: フィニッシュの早い順。同時刻は同順位。無い艇
   ]);
   assert.deepEqual(r.results[0], { entryId: e2.id, rank: 1, boatNo: '2', name: 'B', finishedMs: RS + 41 * MIN + 8000, elapsedMs: 41 * MIN + 8000, gapMs: 0, penaltyCount: 0 });
   assert.deepEqual(r.results[3], { entryId: e4.id, rank: null, boatNo: '4', name: 'D', finishedMs: null, elapsedMs: null, gapMs: null, penaltyCount: 0 });
-  // 検証: 開始より前・6 時間より後・小数は 422。ほかのレースの参加は 404。参加者は 403
-  for (const ms of [RS - 1, RS + 6 * HOUR + 1, 1.5, 'x', undefined]) assert.equal((await put(e4, ms)).status, 422, String(ms));
+  // 検証: 開始より前・12 時間より後・小数は 422。ほかのレースの参加は 404。参加者は 403
+  for (const ms of [RS - 1, RS + 12 * HOUR + 1, 1.5, 'x', undefined]) assert.equal((await put(e4, ms)).status, 422, String(ms));
   assert.equal((await api('PUT', `/api/races/${race.id}/entries/${e4.id}/finish`, a, {})).status, 422);
   assert.equal((await api('PUT', `/api/races/${race.id}/entries/re_nothing/finish`, a, { finishedMs: null })).status, 404);
   const other = await mkRace(a); const eo = await join(a, other.id);

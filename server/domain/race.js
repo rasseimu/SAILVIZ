@@ -2,7 +2,7 @@
 // レース(016)の規則と入力検証(純関数。DB・HTTP・時刻に触れない)。
 // 検証の戻り値は { ok:true, value } または { ok:false, message }(domain/goals.js と同じ形)。
 //
-//   状態        raceStatus: now < startsAt → upcoming、endedAt があるか startsAt + 6 時間を過ぎた → ended、それ以外 live
+//   状態        raceStatus: now < startsAt → upcoming、endedAt があるか startsAt + 12 時間を過ぎた → ended、それ以外 live
 //   読める      canReadRace(全体公開はログインした全員、組織限定はその組織の部員。通報・レース API が共有する 1 か所)
 //   管理できる  canManageRace(作成者か、主催組織の管理者)
 //   フィニッシュ finishCrossingMs(startsAt 以後に、まず線分から 300 m 以上離れてから、航跡の隣り合う 2 点が線分と最初に交わる時刻を、2 点の間で線形補間。
@@ -17,7 +17,7 @@ import { displayNameFor } from './displayName.js';
 
 export const RACE_VISIBILITIES = ['org', 'public'];
 export const PENALTY_KINDS = ['turn360', 'turn720', 'other'];
-export const RACE_MAX_MS = 6 * 3600 * 1000; // 終了の操作が無いレースは、開始からこの時間で終わったことにする
+export const RACE_MAX_MS = 12 * 3600 * 1000; // 終了の操作が無いレースは、開始からこの時間で終わったことにする(1 日通して録るので、1 日分)
 export const RACE_PRE_MS = 30 * 60 * 1000; // 開始の前に、位置を出してよい時間
 export const RACE_NAME_MAX = 100;
 export const RACE_VENUE_MAX = 100;
@@ -25,7 +25,7 @@ export const RACE_CLASS_MAX = 40;
 export const BOAT_NO_MAX = 20;
 export const DISPLAY_NAME_MAX = 40;
 export const LIVE_POINTS_MAX = 200; // POST /live の 1 回の点数
-export const LIVE_POINTS_PER_ENTRY_MAX = 40_000; // 1 艇に溜める点の上限(6 時間 1 秒おきの約 2 倍)
+export const LIVE_POINTS_PER_ENTRY_MAX = 80_000; // 1 艇に溜める点の上限(12 時間 1 秒おきの約 2 倍)
 export const TRACK_POINTS_MAX = 1500; // 1 艇の航跡の最大点数(間引く)
 export const TURN_MIN_SPEED_MPS = 0.5; // これより遅い区間は旋回の判定に使わない
 export const TURN_POINTS_MAX = 20_000; // 旋回の検出に使う点の最大数(間引く。記録の点の数に上限が無いので、計算の時間を抑える)
@@ -41,14 +41,14 @@ const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
 // ---- 状態・時間 ----
 
-// race は { startsAt, endedAt }。開始の時刻ちょうどから live、startsAt + 6 時間ちょうどまで live(過ぎたら ended)。
+// race は { startsAt, endedAt }。開始の時刻ちょうどから live、startsAt + 12 時間ちょうどまで live(過ぎたら ended)。
 export function raceStatus(race, now) {
   if (now < race.startsAt) return 'upcoming';
   if (race.endedAt != null || now > race.startsAt + RACE_MAX_MS) return 'ended';
   return 'live';
 }
 
-// 位置を出してよい範囲 { from, to }(開始の 30 分前から終了まで)。終了は endedAt、無ければ開始 + 6 時間。
+// 位置を出してよい範囲 { from, to }(開始の 30 分前から終了まで)。終了は endedAt、無ければ開始 + 12 時間。
 export function raceWindow(race) {
   return { from: race.startsAt - RACE_PRE_MS, to: race.endedAt ?? race.startsAt + RACE_MAX_MS };
 }
@@ -225,13 +225,13 @@ export function validateLivePoints(body) {
   return { ok: true, value: out };
 }
 
-// PUT /api/races/:id/entries/:entryId/finish。finishedMs は必須(null = フィニッシュなし)。開始から 6 時間以内。
+// PUT /api/races/:id/entries/:entryId/finish。finishedMs は必須(null = フィニッシュなし)。開始から 12 時間以内。
 export function validateFinish(body, race) {
   if (!isObj(body) || body.finishedMs === undefined) return bad('finishedMs(epoch ms の整数か null)を送ってください');
   if (body.finishedMs === null) return { ok: true, value: { finishedMs: null } };
   const v = body.finishedMs;
   if (!Number.isSafeInteger(v) || v < race.startsAt || v > race.startsAt + RACE_MAX_MS) {
-    return bad('finishedMs は開始から 6 時間以内の epoch ms(整数)にしてください');
+    return bad('finishedMs は開始から 12 時間以内の epoch ms(整数)にしてください');
   }
   return { ok: true, value: { finishedMs: v } };
 }

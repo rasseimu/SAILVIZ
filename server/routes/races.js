@@ -10,8 +10,12 @@
 //   PATCH  /api/races/:id/entries/me       { boatNo?, displayName?, sessionId? } → 自分の参加。sessionId は本人の記録だけ(null で外す)
 //   DELETE /api/races/:id/entries/me       → 204
 //   POST   /api/races/:id/live             { points: [{ t, lat, lon, speed }] }(参加者だけ・live のときだけ・200 点まで)→ 204
-//   GET    /api/races/:id/tracks?since=ms  { now, tracks: [{ entryId, points: [[t, lat, lon, speed]] }] }
+//   GET    /api/races/:id/tracks?since=ms&from=ms&to=ms  { now, tracks: [{ entryId, points: [[t, lat, lon, speed]] }] }(from・to で、1 レースなど一部の時間だけを細かく取る)
 //   GET    /api/races/:id/results          { results: [...], penalties: [...] }
+//   GET    /api/races/:id/rounds           1 日のレースの区切り・着順・総合(019)。形は roundsJson
+//   PUT    /api/races/:id/rounds           { rounds: [{ id?, startsAt, goalAt, startLine?, finishLine }] } 区切りを丸ごと入れ替えて集計する → GET rounds と同じ形
+//   PUT    /api/races/:id/discards         { discards: 0 | 1 }(カットレースの数)→ 同じ形
+//   PUT    /api/races/:id/rounds/:roundId/results/:entryId   { code: DNF|DNS|OCS|DSQ|null } か { finishedMs } → 同じ形
 //   PUT    /api/races/:id/entries/:entryId/finish   { finishedMs | null } → 結果(GET results と同じ形)
 //   POST   /api/races/:id/penalties        { entryId, kind, t? } → 201 でペナルティ 1 件
 //   DELETE /api/races/:id/penalties/:pid   → 204(取り消し)
@@ -19,7 +23,7 @@
 //   DELETE /api/races/:id/videos/:videoId  → 204(共有をやめる)
 //   GET    /api/races/:id/videos/:videoId/stream | /media   再生(練習動画と同じ処理 createVideoStreamer)
 // 読めるのは domain/race.js の canReadRace(全体公開はログインした全員、組織限定はその組織の部員。読めないレースは無いレースと同じ 404)。
-// 編集・終了・削除・結果の手入力・ペナルティの追加と取り消しは、作成者か主催組織の管理者(ほかの人は 403)。
+// 編集・終了・削除・結果の手入力・レースの区切り・カットレース・ペナルティの追加と取り消しは、作成者か主催組織の管理者(ほかの人は 403)。
 // ブロック(017)した人が作ったレースは、一覧から外し、詳細と配下の API(参加・結果・航跡・動画など全部)を 404 にする(ctx.getBlocked)。
 // 共有した動画は、アップロードした人か共有した人がブロックした人なら、一覧・再生から外す。他人のレースの参加者の艇・結果は隠さない。
 // 応答に出す人の情報は、艇番・表示名・自分かどうか(isMe)だけ。乗員(crew)・ほかの人の userId・メールは出さない。
@@ -33,6 +37,7 @@ import {
   validateRaceCreate, validateRacePatch, validateEntryCreate, validateEntryPatch, validateLivePoints,
   validateFinish, validatePenalty, validateVideoShare, LIVE_POINTS_PER_ENTRY_MAX,
 } from '../domain/race.js';
+import { validateRounds, validateDiscards, validateRoundResult, scoreRound, standings, SINGLE_ROUND_ID } from '../domain/raceScoring.js';
 
 const dec = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
 const STATUSES = ['all', 'live', 'upcoming', 'ended', 'joined'];
@@ -53,6 +58,10 @@ const ROUTES = [
   ['POST', /^\/api\/races\/([^/]+)\/live$/, 'live'],
   ['GET', /^\/api\/races\/([^/]+)\/tracks$/, 'tracks'],
   ['GET', /^\/api\/races\/([^/]+)\/results$/, 'results'],
+  ['GET', /^\/api\/races\/([^/]+)\/rounds$/, 'rounds'],
+  ['PUT', /^\/api\/races\/([^/]+)\/rounds$/, 'putRounds'],
+  ['PUT', /^\/api\/races\/([^/]+)\/discards$/, 'discards'],
+  ['PUT', /^\/api\/races\/([^/]+)\/rounds\/([^/]+)\/results\/([^/]+)$/, 'roundResult'],
   ['POST', /^\/api\/races\/([^/]+)\/penalties$/, 'addPenalty'],
   ['DELETE', /^\/api\/races\/([^/]+)\/penalties\/([^/]+)$/, 'cancelPenalty'],
   ['GET', /^\/api\/races\/([^/]+)\/videos$/, 'listVideos'],
@@ -62,9 +71,9 @@ const ROUTES = [
   ['GET', /^\/api\/races\/([^/]+)\/videos\/([^/]+)\/media$/, 'mediaVideo'],
 ];
 // 本文を読むルート(読んだあとに退会していないかも確かめる)。
-const WITH_BODY = new Set(['create', 'patch', 'join', 'patchEntry', 'finish', 'live', 'addPenalty', 'shareVideo']);
+const WITH_BODY = new Set(['create', 'patch', 'join', 'patchEntry', 'finish', 'live', 'addPenalty', 'shareVideo', 'putRounds', 'discards', 'roundResult']);
 // 作成者か主催組織の管理者だけのルート。
-const MANAGE = new Set(['patch', 'remove', 'end', 'finish', 'addPenalty', 'cancelPenalty']);
+const MANAGE = new Set(['patch', 'remove', 'end', 'finish', 'addPenalty', 'cancelPenalty', 'putRounds', 'discards', 'roundResult']);
 
 export function createRacesRoute({ races, sessions = null, videos = null, accounts, results = null, streamer = null, now = () => Date.now() }) {
   // 本文(JSON)を読む。読めなければ応答を送って undefined。
@@ -111,6 +120,43 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
     return { results: rows, penalties: pens.map(penaltyJson) };
   };
 
+  // 区切り。区切っていないレースは、フィニッシュした艇が 1 艇でもあれば、1 本だけのレースとして返す(区切る機能より前のレース。id は SINGLE_ROUND_ID)。
+  const roundsWithResults = (race, entries) => {
+    const rounds = races.roundsOf(race.id);
+    if (rounds.length) {
+      const by = new Map(races.roundResultsOf(race.id).map((r) => [`${r.roundId}|${r.entryId}`, r]));
+      return rounds.map((round) => ({ round, resultOf: (entryId) => by.get(`${round.id}|${entryId}`) ?? null }));
+    }
+    const done = entries.filter((e) => e.finishedMs != null);
+    if (!done.length) return [];
+    const by = new Map(done.map((e) => [e.id, e]));
+    return [{
+      round: {
+        id: SINGLE_ROUND_ID, startsAt: race.startsAt, goalAt: Math.max(race.startsAt + 1, ...done.map((e) => e.finishedMs)),
+        startLine: null, finishLine: race.finishLine, windDeg: null,
+      },
+      resultOf: (entryId) => by.get(entryId) ?? null,
+    }];
+  };
+  // { discards, rounds: [{ id, number, startsAt, goalAt, startLine, finishLine, windDeg(風向の推定), results: [着順] }], standings: [総合の順] }
+  const roundsJson = (race) => {
+    const entries = races.entriesOf(race.id);
+    const list = entries.map((e) => ({ entryId: e.id, joinedAt: e.joinedAt }));
+    const pens = races.penaltiesOf(race.id);
+    const scored = roundsWithResults(race, entries).map(({ round, resultOf }) => ({ round, rows: scoreRound(round, list, resultOf) }));
+    return {
+      discards: race.discards,
+      // 時刻の無いペナルティ(区切る機能より前の手入力)は、1 本目に数える。
+      rounds: scored.map(({ round, rows }, i) => ({
+        id: round.id, number: i + 1, startsAt: round.startsAt, goalAt: round.goalAt, startLine: round.startLine, finishLine: round.finishLine, windDeg: round.windDeg,
+        results: rows.map((r) => ({
+          ...r, penaltyCount: pens.filter((p) => p.entryId === r.entryId && (p.t == null ? i === 0 : p.t >= round.startsAt && p.t <= (r.finishedMs ?? round.goalAt))).length,
+        })),
+      })),
+      standings: standings(scored.map((s) => s.rows), list, race.discards),
+    };
+  };
+
   // 共有した動画 s(アップロードした人 v.uploaderUserId・共有した人 s.sharedByUserId)が、ブロックした人のものか。
   const hiddenVideo = (blocked, v, s) => blocked.has(v.uploaderUserId) || blocked.has(s.sharedByUserId);
   // レースに共有した動画の行(ブロックした人のものは無いのと同じ)。
@@ -118,6 +164,12 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
     const s = races.getSharedVideo(race.id, videoId);
     const v = s ? videos.get(videoId) : null;
     return v && !hiddenVideo(blocked, v, s) ? v : null;
+  };
+
+  // 区切っていない 1 本だけのレースを、区切りとして保存する。無ければ null。
+  const saveSingle = (race) => {
+    const s = roundsWithResults(race, races.entriesOf(race.id))[0]?.round;
+    return s?.id === SINGLE_ROUND_ID ? races.saveSingleRound(race.id, s, now()) : null;
   };
 
   // ---- 各ルート。ctx = { req, res, me(主体), race(読めたレース)、body, m(正規表現の一致)、blocked(ブロックした人の userId の Set) } ----
@@ -199,7 +251,7 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
         races.setSession(cur.id, sessionId); // 別の記録に替える・外すときは、前の記録から出した結果(自動のフィニッシュ・ペナルティ)も消える
         if (sessionId !== null) {
           // 計算に失敗したら記録を外してから 500 にする(付いたままだと、再送が「同じ記録」になり計算されない)。
-          try { results?.recomputeEntry(cur.id); } catch (e) { races.setSession(cur.id, null); throw e; }
+          try { results?.recomputeEntry(cur.id); } catch (e) { races.setSession(cur.id, cur.sessionId, { keepPast: false }); throw e; }
         }
       }
       return send(res, 200, entryJson(races.getEntry(cur.id), me));
@@ -230,20 +282,25 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
       return res.writeHead(204, { 'cache-control': 'no-store' }).end();
     },
 
-    // 艇ごとの航跡。確定した記録があればその点(レースの時間の中だけ)、無ければ位置の点。since より後だけ。1 艇 1500 点まで間引く。
+    // 艇ごとの航跡。確定した記録の点(録り直していれば全部)と、記録の無い時間の位置の点(どちらもレースの時間の中だけ)。since より後だけ。1 艇 1500 点まで間引く。
     tracks({ req, res, race }) {
       const raw = new URL(req.url, 'http://localhost').searchParams.get('since');
       if (raw !== null && !/^\d{1,16}$/.test(raw)) return err(res, 422, 'invalid_input', 'since は ms の整数にしてください');
       const since = raw === null ? null : Number(raw);
       const w = raceWindow(race);
-      const inRange = (p) => p.t >= w.from && p.t <= w.to && (since === null || p.t > since);
+      // from・to は、レースの時間の中で絞り込む。
+      const range = {};
+      for (const k of ['from', 'to']) {
+        const v = new URL(req.url, 'http://localhost').searchParams.get(k);
+        if (v !== null && !/^\d{1,16}$/.test(v)) return err(res, 422, 'invalid_input', `${k} は ms の整数にしてください`);
+        range[k] = v === null ? w[k] : Number(v);
+      }
+      const from = Math.max(w.from, range.from);
+      const to = Math.min(w.to, range.to);
       const tracks = [];
       for (const e of races.entriesOf(race.id)) {
-        let pts = null;
-        const rec = e.sessionId ? sessions?.get(e.sessionId) : null;
-        if (rec && rec.status === 'finalized') pts = sessions.trackPoints(rec.id);
-        if (pts) pts = pts.filter(inRange).map((p) => [p.t, p.lat, p.lon, p.speed ?? null]);
-        else pts = races.livePoints(e.id, { from: w.from, to: w.to, since }).map((p) => [p.t, p.lat, p.lon, p.speed]);
+        const src = results ? results.entryPoints(e.id, { from, to, since }) : races.livePoints(e.id, { from, to, since });
+        const pts = src.map((p) => [p.t, p.lat, p.lon, p.speed ?? null]);
         if (pts.length) tracks.push({ entryId: e.id, points: thinPoints(pts) });
       }
       return send(res, 200, { now: now(), tracks });
@@ -259,6 +316,41 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
       if (!v.ok) return err(res, 422, 'invalid_input', v.message);
       races.setManualFinish(entry.id, v.value.finishedMs);
       return send(res, 200, resultsJson(race));
+    },
+
+    // ---- 1 日の中のレースの区切り(019) ----
+    rounds({ res, race }) { return send(res, 200, roundsJson(race)); },
+
+    putRounds({ res, race, body }) {
+      const v = validateRounds(body, race);
+      if (!v.ok) return err(res, 422, 'invalid_input', v.message);
+      let list = v.value;
+      if (list.some((r) => r.id === SINGLE_ROUND_ID)) {
+        const saved = saveSingle(race);
+        list = list.map((r) => (r.id === SINGLE_ROUND_ID ? { ...r, id: saved?.id ?? null } : r));
+      }
+      races.replaceRounds(race.id, list, now());
+      results?.recomputeRace(race.id);
+      return send(res, 200, roundsJson(race));
+    },
+
+    discards({ res, race, body }) {
+      const v = validateDiscards(body);
+      if (!v.ok) return err(res, 422, 'invalid_input', v.message);
+      return send(res, 200, roundsJson(races.setDiscards(race.id, v.value.discards, now())));
+    },
+
+    roundResult({ res, race, body, m }) {
+      const entry = races.getEntry(m[2]);
+      if (!entry || entry.raceId !== race.id) return err(res, 404, 'not_found', '参加が見つかりません');
+      const cur = roundsWithResults(race, races.entriesOf(race.id)).find((x) => x.round.id === m[1])?.round;
+      if (!cur) return err(res, 404, 'not_found', 'レースの区切りが見つかりません');
+      const v = validateRoundResult(body, cur);
+      if (!v.ok) return err(res, 422, 'invalid_input', v.message);
+      const round = cur.id === SINGLE_ROUND_ID ? saveSingle(race) : cur;
+      races.setRoundResult(round.id, entry.id, v.value);
+      if (v.value.code === null) results?.recomputeEntry(entry.id);
+      return send(res, 200, roundsJson(race));
     },
 
     addPenalty({ res, race, body }) {

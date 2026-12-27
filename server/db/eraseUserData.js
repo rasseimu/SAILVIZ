@@ -4,6 +4,7 @@
 //  消す:   本人の記録(点列・チャンク・乗員)・レース記録・個人の練習日・反省(進捗とコメントも)・ロードマップ
 //          016 の表: 大会の予定・レースへの参加(位置の点・ペナルティも)・本人が書いたコメント(018 の宛先の行も。本人が宛先の行も)・本人が作った共有と許可・
 //          本人への許可・本人が共有した動画。消える記録と個人の練習日につくコメント・共有(と許可)も消す。
+//          019 の表: 本人の参加の、区切ったレースの結果と前に付けていた記録。
 //          017 の表: ブロック(本人がブロックした行と、本人がブロックされた行)。
 //  戻す:   旧名簿の名前で本人に結び付いた部の旧データ(結び付ける前の持ち主なしへ)。名前の一致は本人の証明にならず、
 //          他人の名前に変えて退会すればその人の記録を消せてしまうので、名前だけを根拠には消さない。
@@ -58,11 +59,14 @@ export function eraseUserData(db, { userId, now }) {
   // ---- 016 の表(大会・参加・コメント・共有・通報)と 017 のブロック。消える記録(gone)・個人の練習日(personalDays)を指すものも消す ----
   db.prepare('DELETE FROM user_events WHERE user_id = ?').run(userId);
   // レースへの参加は、位置の点・ペナルティごと(entry_id がキー)。他人の参加が消える記録を指していたら、その指しだけ外す。
-  for (const t of ['race_live_points', 'race_penalties']) {
+  for (const t of ['race_live_points', 'race_penalties', 'race_round_results', 'race_entry_past_sessions']) {
     db.prepare(`DELETE FROM ${t} WHERE entry_id IN (SELECT id FROM race_entries WHERE user_id = ?)`).run(userId);
   }
   db.prepare('DELETE FROM race_entries WHERE user_id = ?').run(userId);
-  for (const sid of gone) db.prepare('UPDATE race_entries SET session_id = NULL WHERE session_id = ?').run(sid);
+  for (const sid of gone) {
+    db.prepare('UPDATE race_entries SET session_id = NULL WHERE session_id = ?').run(sid);
+    db.prepare('DELETE FROM race_entry_past_sessions WHERE session_id = ?').run(sid);
+  }
   db.prepare('DELETE FROM race_videos WHERE shared_by_user_id = ?').run(userId);
   // コメント: 本人が書いたもの(どこへでも)と、消える記録・個人の練習日につくもの(書いた人が誰でも)。消したコメントの宛先は DB のトリガー(018)が消す。
   // ほかの人のコメントに残る、本人が宛先の行も消す。
