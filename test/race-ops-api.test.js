@@ -145,7 +145,7 @@ test('運営の人は組織限定のレースも読め、一覧に出る。状�
     ['PUT', `/api/races/${race.id}/entries/${entry.id}/finish`, { finishedMs: null }],
     ['POST', `/api/races/${race.id}/penalties`, { entryId: entry.id, kind: 'other' }],
     ['DELETE', `/api/races/${race.id}/penalties/zzz`],
-    ['GET', `/api/races/${race.id}/committee`], ['GET', `/api/races/${race.id}/committee/search?q=a`],
+    ['GET', `/api/races/${race.id}/committee`], ['POST', `/api/races/${race.id}/committee/search`, { q: 'a' }],
     ['POST', `/api/races/${race.id}/committee`, { publicId: '12345678' }], ['PUT', `/api/races/${race.id}/committee/team`, { on: true }],
   ]) assert.equal((await api(method, p, outsider, body)).status, 403, `${method} ${p}`);
   state.now += MIN;

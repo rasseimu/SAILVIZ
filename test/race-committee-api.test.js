@@ -29,7 +29,9 @@ const clean = (body) => {
   return body;
 };
 const list = async (u, id) => clean(await json(await api('GET', `/api/races/${id}/committee`, u)));
-const search = async (u, id, q) => clean(await json(await api('GET', `/api/races/${id}/committee/search?q=${encodeURIComponent(q)}`, u))).candidates;
+// 検索の言葉(名前・ID・メール)は、配信基盤のログに残らないように、URL でなく本文で送る。
+const searchReq = (u, id, q) => api('POST', `/api/races/${id}/committee/search`, u, { q });
+const search = async (u, id, q) => clean(await json(await searchReq(u, id, q))).candidates;
 const me = async (u) => (await json(await api('GET', '/api/me', u))).user;
 const add = (u, id, publicId) => api('POST', `/api/races/${id}/committee`, u, { publicId });
 const team = async (u, id, on) => clean(await json(await api('PUT', `/api/races/${id}/committee/team`, u, { on })));
@@ -158,13 +160,22 @@ test('検索と追加は 1 人 1 分に 30 回まで(超えたら 429)。空の�
   const race = await mkRace(creator);
   const other = mkU('別の人');
   for (let i = 0; i < 50; i++) await search(creator, race.id, '');
-  for (let i = 0; i < 30; i++) assert.equal((await api('GET', `/api/races/${race.id}/committee/search?q=x`, creator)).status, 200, `${i}`);
-  const r = await api('GET', `/api/races/${race.id}/committee/search?q=x`, creator);
+  for (let i = 0; i < 30; i++) assert.equal((await searchReq(creator, race.id, 'x')).status, 200, `${i}`);
+  const r = await searchReq(creator, race.id, 'x');
   assert.equal(r.status, 429);
   assert.equal((await r.json()).error.code, 'rate_limited');
-  assert.equal((await api('GET', `/api/races/${race.id}/committee/search?q=x`, other)).status, 403);
+  assert.equal((await searchReq(other, race.id, 'x')).status, 403);
   state.now += 61_000;
-  assert.equal((await api('GET', `/api/races/${race.id}/committee/search?q=x`, creator)).status, 200);
+  assert.equal((await searchReq(creator, race.id, 'x')).status, 200);
   for (let i = 0; i < 30; i++) await add(creator, race.id, '11111111');
   assert.equal((await add(creator, race.id, '11111111')).status, 429);
+});
+
+test('検索は POST だけ。URL の q は受けない。q が無い・文字列でないときは 422', { skip }, async () => {
+  const creator = mkU('本文で探す');
+  const race = await mkRace(creator);
+  assert.equal((await api('GET', `/api/races/${race.id}/committee/search?q=x`, creator)).status, 404);
+  for (const body of [{}, { q: 1 }, { q: ['x'] }, null]) {
+    assert.equal((await api('POST', `/api/races/${race.id}/committee/search`, creator, body)).status, 422, JSON.stringify(body));
+  }
 });

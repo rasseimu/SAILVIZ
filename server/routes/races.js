@@ -22,7 +22,7 @@
 //   GET|POST /api/races/:id/videos         共有した動画の一覧・共有({ videoId })
 //   DELETE /api/races/:id/videos/:videoId  → 204(共有をやめる)
 //   GET    /api/races/:id/videos/:videoId/stream | /media   再生(練習動画と同じ処理 createVideoStreamer)
-//   GET|PUT /api/races/:id/ops、…/committee(search・team・:publicId)、POST …/rounds/lines   レース運営(020。routes/raceOps.js)
+//   GET|PUT /api/races/:id/ops、…/committee(POST search・team・:publicId)、POST …/rounds/lines   レース運営(020。routes/raceOps.js)
 // 読めるのは domain/race.js の canReadRace(全体公開はログインした全員、組織限定はその組織の部員とレースの運営。読めないレースは無いレースと同じ 404)。
 // 権限(ほかの人は 403):
 //   作成者か主催組織の管理者: 編集・削除・結果(フィニッシュ)の手入力・ペナルティの追加と取り消し
@@ -73,7 +73,7 @@ const ROUTES = [
   ['GET', /^\/api\/races\/([^/]+)\/ops$/, 'getOps'],
   ['PUT', /^\/api\/races\/([^/]+)\/ops$/, 'putOps'],
   ['GET', /^\/api\/races\/([^/]+)\/committee$/, 'committee'],
-  ['GET', /^\/api\/races\/([^/]+)\/committee\/search$/, 'committeeSearch'],
+  ['POST', /^\/api\/races\/([^/]+)\/committee\/search$/, 'committeeSearch'],
   ['POST', /^\/api\/races\/([^/]+)\/committee$/, 'committeeAdd'],
   ['PUT', /^\/api\/races\/([^/]+)\/committee\/team$/, 'committeeTeam'],
   ['DELETE', /^\/api\/races\/([^/]+)\/committee\/([^/]+)$/, 'committeeRemove'],
@@ -87,7 +87,7 @@ const ROUTES = [
 ];
 // 本文を読むルート(読んだあとに退会していないかも確かめる)。
 const WITH_BODY = new Set(['create', 'patch', 'join', 'patchEntry', 'finish', 'live', 'addPenalty', 'shareVideo', 'putRounds', 'discards', 'roundResult',
-  'putOps', 'committeeAdd', 'committeeTeam', 'roundLines']);
+  'putOps', 'committeeSearch', 'committeeAdd', 'committeeTeam', 'roundLines']);
 // 作成者か主催組織の管理者だけのルート。
 const MANAGE = new Set(['patch', 'remove', 'finish', 'addPenalty', 'cancelPenalty']);
 // 作成者・レースの運営・主催組織の管理者のルート(レースを進めて、区切って、終える)。

@@ -3,7 +3,8 @@
 //   GET    /api/races/:id/ops                 { now, version, state }(無ければ version 0・state null。運営でない人には記録と記号を出さない)
 //   PUT    /api/races/:id/ops                 { baseVersion, state } → 同じ形。版が違えば 409 conflict(今の状態つき)、終わったレースは 409 race_ended
 //   GET    /api/races/:id/committee           { members: [{ publicId, name, relation, role? }], hasTeam, teamAll }(作った人だけ)
-//   GET    /api/races/:id/committee/search?q= { candidates: [同じ形の 1 人] }。名前の部分一致は同じ組織の部員だけ、公開 ID・メールの全部一致は誰でも
+//   POST   /api/races/:id/committee/search    { q } → { candidates: [同じ形の 1 人] }。名前の部分一致は同じ組織の部員だけ、公開 ID・メールの全部一致は誰でも。
+//                                             検索の言葉(名前・メール)は、配信基盤のログに残らないように、URL でなく本文で受ける
 //   POST   /api/races/:id/committee           { publicId } → 201(もう入っていれば 200)
 //   DELETE /api/races/:id/committee/:publicId
 //   PUT    /api/races/:id/committee/team      { on } 組織の部員の全員を足す・「全員」で足した分を外す
@@ -106,9 +107,9 @@ export function createRaceOpsHandlers({ races, accounts, blocks = null, results 
 
     committee({ res, me, race, blocked }) { return send(res, 200, committeeBody(race, me, blocked)); },
 
-    committeeSearch({ req, res, me, race, blocked }) {
-      const raw = new URL(req.url, 'http://localhost').searchParams.get('q') ?? '';
-      const q = normalizeQuery(raw.slice(0, Q_MAX));
+    committeeSearch({ res, me, race, body, blocked }) {
+      if (typeof body?.q !== 'string') return err(res, 422, 'invalid_input', 'q は文字列にしてください');
+      const q = normalizeQuery(body.q.slice(0, Q_MAX));
       if (!q) return send(res, 200, { candidates: [] });
       if (limited(res, searchLimit, me.userId)) return undefined;
       const eligible = eligibility(race, me, blocked);
