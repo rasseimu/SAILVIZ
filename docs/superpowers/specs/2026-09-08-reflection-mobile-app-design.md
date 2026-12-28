@@ -110,7 +110,7 @@ Flutter + Riverpod + dio + cookie_jar + flutter_secure_storage + shared_preferen
   "id": "refl<ts>_<自分slug>",          // 一意。ts=保存時epoch(ms)
   "createdAt": 1788129398048,           // epoch(ms)
   "text": "自由記述本文",
-  "people": ["村瀬 礼"],                 // ★ people[0] = 自分のフルネーム（進捗/ロードマップの帰属キー）
+  "people": ["甲野 一"],                 // ★ people[0] = 自分のフルネーム（進捗/ロードマップの帰属キー）
   "videos": [],                          // v1は空
   "wind": {                              // アメダス取得 or 手入力。未設定は null
     "dir": "南西", "dirIdx": 10, "speed": 5,
@@ -160,7 +160,7 @@ goal=目標  issue=感じている課題  discovery=発見  slowFactor=遅かっ
 
 ### ロードマップ overlay（自分キーのみ更新）
 ```jsonc
-{ "村瀬 礼": { "goal": "大目標テキスト",
+{ "甲野 一": { "goal": "大目標テキスト",
   "milestones": [ {"id":"ms<ts>", "title":"...", "done":false, "doneAt":null} ] } }
 ```
 - 現在地 = 先頭からの「最初の未達」index（`roadmapProgress` 相当）。
@@ -352,9 +352,9 @@ notes ラベル: 目標/感じている課題/発見/遅かった要因/速か�
   （tracks/videos/marks/pins は含めない。GPS 巨大ファイルには触れない）
 ロードマップ overlay: { "<フルネーム>": {goal:"", milestones:[{id,title,done,doneAt}]} }
 部員名簿: 20名を同梱。fullName="<family> <given>"（半角スペース区切り）。member id m0..m19。
-  [村瀬 礼, 高田 咲, 木下 佳穂, 本間 由真, 高原 直翔, 小川 勇希, 西本 亜美, 風間 大煕,
-   伊藤 理々子, 佐藤 妙, 大澤 希, 押尾 明汰, 上島 滉起, 吉田 悠翔, 宮田 櫂澄, 引池 匠,
-   緒方 菜那子, 田巻 隆雅, 原田 修有, 星川 桃香]
+  [甲野 一, 乙川 二, 丙山 三郎, 丁田 四郎, 戊井 五郎, 己原 六郎, 庚村 春子, 辛島 七郎,
+   壬野 三千子, 癸木 九, 試験 十, 見本 八郎, 架空 夏子, 例示 秋子, 模擬 冬子, 検証 百,
+   試作 千代子, 雛形 松子, 例題 竹子, 試行 梅子]
 
 ## 画面と受け入れ条件
 1. 本人選択/ログイン: 名簿から自分を選び記憶。書込前に未unlockならPW入力→/api/unlock。

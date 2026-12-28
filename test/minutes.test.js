@@ -1,26 +1,29 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseMinutes, matchMember, parseMinutesDate, parseAiMinutes, buildMinutesSystemPrompt } from '../src/minutes.js';
-import { memberList } from '../src/members.js';
+import { legacyMemberList, orgRoster } from '../src/members.js';
+import { LEGACY_MEMBERS } from './helpers/legacyMembers.js';
+
+const ROSTER = legacyMemberList(LEGACY_MEMBERS);
 
 const SAMPLE = `# 練習振り返り 議事録
 
-## ゆま（本間ゆま）
+## しろう（丁田しろう）
 - **今日の目標**：ジャイブ。加えてクローズ・ランニングの艇速を安定させる。
 - **課題**：強風クローズで起こしきれず、あまり何もせず走ってしまった。
 - **発見**：北に強く吹いた時のランニングは何もしない方が速いのではと感じた。
 
-## だいき（風間）
+## しちろう（辛島）
 - **今日の目標**：リーチの閉じ具合の誤差をなくす。
 - **課題**：閉じ過ぎていることが多かった。
 - **発見**：特になし。
 
-## しゅゆ
+## たけこ
 - **今日の目標**：追風のクルーワークを行うこと。
 - **課題**：スピンが貼れず、原因を詰めたい。
 - **取り組み**：午前・午後とも動画を撮影し学んだ。
 
-## ゆうと（吉田）
+## あきこ（例示）
 - **今日の目標**：タックのタイミングを早く。
 - **課題**：うねりの処理ができなかった。
 - **今後**：ジャイブでロールをかけたい。`;
@@ -28,9 +31,9 @@ const SAMPLE = `# 練習振り返り 議事録
 test('parseMinutes は ## 見出しごとにブロック分割し括弧内をヒントにする', () => {
   const blocks = parseMinutes(SAMPLE);
   assert.equal(blocks.length, 4);
-  assert.equal(blocks[0].headerName, 'ゆま');
-  assert.equal(blocks[0].fullNameHint, '本間ゆま');
-  assert.equal(blocks[2].headerName, 'しゅゆ');
+  assert.equal(blocks[0].headerName, 'しろう');
+  assert.equal(blocks[0].fullNameHint, '丁田しろう');
+  assert.equal(blocks[2].headerName, 'たけこ');
   assert.equal(blocks[2].fullNameHint, null);
 });
 
@@ -43,27 +46,27 @@ test('parseMinutes は目標/課題/発見ラベルを吸収する', () => {
 
 test('parseMinutes は 今後/取り組み を discovery に集約する', () => {
   const blocks = parseMinutes(SAMPLE);
-  const shuyu = blocks[2];
-  const yuto = blocks[3];
-  assert.match(shuyu.discovery, /動画を撮影/);   // 取り組み → discovery
-  assert.match(yuto.discovery, /ロールをかけたい/); // 今後 → discovery
+  const third = blocks[2];
+  const fourth = blocks[3];
+  assert.match(third.discovery, /動画を撮影/);   // 取り組み → discovery
+  assert.match(fourth.discovery, /ロールをかけたい/); // 今後 → discovery
 });
 
 test('matchMember: 括弧フルネーム→姓→kana の順で名簿に解決する', () => {
-  const roster = memberList();
-  assert.equal(matchMember('ゆま', '本間ゆま', roster).member.fullName, '本間 由真');
-  assert.equal(matchMember('だいき', '風間', roster).member.fullName, '風間 大煕');
-  assert.equal(matchMember('しゅゆ', null, roster).member.fullName, '原田 修有'); // kana
-  assert.equal(matchMember('れい', null, roster).member.fullName, '村瀬 礼');     // kana
+  const roster = ROSTER;
+  assert.equal(matchMember('しろう', '丁田しろう', roster).member.fullName, '丁田 四郎');
+  assert.equal(matchMember('しちろう', '辛島', roster).member.fullName, '辛島 七郎');
+  assert.equal(matchMember('たけこ', null, roster).member.fullName, '例題 竹子'); // kana
+  assert.equal(matchMember('はじめ', null, roster).member.fullName, '甲野 一');     // kana
   assert.equal(matchMember('だれか', null, roster).member, null);                 // 未一致
 });
 
 // 実運用の議事録は Markdown 記号(##, -, **)を使わない素のテキストが多い。
-const PLAIN = `ゆま
+const PLAIN = `しろう
 今日の目標：ジャイブを安定させる。
 課題：強風クローズで起こしきれず走ってしまった。
 発見：北風ランニングは何もしない方が速い。
-ももか
+うめこ
 今日の目標：全ての動作をスムーズに。
 反省点：周期的な波を予測できなかった。
 気づき：ポールを離すタイミングが分かった。`;
@@ -71,8 +74,8 @@ const PLAIN = `ゆま
 test('parseMinutes は素のテキスト(##/箇条書き/太字なし)を裸の名前見出しで分割する', () => {
   const blocks = parseMinutes(PLAIN);
   assert.equal(blocks.length, 2);
-  assert.equal(blocks[0].headerName, 'ゆま');
-  assert.equal(blocks[1].headerName, 'ももか');
+  assert.equal(blocks[0].headerName, 'しろう');
+  assert.equal(blocks[1].headerName, 'うめこ');
 });
 
 test('parseMinutes は素のテキストの 目標/課題/発見 ラベルを吸収する', () => {
@@ -83,9 +86,9 @@ test('parseMinutes は素のテキストの 目標/課題/発見 ラベルを吸
 });
 
 test('parseMinutes は 反省点→課題 / 気づき→発見 の別名を解決する', () => {
-  const momoka = parseMinutes(PLAIN)[1];
-  assert.match(momoka.issue, /周期的な波/);      // 反省点 → issue
-  assert.match(momoka.discovery, /ポールを離す/); // 気づき → discovery
+  const second = parseMinutes(PLAIN)[1];
+  assert.match(second.issue, /周期的な波/);      // 反省点 → issue
+  assert.match(second.discovery, /ポールを離す/); // 気づき → discovery
 });
 
 test('parseMinutes は全角半角コロン両対応、未知ラベルは無視', () => {
@@ -125,15 +128,15 @@ test('parseMinutesDate: 日付が無ければ null', () => {
 
 test('parseAiMinutes は名簿内 fullName の行を検証して返す', () => {
   const json = JSON.stringify([
-    { fullName: '本間 由真', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' },
+    { fullName: '丁田 四郎', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' },
   ]);
-  const rows = parseAiMinutes(json);
+  const rows = parseAiMinutes(json, ROSTER);
   assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0], { fullName: '本間 由真', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' });
+  assert.deepEqual(rows[0], { fullName: '丁田 四郎', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' });
 });
 
 test('parseAiMinutes は名簿外 fullName を null にする', () => {
-  const rows = parseAiMinutes(JSON.stringify([{ fullName: '存在 しない', goal: 'g' }]));
+  const rows = parseAiMinutes(JSON.stringify([{ fullName: '存在 しない', goal: 'g' }]), ROSTER);
   assert.equal(rows[0].fullName, null);
   assert.equal(rows[0].goal, 'g');
   assert.equal(rows[0].issue, '');
@@ -145,19 +148,18 @@ test('parseAiMinutes は壊れた JSON で [] を返す(throw しない)', () =>
 });
 
 test('parseAiMinutes は非オブジェクト要素をスキップし文字列強制する', () => {
-  const rows = parseAiMinutes(JSON.stringify([null, 5, { fullName: '本間 由真', goal: 42 }]));
+  const rows = parseAiMinutes(JSON.stringify([null, 5, { fullName: '丁田 四郎', goal: 42 }]), ROSTER);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].goal, ''); // 数値は文字列でないため空
 });
 
 test('buildMinutesSystemPrompt は全部員の fullName を含む', () => {
-  const s = buildMinutesSystemPrompt();
-  for (const m of memberList()) assert.ok(s.includes(m.fullName), `${m.fullName} が無い`);
+  const s = buildMinutesSystemPrompt(ROSTER);
+  for (const m of ROSTER) assert.ok(s.includes(m.fullName), `${m.fullName} が無い`);
   assert.match(s, /JSON/);
 });
 
-test('matchMember: 組織の名簿(読み・姓が空の人を含む)。表示名で一致し、空の姓・読みは誰にでも一致しない', async () => {
-  const { orgRoster } = await import('../src/members.js');
+test('matchMember: 組織の名簿(読み・姓が空の人を含む)。表示名で一致し、空の姓・読みは誰にでも一致しない', () => {
   const roster = orgRoster([{ userId: 'u1', name: 'Hanako' }, { userId: 'u2', name: '山田 太郎' }]);
   assert.equal(matchMember('山田', null, roster).member.id, 'u2'); // 姓
   assert.equal(matchMember('Hanako', null, roster).member.id, 'u1'); // 表示名(姓が空)
@@ -166,10 +168,9 @@ test('matchMember: 組織の名簿(読み・姓が空の人を含む)。表示�
   assert.equal(matchMember('', null, roster).member, null);
 });
 
-test('matchMember: 旧名簿の氏名で結び付いた人は、アカウント名の姓・名でも一致する', async () => {
-  const { orgRoster, legacyMemberList } = await import('../src/members.js');
-  const old = legacyMemberList()[0];
-  const roster = orgRoster([{ userId: 'u1', name: '佐々木 花子', legacyName: old.fullName }]);
+test('matchMember: 旧名簿の氏名で結び付いた人は、アカウント名の姓・名でも一致する', () => {
+  const old = ROSTER[0];
+  const roster = orgRoster([{ userId: 'u1', name: '佐々木 花子', legacyName: old.fullName }], LEGACY_MEMBERS);
   assert.equal(matchMember('佐々木', null, roster).member.fullName, old.fullName); // キーは旧名簿の氏名のまま
   assert.equal(matchMember('花子', null, roster).member.fullName, old.fullName);
   assert.equal(matchMember(old.family, null, roster).member.fullName, old.fullName); // 旧名簿の姓でも

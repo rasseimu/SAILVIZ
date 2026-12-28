@@ -93,7 +93,7 @@ unlock 必須(`isAuthorized`)、未認証は 401。
 {
   "practiceDate": 1757343600000,   // JST 0 時 ms
   "rows": [
-    { "fullName": "本間 由真", "goal": "…", "issue": "…", "discovery": "…", "raw": "…" }
+    { "fullName": "丁田 四郎", "goal": "…", "issue": "…", "discovery": "…", "raw": "…" }
   ]
 }
 // response 200

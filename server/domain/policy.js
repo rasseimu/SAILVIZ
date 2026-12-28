@@ -70,7 +70,8 @@ export function canRead(subject, target) {
       if (target.visibility === 'org') return isOrgMember(subject, target);
       return false;
     case 'race':
-      return true;
+      // 未ログインには出さない(乗員の名前が入る)。ログインしていれば他組織の記録も読める。
+      return isLoggedIn(subject);
     case 'voice':
       return isOwner(subject, target);
     case 'minutes':

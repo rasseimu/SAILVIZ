@@ -141,11 +141,11 @@ test('uploads GET: コミット済み CSV を text/csv で配信', async () => {
   const name = 'sailviz-20260908-0906-m3.sailviz.json';
   await fetch(`${base}/api/projects`, {
     method: 'POST', headers: bearer,
-    body: JSON.stringify({ name, project: { version: 1, practiceDate: t0, reflections: [{ people: ['佐藤 花子'] }] } }),
+    body: JSON.stringify({ name, project: { version: 1, practiceDate: t0, reflections: [{ people: ['癸木 花子'] }] } }),
   });
   const pv = await (await fetch(`${base}/api/sensor-imports`, {
     method: 'POST', headers: bearer,
-    body: JSON.stringify({ person: '佐藤 花子', filename: 'Location.csv', csv: CSV }),
+    body: JSON.stringify({ person: '癸木 花子', filename: 'Location.csv', csv: CSV }),
   })).json();
   await fetch(`${base}/api/sensor-imports/${pv.importId}/commit`, {
     method: 'POST', headers: bearer, body: JSON.stringify({ id: name, boatNumber: '7' }),

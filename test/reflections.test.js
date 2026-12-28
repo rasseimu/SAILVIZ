@@ -21,12 +21,12 @@ test('formatVideoPos は mm:ss', () => {
 });
 
 test('createReflection は入力を正規化しコピーを持つ', () => {
-  const people = ['村瀬 礼'];
+  const people = ['甲野 一'];
   const videos = [{ name: 'a.mp4', tMs: 12000 }, { name: 'b.mp4' }];
   const r = createReflection({ id: 'r1', createdAt: 100, text: 'いい風', people, videos });
   assert.equal(r.id, 'r1');
   assert.equal(r.text, 'いい風');
-  assert.deepEqual(r.people, ['村瀬 礼']);
+  assert.deepEqual(r.people, ['甲野 一']);
   assert.equal(r.videos[1].tMs, 0); // 既定0
   people.push('X'); // 元配列を変えても反省側は不変
   assert.equal(r.people.length, 1);

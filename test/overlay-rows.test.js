@@ -21,7 +21,7 @@ test('progress: 基本エントリが往復一致', () => {
 });
 
 test('roadmap: 基本エントリが往復一致', () => {
-  const r = { '村瀬 礼': { goal: '全日本', milestones: [{ id: 'm1', title: 't', done: false, doneAt: null }] } };
+  const r = { '甲野 一': { goal: '全日本', milestones: [{ id: 'm1', title: 't', done: false, doneAt: null }] } };
   assert.deepStrictEqual(assembleRoadmap(decomposeRoadmap(r, { now: 1 })), r);
 });
 

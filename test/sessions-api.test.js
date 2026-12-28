@@ -282,6 +282,21 @@ test('GET: private は本人と乗員だけ、org は組織メンバー、public
   assert.equal(r.receivedSeqs, undefined); // 所有者以外には出さない
 });
 
+test('GET: レースの記録は、未ログインには無い記録と同じ 404。ログインしていれば他組織でも読める(記録・track・csv)', { skip }, async () => {
+  const me = mkUser(); const otherOrg = mkUser(); const noOrg = mkUser();
+  mkOrg(me);
+  mkOrg(otherOrg);
+  const { s } = await recordFull(me, { kind: 'race' });
+  for (const path of ['', '/track', '/csv']) {
+    const anon = await call('GET', `/api/sessions/${s.id}${path}`, null);
+    const missing = await call('GET', `/api/sessions/${randomUUID()}${path}`, null);
+    assert.equal(anon.status, 404, `未ログイン ${path}`);
+    assert.deepEqual(await anon.json(), await missing.json(), `未ログイン ${path}: 無い記録と同じ本文`);
+    assert.equal((await call('GET', `/api/sessions/${s.id}${path}`, otherOrg.tok)).status, 200, `他組織 ${path}`);
+    assert.equal((await call('GET', `/api/sessions/${s.id}${path}`, noOrg.tok)).status, 200, `組織なし ${path}`);
+  }
+});
+
 test('GET csv / track: 連結した CSV を csv_name で返し、軌跡を返す', { skip }, async () => {
   const me = mkUser();
   const { s } = await recordFull(me);

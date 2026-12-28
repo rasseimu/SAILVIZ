@@ -26,7 +26,7 @@ import { randomBytes } from 'node:crypto';
 export async function compatRoute(req, res, ctx) {
   const {
     store, token, viewEnabled, viewSecret, viewUser, viewPassword,
-    secureCookie, path, method, requireViewer, requireWrite, accounts, now = Date.now, trash = null,
+    secureCookie, path, method, requireViewer, requireWrite, accounts, now = Date.now, trash = null, legacyMembers = [],
   } = ctx;
 
   // ---- 認可 ----
@@ -59,7 +59,9 @@ export async function compatRoute(req, res, ctx) {
   };
   // 反省・議事録・進捗のメンバー候補。読み書きの主体と同じ判定(個人アカウントで表示中の組織があればそのメンバー、
   // 共有ログイン・閲覧ゲートの Cookie がある Web・ファイル版(主体 true)は従来の名簿)。
-  const rosterOf = (s) => (s === true || !s ? rosterForSubject(null, null, null) : rosterForSubject(accounts, s, activeOrgOf(s)));
+  const rosterOf = (s) => (s === true || !s
+    ? rosterForSubject(null, null, null, legacyMembers)
+    : rosterForSubject(accounts, s, activeOrgOf(s), legacyMembers));
   // 既存の器の書き込み(無ければ repo が code: 'not_found' を投げる)。
   // ポリシー有効時は見えない・書けない反省には触らない。
   // 作ったアカウント(共有ログインは分からないので null)。

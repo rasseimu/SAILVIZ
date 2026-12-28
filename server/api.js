@@ -47,6 +47,7 @@ import { describeError } from './domain/errorLog.js';
 export function createApi({
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
   migrationOrgId, sessions, app, goals, videoComments, videos, comments, races, shares, blocks, reportMailTo, r2, drive, purgeTimeoutMs, purgeBudgetMs,
+  legacyMembers = [], // 従来の名簿 [{ family, given, kana }](server/config.js の resolveLegacyMembers)
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
@@ -203,7 +204,7 @@ export function createApi({
     const ctx = {
       store, token, geminiKey, viewEnabled, viewSecret, viewUser, viewPassword,
       secureCookie, path, method, requireViewer, requireWrite, getSubject, getBlocked, accounts,
-      now: authOptions.now || Date.now, trash,
+      now: authOptions.now || Date.now, trash, legacyMembers,
     };
 
     try {

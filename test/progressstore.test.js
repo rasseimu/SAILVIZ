@@ -83,21 +83,21 @@ test('setTextOverride は不変更新で reflId 単位に field を上書き保�
 
 test('summarize は text オーバーレイがあれば反省テキストより優先する', () => {
   const reflections = [
-    refl('r1', '本間 由真', 1000, { goal: '元目標', issue: '元課題', discovery: '元発見', speed: 2 }),
+    refl('r1', '丁田 四郎', 1000, { goal: '元目標', issue: '元課題', discovery: '元発見', speed: 2 }),
   ];
   const progress = { r1: { text: { goal: '新目標', issue: '新課題', discovery: '新発見' } } };
   const s = summarize(reflections, progress);
-  const b = s.byMember['本間 由真'];
+  const b = s.byMember['丁田 四郎'];
   assert.equal(b.goals[0].text, '新目標');
   assert.equal(b.issues[0].text, '新課題');
   assert.equal(b.discoveriesByBin[WIND_BANDS[0].key][0].text, '新発見');
 });
 
 test('summarize は元反省に無い項目は text オーバーレイでも新規追加しない', () => {
-  const reflections = [refl('r1', '本間 由真', 1000, { goal: '目標のみ' })];
+  const reflections = [refl('r1', '丁田 四郎', 1000, { goal: '目標のみ' })];
   const progress = { r1: { text: { issue: '存在しない課題' } } };
   const s = summarize(reflections, progress);
-  const b = s.byMember['本間 由真'];
+  const b = s.byMember['丁田 四郎'];
   assert.equal(b.goals.length, 1);
   assert.equal(b.issues.length, 0);
 });
@@ -121,11 +121,11 @@ test('setCardDeleted は不変更新で reflId 単位に field の削除フラ�
 
 test('summarize は削除フラグの項目をバケットから除外し trash に集める', () => {
   const reflections = [
-    refl('r1', '本間 由真', 1000, { goal: 'g1', issue: 'i1', discovery: 'd1', speed: 2 }),
+    refl('r1', '丁田 四郎', 1000, { goal: 'g1', issue: 'i1', discovery: 'd1', speed: 2 }),
   ];
   const progress = { r1: { deleted: { goal: true, discovery: true } } };
   const s = summarize(reflections, progress);
-  const b = s.byMember['本間 由真'];
+  const b = s.byMember['丁田 四郎'];
   assert.equal(b.goals.length, 0);
   assert.equal(b.issues.length, 1); // issue は残る
   assert.equal((b.discoveriesByBin[WIND_BANDS[0].key] || []).length, 0);
@@ -135,14 +135,14 @@ test('summarize は削除フラグの項目をバケットから除外し trash 
   const goalTrash = s.trash.find((t) => t.field === 'goal');
   assert.deepEqual(
     { name: goalTrash.name, reflId: goalTrash.reflId, text: goalTrash.text, dateMs: goalTrash.dateMs },
-    { name: '本間 由真', reflId: 'r1', text: 'g1', dateMs: 1000 },
+    { name: '丁田 四郎', reflId: 'r1', text: 'g1', dateMs: 1000 },
   );
 });
 
 test('summarize は削除した課題を追加/解決の累計からも除外する', () => {
   const reflections = [
-    refl('r1', '本間 由真', 1000, { issue: 'a' }),
-    refl('r2', '本間 由真', 2000, { issue: 'b' }),
+    refl('r1', '丁田 四郎', 1000, { issue: 'a' }),
+    refl('r2', '丁田 四郎', 2000, { issue: 'b' }),
   ];
   const progress = { r1: { issueStage: 2 }, r2: { issueStage: 2, deleted: { issue: true } } };
   const s = summarize(reflections, progress);
@@ -151,64 +151,64 @@ test('summarize は削除した課題を追加/解決の累計からも除外す
 });
 
 test('summarize は削除項目の trash テキストも text オーバーレイを優先する', () => {
-  const reflections = [refl('r1', '本間 由真', 1000, { goal: '元目標' })];
+  const reflections = [refl('r1', '丁田 四郎', 1000, { goal: '元目標' })];
   const progress = { r1: { text: { goal: '新目標' }, deleted: { goal: true } } };
   const s = summarize(reflections, progress);
-  assert.equal(s.byMember['本間 由真'].goals.length, 0);
+  assert.equal(s.byMember['丁田 四郎'].goals.length, 0);
   assert.equal(s.trash.find((t) => t.field === 'goal').text, '新目標');
 });
 
 test('summarize は部員別に目標/課題/発見(風速ビン)を束ねる', () => {
   const reflections = [
-    refl('r1', '本間 由真', 1000, { goal: 'ジャイブ', issue: '起こし', discovery: '微風は無操作', speed: 2 }),
-    refl('r2', '本間 由真', 2000, { goal: 'クローズ', issue: '角度', discovery: 'ブロー対応', speed: 7 }),
-    refl('r3', '風間 大煕', 1000, { goal: 'リーチ', issue: '閉じ過ぎ', discovery: '', speed: 5 }),
+    refl('r1', '丁田 四郎', 1000, { goal: 'ジャイブ', issue: '起こし', discovery: '微風は無操作', speed: 2 }),
+    refl('r2', '丁田 四郎', 2000, { goal: 'クローズ', issue: '角度', discovery: 'ブロー対応', speed: 7 }),
+    refl('r3', '辛島 七郎', 1000, { goal: 'リーチ', issue: '閉じ過ぎ', discovery: '', speed: 5 }),
   ];
   const progress = { r1: { issueStage: 2, goalDone: true }, r2: { issueStage: 1, goalDone: false } };
   const s = summarize(reflections, progress);
-  const yuma = s.byMember['本間 由真'];
-  assert.equal(yuma.issues.length, 2);
-  assert.equal(yuma.issues[0].stage, 2);
-  assert.equal(yuma.goals[0].done, true);
-  assert.equal(yuma.discoveriesByBin[WIND_BANDS[0].key][0].text, '微風は無操作'); // speed2 → <3
-  assert.equal(yuma.discoveriesByBin[WIND_BANDS[2].key][0].text, 'ブロー対応');   // speed7 → kyou(6~10)
+  const member = s.byMember['丁田 四郎'];
+  assert.equal(member.issues.length, 2);
+  assert.equal(member.issues[0].stage, 2);
+  assert.equal(member.goals[0].done, true);
+  assert.equal(member.discoveriesByBin[WIND_BANDS[0].key][0].text, '微風は無操作'); // speed2 → <3
+  assert.equal(member.discoveriesByBin[WIND_BANDS[2].key][0].text, 'ブロー対応');   // speed7 → kyou(6~10)
 });
 
 test('summarize.resolutionSeries は解決課題の累計を練習日昇順で出す', () => {
   const reflections = [
-    refl('r1', '本間 由真', 1000, { issue: 'a' }),
-    refl('r2', '本間 由真', 2000, { issue: 'b' }),
-    refl('r3', '風間 大煕', 1500, { issue: 'c' }),
+    refl('r1', '丁田 四郎', 1000, { issue: 'a' }),
+    refl('r2', '丁田 四郎', 2000, { issue: 'b' }),
+    refl('r3', '辛島 七郎', 1500, { issue: 'c' }),
   ];
   const progress = { r1: { issueStage: 2 }, r2: { issueStage: 2 }, r3: { issueStage: 2 } };
   const s = summarize(reflections, progress);
   assert.deepEqual(s.resolutionSeries.all.map((p) => p.value), [1, 2, 3]); // 1000,1500,2000 で累計
-  assert.deepEqual(s.resolutionSeries['本間 由真'].map((p) => p.value), [1, 2]);
+  assert.deepEqual(s.resolutionSeries['丁田 四郎'].map((p) => p.value), [1, 2]);
 });
 
 test('summarize.issueAddedSeries は課題追加(ステージ無関係)の累計を練習日昇順で出す', () => {
   const reflections = [
-    refl('r1', '本間 由真', 1000, { issue: 'a' }),
-    refl('r2', '本間 由真', 2000, { issue: 'b' }),
-    refl('r3', '風間 大煕', 1500, { issue: 'c' }),
-    refl('r4', '本間 由真', 3000, { goal: '目標のみ' }), // 課題なし→加算されない
+    refl('r1', '丁田 四郎', 1000, { issue: 'a' }),
+    refl('r2', '丁田 四郎', 2000, { issue: 'b' }),
+    refl('r3', '辛島 七郎', 1500, { issue: 'c' }),
+    refl('r4', '丁田 四郎', 3000, { goal: '目標のみ' }), // 課題なし→加算されない
   ];
   const progress = { r1: { issueStage: 2 } }; // 解決状況に依らず追加は数える
   const s = summarize(reflections, progress);
   assert.deepEqual(s.issueAddedSeries.all.map((p) => [p.dateMs, p.value]), [[1000, 1], [1500, 2], [2000, 3]]);
-  assert.deepEqual(s.issueAddedSeries['本間 由真'].map((p) => p.value), [1, 2]);
+  assert.deepEqual(s.issueAddedSeries['丁田 四郎'].map((p) => p.value), [1, 2]);
 });
 
 test('summarize.firstDateMs は scope ごとの最初の反省日(課題有無に依らない)', () => {
   const reflections = [
-    refl('r1', '本間 由真', 2000, { goal: '目標のみ' }), // 課題なしでも最初の反省
-    refl('r2', '本間 由真', 3000, { issue: 'b' }),
-    refl('r3', '風間 大煕', 1500, { issue: 'c' }),
+    refl('r1', '丁田 四郎', 2000, { goal: '目標のみ' }), // 課題なしでも最初の反省
+    refl('r2', '丁田 四郎', 3000, { issue: 'b' }),
+    refl('r3', '辛島 七郎', 1500, { issue: 'c' }),
   ];
   const s = summarize(reflections, {});
-  assert.equal(s.firstDateMs.all, 1500);        // 全体では風間の1500が最古
-  assert.equal(s.firstDateMs['本間 由真'], 2000); // 本間は2000が最古
-  assert.equal(s.firstDateMs['風間 大煕'], 1500);
+  assert.equal(s.firstDateMs.all, 1500);        // 全体では辛島の1500が最古
+  assert.equal(s.firstDateMs['丁田 四郎'], 2000); // 丁田は2000が最古
+  assert.equal(s.firstDateMs['辛島 七郎'], 1500);
 });
 
 test('commentName: 覚えた名前が名簿にあればそれ、無ければ空(選ばせる)', () => {

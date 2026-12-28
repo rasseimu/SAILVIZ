@@ -57,9 +57,9 @@ function refl(id, name, notes, { speed = null, dateMs = 0 } = {}) {
 
 test('buildHistoryPool: 解決済み課題(stage2)と達成済み目標(done)だけを拾う', () => {
   const reflections = [
-    refl('r1', '村瀬 礼', { issue: '走らない' }, { dateMs: 100 }),
-    refl('r2', '村瀬 礼', { issue: '曲がらない' }, { dateMs: 200 }),
-    refl('r3', '村瀬 礼', { goal: '一次予選突破' }, { dateMs: 300 }),
+    refl('r1', '甲野 一', { issue: '走らない' }, { dateMs: 100 }),
+    refl('r2', '甲野 一', { issue: '曲がらない' }, { dateMs: 200 }),
+    refl('r3', '甲野 一', { goal: '一次予選突破' }, { dateMs: 300 }),
   ];
   const progress = {
     r1: { issueStage: 2 },   // 解決 → 入る
@@ -69,23 +69,23 @@ test('buildHistoryPool: 解決済み課題(stage2)と達成済み目標(done)だ
   const pool = buildHistoryPool(reflections, progress);
   assert.equal(pool.length, 2);
   assert.deepEqual(pool.map((p) => [p.member, p.field, p.text]).sort(), [
-    ['村瀬 礼', 'goal', '一次予選突破'],
-    ['村瀬 礼', 'issue', '走らない'],
+    ['甲野 一', 'goal', '一次予選突破'],
+    ['甲野 一', 'issue', '走らない'],
   ]);
   assert.ok(pool.every((p) => typeof p.poolId === 'string' && p.poolId.length));
 });
 
 test('buildHistoryPool: 手がかりは同一部員の"以降"の発見/変化、最大K件・風速帯優先', () => {
   const reflections = [
-    refl('r1', '村瀬 礼', { issue: '微風で走らない' }, { speed: 2, dateMs: 100 }),
+    refl('r1', '甲野 一', { issue: '微風で走らない' }, { speed: 2, dateMs: 100 }),
     // 同一部員・以降の発見(微風=近い風速帯)→ 優先
-    refl('r2', '村瀬 礼', { discovery: 'カニンガムを緩める' }, { speed: 2, dateMs: 150 }),
+    refl('r2', '甲野 一', { discovery: 'カニンガムを緩める' }, { speed: 2, dateMs: 150 }),
     // 同一部員・以降の発見(強風=遠い風速帯)
-    refl('r3', '村瀬 礼', { discovery: 'ベンド最大' }, { speed: 8, dateMs: 160 }),
+    refl('r3', '甲野 一', { discovery: 'ベンド最大' }, { speed: 8, dateMs: 160 }),
     // 別部員の発見 → 入らない
-    refl('r4', '本間 由真', { discovery: '関係ない' }, { speed: 2, dateMs: 170 }),
+    refl('r4', '丁田 四郎', { discovery: '関係ない' }, { speed: 2, dateMs: 170 }),
     // 以前の発見 → 入らない
-    refl('r0', '村瀬 礼', { discovery: '過去の発見' }, { speed: 2, dateMs: 50 }),
+    refl('r0', '甲野 一', { discovery: '過去の発見' }, { speed: 2, dateMs: 50 }),
   ];
   const progress = { r1: { issueStage: 2 } };
   const pool = buildHistoryPool(reflections, progress, { maxEvidence: 5 });
@@ -100,21 +100,21 @@ test('buildHistoryPool: 手がかりは同一部員の"以降"の発見/変化�
 });
 
 test('buildHistoryPool: maxEvidence で件数を制限する', () => {
-  const reflections = [refl('r1', '村瀬 礼', { issue: 'x' }, { dateMs: 100 })];
+  const reflections = [refl('r1', '甲野 一', { issue: 'x' }, { dateMs: 100 })];
   for (let i = 0; i < 8; i++) {
-    reflections.push(refl(`d${i}`, '村瀬 礼', { discovery: `発見${i}` }, { dateMs: 200 + i }));
+    reflections.push(refl(`d${i}`, '甲野 一', { discovery: `発見${i}` }, { dateMs: 200 + i }));
   }
   const pool = buildHistoryPool(reflections, { r1: { issueStage: 2 } }, { maxEvidence: 3 });
   assert.equal(pool[0].evidence.length, 3);
 });
 
 test('buildHistoryPool: 解決済みが無ければ空配列', () => {
-  const pool = buildHistoryPool([refl('r1', '村瀬 礼', { issue: 'x' }, { dateMs: 1 })], { r1: { issueStage: 1 } });
+  const pool = buildHistoryPool([refl('r1', '甲野 一', { issue: 'x' }, { dateMs: 1 })], { r1: { issueStage: 1 } });
   assert.deepEqual(pool, []);
 });
 
 test('buildHistoryPool: textOverride(st.text)を優先する', () => {
-  const reflections = [refl('r1', '村瀬 礼', { issue: '元テキスト' }, { dateMs: 100 })];
+  const reflections = [refl('r1', '甲野 一', { issue: '元テキスト' }, { dateMs: 100 })];
   const progress = { r1: { issueStage: 2, text: { issue: '修正後テキスト' } } };
   const pool = buildHistoryPool(reflections, progress);
   assert.equal(pool[0].text, '修正後テキスト');
@@ -220,8 +220,8 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 import { buildPeerScreenPrompt, parsePeerScreen } from '../src/peerlearning.js';
 
 const POOL = [
-  { poolId: 'p0', member: '村瀬 礼', field: 'issue', text: '走らない', dateMs: 1, windBin: 'lt3', evidence: [] },
-  { poolId: 'p1', member: '本間 由真', field: 'goal', text: '予選突破', dateMs: 2, windBin: 'mid', evidence: [] },
+  { poolId: 'p0', member: '甲野 一', field: 'issue', text: '走らない', dateMs: 1, windBin: 'lt3', evidence: [] },
+  { poolId: 'p1', member: '丁田 四郎', field: 'goal', text: '予選突破', dateMs: 2, windBin: 'mid', evidence: [] },
 ];
 
 test('buildPeerScreenPrompt: poolId・部員・未解決アイテムが本文に載る', () => {
@@ -229,7 +229,7 @@ test('buildPeerScreenPrompt: poolId・部員・未解決アイテムが本文に
     [{ reflId: 'x1', field: 'issue', text: '走らない' }], POOL);
   assert.match(system, /コーチ/);
   assert.match(user, /poolId=p0/);
-  assert.match(user, /村瀬 礼/);
+  assert.match(user, /甲野 一/);
   assert.match(user, /reflId=x1/);
 });
 
@@ -344,19 +344,19 @@ import { buildPeerGroundPrompt, parsePeerGroundObject } from '../src/peerlearnin
 
 test('buildPeerGroundPrompt: 実名・手がかりが本文に載り、実名引用を指示する', () => {
   const matches = [{
-    poolId: 'p0', member: '村瀬 礼', field: 'issue', text: '微風で走らない', dateMs: 1,
+    poolId: 'p0', member: '甲野 一', field: 'issue', text: '微風で走らない', dateMs: 1,
     windBin: 'lt3', evidence: [{ dateMs: 2, field: 'discovery', text: 'カニンガムを緩める' }],
   }];
   const { system, user } = buildPeerGroundPrompt({ field: 'issue', text: '微風で遅い' }, matches);
   assert.match(system, /実名/);
-  assert.match(user, /村瀬 礼/);
+  assert.match(user, /甲野 一/);
   assert.match(user, /カニンガムを緩める/);
   assert.match(user, /poolId=p0/);
 });
 
 test('parsePeerGroundObject: comment と usedPoolIds を取り出す', () => {
-  const raw = '{"comment":"村瀬さんの発見が使えます。","usedPoolIds":["p0","x"]}';
-  assert.deepEqual(parsePeerGroundObject(raw), { comment: '村瀬さんの発見が使えます。', usedPoolIds: ['p0', 'x'] });
+  const raw = '{"comment":"甲野さんの発見が使えます。","usedPoolIds":["p0","x"]}';
+  assert.deepEqual(parsePeerGroundObject(raw), { comment: '甲野さんの発見が使えます。', usedPoolIds: ['p0', 'x'] });
 });
 
 test('parsePeerGroundObject: comment空はnull', () => {
@@ -386,7 +386,7 @@ export function buildPeerGroundPrompt(item, matches) {
   const system = [
     'あなたは経験豊富なセーリングコーチです。以下のチーム内の解決事例だけを根拠に、対象の',
     '未解決の目標/課題へ具体的で実践的な助言を日本語3〜5文で書きます。誰(実名)が似た目標/課題を',
-    'どう解決したかを引用します(例「村瀬さんも同様の課題を『カニンガムを緩める』という発見で',
+    'どう解決したかを引用します(例「甲野さんも同様の課題を『カニンガムを緩める』という発見で',
     '解決しています」)。対象本人自身の過去事例なら「自分の△△の時の発見が使えます」と促します。',
     '事例に無い内容は憶測で書かないこと。',
   ].join('');
@@ -477,32 +477,32 @@ test('generatePeerComments: 解決履歴が空なら即[](geminiは呼ばれな�
 });
 
 test('generatePeerComments: スクリーニング→根拠付けを組み立て、url/refsを付ける', async () => {
-  // 履歴: 村瀬の解決済み課題 r1 + 以降の発見 d1
+  // 履歴: 甲野の解決済み課題 r1 + 以降の発見 d1
   const reflections = [
-    { id: 'r1', people: ['村瀬 礼'], notes: { issue: '微風で走らない' }, wind: { speed: 2 }, practice: { startMs: 100 } },
-    { id: 'd1', people: ['村瀬 礼'], notes: { discovery: 'カニンガムを緩める' }, wind: { speed: 2 }, practice: { startMs: 150 } },
+    { id: 'r1', people: ['甲野 一'], notes: { issue: '微風で走らない' }, wind: { speed: 2 }, practice: { startMs: 100 } },
+    { id: 'd1', people: ['甲野 一'], notes: { discovery: 'カニンガムを緩める' }, wind: { speed: 2 }, practice: { startMs: 150 } },
   ];
   const progress = { r1: { issueStage: 2 } };
-  // 対象(未解決): 本間の課題 x1。スクリーニングが p0 を関連付け、根拠付けが p0 を使用。
+  // 対象(未解決): 丁田の課題 x1。スクリーニングが p0 を関連付け、根拠付けが p0 を使用。
   const items = [{ reflId: 'x1', field: 'issue', text: '微風で遅い' }];
   const gg = stubGemini([
     JSON.stringify([{ reflId: 'x1', field: 'issue', poolId: 'p0' }]),
-    JSON.stringify({ comment: '村瀬さんはカニンガムを緩めて解決しました。', usedPoolIds: ['p0'] }),
+    JSON.stringify({ comment: '甲野さんはカニンガムを緩めて解決しました。', usedPoolIds: ['p0'] }),
   ]);
   const out = await generatePeerComments({ items, reflections, progress, geminiGenerate: gg });
   assert.equal(out.length, 1);
   assert.equal(out[0].reflId, 'x1');
   assert.equal(out[0].field, 'issue');
-  assert.match(out[0].comment, /村瀬/);
+  assert.match(out[0].comment, /甲野/);
   assert.equal(out[0].url, 'peer:x1:issue:p0');
   assert.equal(out[0].refs.length, 1);
   assert.equal(out[0].refs[0].link, null);
-  assert.match(out[0].refs[0].title, /村瀬 礼/);
+  assert.match(out[0].refs[0].title, /甲野 一/);
 });
 
 test('generatePeerComments: スクリーニングが空なら根拠付けを呼ばず[]', async () => {
   const reflections = [
-    { id: 'r1', people: ['村瀬 礼'], notes: { issue: 'a' }, wind: { speed: 2 }, practice: { startMs: 100 } },
+    { id: 'r1', people: ['甲野 一'], notes: { issue: 'a' }, wind: { speed: 2 }, practice: { startMs: 100 } },
   ];
   const gg = stubGemini(['[]']);
   const out = await generatePeerComments({
@@ -514,7 +514,7 @@ test('generatePeerComments: スクリーニングが空なら根拠付けを呼�
 
 test('generatePeerComments: 根拠付けが例外でも他アイテムを止めない', async () => {
   const reflections = [
-    { id: 'r1', people: ['村瀬 礼'], notes: { issue: 'a' }, wind: { speed: 2 }, practice: { startMs: 100 } },
+    { id: 'r1', people: ['甲野 一'], notes: { issue: 'a' }, wind: { speed: 2 }, practice: { startMs: 100 } },
   ];
   const progress = { r1: { issueStage: 2 } };
   const items = [

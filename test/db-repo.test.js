@@ -43,7 +43,7 @@ const baseProj = (over = {}) => ({
 test('write→read 往復(assemble + _rev 付与)', { skip: skipMsg }, async () => {
   const { repo, dataDir } = await freshRepo();
   const proj = baseProj({ tracks: [track('t1', { tRange: { start: 1, end: 2 } })],
-    reflections: [{ id: 'r1', createdAt: 1, text: 'x', people: ['村瀬 礼'], notes: {} }] });
+    reflections: [{ id: 'r1', createdAt: 1, text: 'x', people: ['甲野 一'], notes: {} }] });
   const id = (await repo.createProject(proj, { name: 'sailviz-20260901-0900.sailviz.json' })).id;
   const got = await repo.readProject(id);
   assert.equal(got._rev, 1);
@@ -135,7 +135,7 @@ test('overlay progress/roadmap 往復', { skip: skipMsg }, async () => {
     comments: { goal: [{ text: 'c', ts: 5, url: 'u' }] } } };
   await repo.writeOverlay('progress', progress);
   assert.deepStrictEqual(await repo.readOverlay('progress'), progress);
-  const roadmap = { '村瀬 礼': { goal: 'x', milestones: [{ id: 'm', title: 't', done: false, doneAt: null }] } };
+  const roadmap = { '甲野 一': { goal: 'x', milestones: [{ id: 'm', title: 't', done: false, doneAt: null }] } };
   await repo.writeOverlay('roadmap', roadmap);
   assert.deepStrictEqual(await repo.readOverlay('roadmap'), roadmap);
   await rm(dataDir, { recursive: true, force: true });
