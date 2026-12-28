@@ -83,3 +83,32 @@ test('standings: 同点は良い順位の多い艇(A8.1)→ 最後のレース�
   assert.deepEqual(c.map((r) => [r.entryId, r.total]), [['e1', 1], ['e2', 1]]);
   assert.deepEqual(pts(byOrder(2, [2, 1])), { e2: 1, e1: 2 });
 });
+
+// ---- 020: 1 着ゴールの時刻・記号の上書き・UFD と BFD ----
+
+test('validateRounds: firstFinishAt と codes は任意。送ったキーだけを持つ(無いキーは前の値を残すため)', () => {
+  const r = (over) => ({ startsAt: S, goalAt: S + 100, finishLine: LINE, ...over });
+  const one = (over) => validateRounds({ rounds: [r(over)] }, race);
+  assert.equal('firstFinishAt' in one({}).value[0], false);
+  assert.equal('codes' in one({}).value[0], false);
+  assert.equal(one({ firstFinishAt: S + 1 }).value[0].firstFinishAt, S + 1);
+  assert.equal(one({ firstFinishAt: S + 100 }).value[0].firstFinishAt, S + 100);
+  assert.equal(one({ firstFinishAt: null }).value[0].firstFinishAt, null);
+  assert.deepEqual(one({ codes: { a: 'UFD', b: 'BFD', c: 'OCS', d: 'DNF', e: 'DNS', f: 'DSQ' } }).value[0].codes, { a: 'UFD', b: 'BFD', c: 'OCS', d: 'DNF', e: 'DNS', f: 'DSQ' });
+  assert.deepEqual(one({ codes: {} }).value[0].codes, {});
+  for (const over of [
+    { firstFinishAt: S }, { firstFinishAt: S + 101 }, { firstFinishAt: 'x' }, { firstFinishAt: S + 0.5 },
+    { codes: null }, { codes: [] }, { codes: 'DNF' }, { codes: { a: 'XXX' } }, { codes: { a: null } },
+    { codes: { ['x'.repeat(201)]: 'DNF' } }, { codes: Object.fromEntries(Array.from({ length: 1001 }, (_, i) => [`e${i}`, 'DNF'])) },
+  ]) assert.equal(one(over).ok, false, JSON.stringify(over).slice(0, 80));
+});
+
+test('scoreRound: UFD・BFD は参加艇数 + 1 点で、並びは OCS の次・DSQ の前', () => {
+  const res = { e1: { code: 'DSQ' }, e2: { code: 'BFD' }, e3: { code: 'UFD' }, e4: { code: 'OCS' }, e5: { finishedMs: 10, finishSource: 'auto' } };
+  const rows = score(5, res);
+  assert.deepEqual(rows.map((r) => [r.entryId, r.code, r.points]), [['e5', null, 1], ['e4', 'OCS', 6], ['e3', 'UFD', 6], ['e2', 'BFD', 6], ['e1', 'DSQ', 6]]);
+});
+
+test('validateRoundResult: UFD・BFD も付けられる', () => {
+  for (const code of ['UFD', 'BFD']) assert.deepEqual(validateRoundResult({ code }, round).value, { code });
+});

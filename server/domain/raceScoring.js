@@ -8,9 +8,10 @@
 //   フィニッシュ  区切りのゴールの時刻(goalAt)までに線を通っていない艇は DNF
 import { raceWindow, validateFinishLine } from './race.js';
 
-export const ROUND_CODES = ['DNF', 'DNS', 'OCS', 'DSQ'];
+export const ROUND_CODES = ['DNF', 'DNS', 'OCS', 'UFD', 'BFD', 'DSQ']; // この並びが、順位の無い艇の並び順
 export const ROUNDS_MAX = 20;
 export const DISCARDS_MAX = 1;
+const CODES_MAX = 1000;
 // 区切る前からある 1 本だけのレースを、区切りの形で返すときの ID(保存していない)。
 export const SINGLE_ROUND_ID = 'single';
 
@@ -19,7 +20,9 @@ const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // ---- 入力の検証 ----
 
-// PUT /api/races/:id/rounds の { rounds: [{ id?, startsAt, goalAt, startLine?, finishLine }] }。早い順で、重ならないこと。空なら区切りをやめる。
+// PUT /api/races/:id/rounds の { rounds: [{ id?, startsAt, goalAt, startLine?, finishLine, firstFinishAt?, codes? }] }。早い順で、重ならないこと。空なら区切りをやめる。
+//   firstFinishAt: 「1 着ゴール」の時刻(startsAt < x <= goalAt。null で消す)。codes: { entryId: 記号 }(そのレースの記号をこの内容にする)。
+//   どちらも送ったときだけ結果に持たせる(無いキーは、前の値を残す。古いアプリで直しても消えない)。
 export function validateRounds(body, race) {
   if (!isObj(body) || !Array.isArray(body.rounds)) return bad('rounds は配列にしてください');
   if (body.rounds.length > ROUNDS_MAX) return bad(`rounds は ${ROUNDS_MAX} 件までです`);
@@ -47,8 +50,50 @@ export function validateRounds(body, race) {
     }
     const f = validateFinishLine(r.finishLine);
     if (!f.ok) return bad(`${label}の${f.message}`);
-    value.push({ id: r.id ?? null, startsAt: r.startsAt, goalAt: r.goalAt, startLine, finishLine: f.value });
+    const item = { id: r.id ?? null, startsAt: r.startsAt, goalAt: r.goalAt, startLine, finishLine: f.value };
+    if (r.firstFinishAt !== undefined) {
+      const t = r.firstFinishAt;
+      if (t !== null && !(Number.isSafeInteger(t) && t > r.startsAt && t <= r.goalAt)) {
+        return bad(`${label}の firstFinishAt は、スタートよりあと、ゴールまでの epoch ms(整数)にしてください`);
+      }
+      item.firstFinishAt = t;
+    }
+    if (r.codes !== undefined) {
+      const c = validateCodes(r.codes);
+      if (!c.ok) return bad(`${label}の${c.message}`);
+      item.codes = c.value;
+    }
+    value.push(item);
     prevGoal = r.goalAt;
+  }
+  return { ok: true, value };
+}
+
+// { entryId: 記号 }。ここは形だけを見る。そのレースの参加でない ID は、呼び出し側が捨てる。
+function validateCodes(v) {
+  if (!isObj(v)) return bad('codes はオブジェクトにしてください');
+  const entries = Object.entries(v);
+  if (entries.length > CODES_MAX) return bad(`codes は ${CODES_MAX} 件までです`);
+  for (const [id, code] of entries) {
+    if (id.length < 1 || id.length > 200) return bad('codes のキーは参加の ID にしてください');
+    if (!ROUND_CODES.includes(code)) return bad(`codes の記号は ${ROUND_CODES.join('・')} のどれかにしてください`);
+  }
+  return { ok: true, value: Object.fromEntries(entries) };
+}
+
+// POST /api/races/:id/rounds/lines の { rounds: [{ startsAt, firstFinishAt|null, goalAt }] }(区切る前の下書き。並びや重なりは問わない)。
+export function validateLineRounds(body, race) {
+  if (!isObj(body) || !Array.isArray(body.rounds)) return bad('rounds は配列にしてください');
+  if (body.rounds.length > ROUNDS_MAX) return bad(`rounds は ${ROUNDS_MAX} 件までです`);
+  const w = raceWindow(race);
+  const value = [];
+  for (const [i, r] of body.rounds.entries()) {
+    const label = `${i + 1}レース目`;
+    if (!isObj(r) || !Number.isSafeInteger(r.startsAt) || !Number.isSafeInteger(r.goalAt)) return bad(`${label}の startsAt・goalAt は epoch ms の整数にしてください`);
+    if (r.startsAt < w.from || r.goalAt > w.to || r.goalAt <= r.startsAt) return bad(`${label}の時刻がレースの時間の中にありません`);
+    const t = r.firstFinishAt ?? null;
+    if (t !== null && !(Number.isSafeInteger(t) && t > r.startsAt && t <= r.goalAt)) return bad(`${label}の firstFinishAt が正しくありません`);
+    value.push({ startsAt: r.startsAt, firstFinishAt: t, goalAt: r.goalAt });
   }
   return { ok: true, value };
 }

@@ -7,9 +7,27 @@
 //   - 1 日のレースを区切ったとき(019。区切りごとのフィニッシュを、艇に付いた全部の記録と、まだ確定していない分の位置の点から計算する)
 // 計算そのものは domain/race.js の analyzeTrack(純関数)。保存は racesRepo.applyAnalysis
 // (位置の点を消す・手入力のフィニッシュは上書きしない・自動のペナルティは作り直し、取り消し済みは復活させない)。
-import { analyzeTrack, cleanPoints, raceWindow } from './domain/race.js';
+// 区切る前の下書きの線(linesOf。020)は domain/raceLines.js が、航跡と推定した風向から置く(保存しない)。
+import { analyzeTrack, cleanPoints, raceWindow, FIRST_FINISH_LEAD_MS } from './domain/race.js';
+import { autoRaceLines } from './domain/raceLines.js';
 import { estimateWindAxisSeries, circMedianDeg } from '../src/windaxis.js';
 import { describeError } from './domain/errorLog.js';
+
+const LINES_PAD_MS = 60_000; // 線を置くときに読む、区切りの前後の時間(前後の点で補間するため)
+
+// レースの風向の推定。計算は Web 版の画面(src/windaxis.js)と同じで、艇ごとの風軸の、全艇の中央値(度の整数)。推定できなければ null。
+// boats は艇ごとの点列を返す関数の配列(1 艇の失敗は、その艇だけ使わない)。
+function windOf(boats) {
+  const degs = [];
+  for (const points of boats) {
+    try {
+      const series = estimateWindAxisSeries({ points: points() });
+      if (series.length) degs.push(circMedianDeg(series.map((w) => w.windFromDeg)));
+    } catch { /* 推定できない艇は使わない(domain/dayAnalysis.js と同じ) */ }
+  }
+  return degs.length ? Math.round(circMedianDeg(degs)) % 360 : null;
+}
+const within = (points, from, to) => points.filter((p) => p.t >= from && p.t <= to);
 
 export function createRaceResultService({ races, sessions, now = () => Date.now(), log = console.error }) {
   // 参加 1 件の航跡(from <= t <= to、since より後)。付いている記録(録り直したら複数)のうち確定したものの点と、その時間の外の位置の点を時刻順につなぐ。
@@ -33,26 +51,37 @@ export function createRaceResultService({ races, sessions, now = () => Date.now(
     const points = entryPoints(entry.id, { from: rounds[0].startsAt, to: rounds[rounds.length - 1].goalAt });
     const turns = [];
     for (const r of rounds) {
-      const res = analyzeTrack({ points: points.filter((p) => p.t >= r.startsAt && p.t <= r.goalAt), startsAt: r.startsAt, endsAt: r.goalAt, finishLine: r.finishLine });
+      const res = analyzeTrack({
+        points: within(points, r.startsAt, r.goalAt), startsAt: r.startsAt, endsAt: r.goalAt, finishLine: r.finishLine,
+        // 1 着ゴールの時刻があるレースは、その少し前から終了までに線を通った時刻。線から離れる条件は付けない(020)。
+        ...(r.firstFinishAt == null ? {} : { finishFrom: r.firstFinishAt - FIRST_FINISH_LEAD_MS, minAwayM: 0 }),
+      });
       races.setAutoRoundFinish(r.id, entry.id, res.finishedMs);
       turns.push(...res.turns);
     }
     return turns;
   }
 
-  // レースごとの風向の推定。計算は Web 版の画面(src/windaxis.js)と同じで、艇ごとの風軸の、全艇の中央値を取る。
+  // レースごとの風向の推定を保存する。
   function recomputeWind(raceId) {
     const entries = races.entriesOf(raceId);
     for (const r of races.roundsOf(raceId)) {
-      const degs = [];
-      for (const e of entries) {
-        try {
-          const series = estimateWindAxisSeries({ points: entryPoints(e.id, { from: r.startsAt, to: r.goalAt }) });
-          if (series.length) degs.push(circMedianDeg(series.map((w) => w.windFromDeg)));
-        } catch { /* 推定できない艇は使わない(domain/dayAnalysis.js と同じ) */ }
-      }
-      races.setRoundWind(r.id, degs.length ? Math.round(circMedianDeg(degs)) % 360 : null);
+      races.setRoundWind(r.id, windOf(entries.map((e) => () => entryPoints(e.id, { from: r.startsAt, to: r.goalAt }))));
     }
+  }
+
+  // 区切りの下書き: rounds([{ startsAt, firstFinishAt, goalAt }])ごとの { windDeg, startLine, finishLine }。何も保存しない。
+  function linesOf(raceId, rounds) {
+    if (!rounds.length) return [];
+    // 航跡は艇ごとに 1 回だけ読む(全部の区切りを含む範囲)。
+    const from = Math.min(...rounds.map((r) => r.startsAt)) - LINES_PAD_MS;
+    const to = Math.max(...rounds.map((r) => r.goalAt)) + LINES_PAD_MS;
+    const tracks = races.entriesOf(raceId).map((e) => entryPoints(e.id, { from, to }));
+    return rounds.map((r) => {
+      const windDeg = windOf(tracks.map((t) => () => within(t, r.startsAt, r.goalAt))); // 区切ったあとの集計と同じ範囲
+      const around = tracks.map((t) => within(t, r.startsAt - LINES_PAD_MS, r.goalAt + LINES_PAD_MS));
+      return { windDeg, ...autoRaceLines({ tracks: around, windDeg, startsAt: r.startsAt, firstFinishAt: r.firstFinishAt, goalAt: r.goalAt }) };
+    });
   }
 
   // 参加 1 件を計算し直す。参加の結果(区切らないときの着順)は、いまの記録が確定しているときだけ。計算したら true。
@@ -79,6 +108,7 @@ export function createRaceResultService({ races, sessions, now = () => Date.now(
   return {
     recomputeEntry,
     entryPoints,
+    linesOf,
 
     // 記録を finalize したとき。その記録が付いている参加(別のレースにも付いていれば全部)を計算する。失敗しても記録の確定は失敗させない。
     onSessionFinalized(sessionId) {

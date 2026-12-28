@@ -138,7 +138,7 @@ export function createApi({
   // レース(016)。races(racesRepo)は STORAGE=db のときだけ。無ければ 503。共有した動画の再生は練習動画と同じ処理(createVideoStreamer)。
   const racesRoute = createRacesRoute({
     races: accounts ? races : null, sessions: accounts ? sessions : null, videos: accounts ? videos : null, accounts, results: raceResults,
-    streamer: videoStreamer, now: authOptions.now,
+    streamer: videoStreamer, blocks: accounts ? blocks : null, now: authOptions.now,
   });
   // 練習日の共有リンク(016)。shares(sharesRepo)は STORAGE=db のときだけ。無ければ 503。読める人の規則は domain/comments.js の readableViaShare(通常の練習日 API とは別)。
   const sharesRoute = createSharesRoute({

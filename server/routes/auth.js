@@ -55,6 +55,7 @@ export const publicUser = (u) => ({
   accountKind: u.account_kind ?? null,
   defaultVisibility: visibilityFor(u),
   emailVerified: u.email_verified_at != null,
+  publicId: u.public_id ?? null, // レースの運営を足すための 8 桁の ID(020)
 });
 
 // 設定を束ねた状態を作る。テストでは now・hashParams・mailer を差し替える。
@@ -63,6 +64,8 @@ export function createAuthRoute({
   logger = console.error, videos = null, onVideosReleased = () => {}, onSessionsErased = () => {}, hash = hashPassword, // hash: テストでハッシュ計算中の競合を再現するための差し替え口
 }) {
   const limiters = Object.fromEntries(Object.entries(LIMITS).map(([k, v]) => [k, createRateLimiter(v)]));
+  // 本人に返す自分の情報。公開 ID は、最初に必要になったここで割り当てる。
+  const selfUser = (u) => publicUser({ ...u, public_id: accounts.ensurePublicId(u.id) });
   // ユーザー不在・パスワード未設定のログインでも同じ時間をかけるためのダミー(メールの登録有無を漏らさない)。
   let dummyHash = null;
   const getDummy = () => (dummyHash ||= hashPassword('dummy-password-for-timing', hashParams));
@@ -146,7 +149,7 @@ export function createAuthRoute({
       const invite = joinByInvite(user.id, body.inviteCode);
       autoLinkLegacy(accounts, migrationOrgId, user.id);
       const t = issueAuthToken(accounts, user.id, now());
-      send(res, 200, withInvite({ token: t.token, user: publicUser(user) }, invite), cookieHeader(t.token));
+      send(res, 200, withInvite({ token: t.token, user: selfUser(user) }, invite), cookieHeader(t.token));
     },
 
     // ---- POST /api/auth/verify-email ----(Web のページ /verify-email?token=… が呼ぶ)
@@ -202,7 +205,7 @@ export function createAuthRoute({
       const invite = joinByInvite(user.id, body.inviteCode);
       autoLinkLegacy(accounts, migrationOrgId, user.id);
       const t = issueAuthToken(accounts, user.id, now());
-      send(res, 200, withInvite({ token: t.token, user: publicUser(accounts.getUser(user.id)) }, invite), cookieHeader(t.token));
+      send(res, 200, withInvite({ token: t.token, user: selfUser(accounts.getUser(user.id)) }, invite), cookieHeader(t.token));
     },
 
     // ---- POST /api/auth/logout ----
@@ -278,7 +281,7 @@ export function createAuthRoute({
         if (o) orgs.push({ id: o.id, name: o.name, isAdmin: accounts.isOrgAdmin(o.id, id.user.id) });
       }
       send(res, 200, {
-        user: publicUser(id.user),
+        user: selfUser(id.user),
         emailVerified: id.user.email_verified_at != null,
         org: orgs[0] ? { id: orgs[0].id, name: orgs[0].name } : null,
         orgs,
@@ -316,7 +319,7 @@ export function createAuthRoute({
       }
       if (verify) await sendMail(patch.email, 'verify', verify.token);
       if (patch.name !== undefined) autoLinkLegacy(accounts, migrationOrgId, id.user.id); // 氏名を直したら結び付けを試みる
-      send(res, 200, { user: publicUser(accounts.getUser(id.user.id)) });
+      send(res, 200, { user: selfUser(accounts.getUser(id.user.id)) });
     },
 
     // ---- DELETE /api/me ----

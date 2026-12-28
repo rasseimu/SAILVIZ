@@ -42,6 +42,12 @@ export function createBlocksRepo({ db }) {
       return new Set(db.prepare('SELECT blocked_user_id FROM user_blocks WHERE blocker_user_id = ?').all(blockerId).map((r) => r.blocked_user_id));
     },
 
+    // その人をブロックしている相手の userId の Set(レースの運営の候補から外すときに使う)。
+    blockersOf(blockedId) {
+      if (blockedId == null) return new Set();
+      return new Set(db.prepare('SELECT blocker_user_id FROM user_blocks WHERE blocked_user_id = ?').all(blockedId).map((r) => r.blocker_user_id));
+    },
+
     // 退会: その人がブロックした行とされた行を消す(db/eraseUserData.js と同じ。単独で呼ぶ用)。
     eraseUser(userId) {
       db.prepare('DELETE FROM user_blocks WHERE blocker_user_id = ? OR blocked_user_id = ?').run(userId, userId);

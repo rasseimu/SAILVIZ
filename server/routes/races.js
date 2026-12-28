@@ -22,8 +22,12 @@
 //   GET|POST /api/races/:id/videos         共有した動画の一覧・共有({ videoId })
 //   DELETE /api/races/:id/videos/:videoId  → 204(共有をやめる)
 //   GET    /api/races/:id/videos/:videoId/stream | /media   再生(練習動画と同じ処理 createVideoStreamer)
-// 読めるのは domain/race.js の canReadRace(全体公開はログインした全員、組織限定はその組織の部員。読めないレースは無いレースと同じ 404)。
-// 編集・終了・削除・結果の手入力・レースの区切り・カットレース・ペナルティの追加と取り消しは、作成者か主催組織の管理者(ほかの人は 403)。
+//   GET|PUT /api/races/:id/ops、…/committee(POST search・team・:publicId)、POST …/rounds/lines   レース運営(020。routes/raceOps.js)
+// 読めるのは domain/race.js の canReadRace(全体公開はログインした全員、組織限定はその組織の部員とレースの運営。読めないレースは無いレースと同じ 404)。
+// 権限(ほかの人は 403):
+//   作成者か主催組織の管理者: 編集・削除・結果(フィニッシュ)の手入力・ペナルティの追加と取り消し
+//   作成者・運営・主催組織の管理者: 終了・レースの区切りと下書き・カットレース・レースごとの記号
+//   作成者・運営: 運営の状態の書き込み。作成者だけ: 運営の登録
 // ブロック(017)した人が作ったレースは、一覧から外し、詳細と配下の API(参加・結果・航跡・動画など全部)を 404 にする(ctx.getBlocked)。
 // 共有した動画は、アップロードした人か共有した人がブロックした人なら、一覧・再生から外す。他人のレースの参加者の艇・結果は隠さない。
 // 応答に出す人の情報は、艇番・表示名・自分かどうか(isMe)だけ。乗員(crew)・ほかの人の userId・メールは出さない。
@@ -38,11 +42,14 @@ import {
   validateFinish, validatePenalty, validateVideoShare, LIVE_POINTS_PER_ENTRY_MAX,
 } from '../domain/race.js';
 import { validateRounds, validateDiscards, validateRoundResult, scoreRound, standings, SINGLE_ROUND_ID } from '../domain/raceScoring.js';
+import { createRaceReadable } from '../raceAccess.js';
+import { createRaceOpsHandlers } from './raceOps.js';
 
 const dec = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
 const STATUSES = ['all', 'live', 'upcoming', 'ended', 'joined'];
 const PLAYABLE = ['ready', 'archiving', 'archived'];
 const Q_MAX = 100;
+const OPS_BODY_MAX = 96 * 1024; // state(64KB まで)と baseVersion が入る大きさ
 
 const ROUTES = [
   ['GET', /^\/api\/races$/, 'list'],
@@ -62,6 +69,14 @@ const ROUTES = [
   ['PUT', /^\/api\/races\/([^/]+)\/rounds$/, 'putRounds'],
   ['PUT', /^\/api\/races\/([^/]+)\/discards$/, 'discards'],
   ['PUT', /^\/api\/races\/([^/]+)\/rounds\/([^/]+)\/results\/([^/]+)$/, 'roundResult'],
+  ['POST', /^\/api\/races\/([^/]+)\/rounds\/lines$/, 'roundLines'],
+  ['GET', /^\/api\/races\/([^/]+)\/ops$/, 'getOps'],
+  ['PUT', /^\/api\/races\/([^/]+)\/ops$/, 'putOps'],
+  ['GET', /^\/api\/races\/([^/]+)\/committee$/, 'committee'],
+  ['POST', /^\/api\/races\/([^/]+)\/committee\/search$/, 'committeeSearch'],
+  ['POST', /^\/api\/races\/([^/]+)\/committee$/, 'committeeAdd'],
+  ['PUT', /^\/api\/races\/([^/]+)\/committee\/team$/, 'committeeTeam'],
+  ['DELETE', /^\/api\/races\/([^/]+)\/committee\/([^/]+)$/, 'committeeRemove'],
   ['POST', /^\/api\/races\/([^/]+)\/penalties$/, 'addPenalty'],
   ['DELETE', /^\/api\/races\/([^/]+)\/penalties\/([^/]+)$/, 'cancelPenalty'],
   ['GET', /^\/api\/races\/([^/]+)\/videos$/, 'listVideos'],
@@ -71,14 +86,21 @@ const ROUTES = [
   ['GET', /^\/api\/races\/([^/]+)\/videos\/([^/]+)\/media$/, 'mediaVideo'],
 ];
 // 本文を読むルート(読んだあとに退会していないかも確かめる)。
-const WITH_BODY = new Set(['create', 'patch', 'join', 'patchEntry', 'finish', 'live', 'addPenalty', 'shareVideo', 'putRounds', 'discards', 'roundResult']);
+const WITH_BODY = new Set(['create', 'patch', 'join', 'patchEntry', 'finish', 'live', 'addPenalty', 'shareVideo', 'putRounds', 'discards', 'roundResult',
+  'putOps', 'committeeSearch', 'committeeAdd', 'committeeTeam', 'roundLines']);
 // 作成者か主催組織の管理者だけのルート。
-const MANAGE = new Set(['patch', 'remove', 'end', 'finish', 'addPenalty', 'cancelPenalty', 'putRounds', 'discards', 'roundResult']);
+const MANAGE = new Set(['patch', 'remove', 'finish', 'addPenalty', 'cancelPenalty']);
+// 作成者・レースの運営・主催組織の管理者のルート(レースを進めて、区切って、終える)。
+const PROCEED = new Set(['end', 'putRounds', 'discards', 'roundResult', 'roundLines']);
+const OPERATE = new Set(['putOps']); // 作成者かレースの運営
+const CREATOR = new Set(['committee', 'committeeSearch', 'committeeAdd', 'committeeTeam', 'committeeRemove']); // 作成者だけ
 
-export function createRacesRoute({ races, sessions = null, videos = null, accounts, results = null, streamer = null, now = () => Date.now() }) {
+export function createRacesRoute({ races, sessions = null, videos = null, accounts, results = null, streamer = null, blocks = null, now = () => Date.now() }) {
+  const canRead = createRaceReadable(races);
+  const ops = createRaceOpsHandlers({ races, accounts, blocks, results, now });
   // 本文(JSON)を読む。読めなければ応答を送って undefined。
-  const readBody = async (req, res) => {
-    try { return await readJson(req); } catch (e) {
+  const readBody = async (req, res, limit) => {
+    try { return await readJson(req, limit); } catch (e) {
       if (e.code === 'too_large') err(res, 413, 'too_large', '本文が大きすぎます');
       else err(res, 422, 'invalid_input', 'JSON を読めません');
       return undefined;
@@ -105,6 +127,8 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
     return {
       ...summaryJson(race, { entryCount: entries.length, joined: !!mine }),
       course: race.course, finishLine: race.finishLine, canManage: manageOf(subject, race),
+      isCreator: ops.isCreator(subject, race), canOperate: ops.canOperate(subject, race),
+      ops: ops.opsOf(race, ops.canOperate(subject, race)), // レース運営の状態({ version, state } か null)
       myEntryId: mine?.id ?? null, entries: entries.map((e) => entryJson(e, subject)),
     };
   };
@@ -133,12 +157,12 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
     return [{
       round: {
         id: SINGLE_ROUND_ID, startsAt: race.startsAt, goalAt: Math.max(race.startsAt + 1, ...done.map((e) => e.finishedMs)),
-        startLine: null, finishLine: race.finishLine, windDeg: null,
+        firstFinishAt: null, startLine: null, finishLine: race.finishLine, windDeg: null,
       },
       resultOf: (entryId) => by.get(entryId) ?? null,
     }];
   };
-  // { discards, rounds: [{ id, number, startsAt, goalAt, startLine, finishLine, windDeg(風向の推定), results: [着順] }], standings: [総合の順] }
+  // { discards, rounds: [{ id, number, startsAt, goalAt, firstFinishAt(1 着ゴール), startLine, finishLine, windDeg(風向の推定), results: [着順] }], standings: [総合の順] }
   const roundsJson = (race) => {
     const entries = races.entriesOf(race.id);
     const list = entries.map((e) => ({ entryId: e.id, joinedAt: e.joinedAt }));
@@ -148,7 +172,8 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
       discards: race.discards,
       // 時刻の無いペナルティ(区切る機能より前の手入力)は、1 本目に数える。
       rounds: scored.map(({ round, rows }, i) => ({
-        id: round.id, number: i + 1, startsAt: round.startsAt, goalAt: round.goalAt, startLine: round.startLine, finishLine: round.finishLine, windDeg: round.windDeg,
+        id: round.id, number: i + 1, startsAt: round.startsAt, goalAt: round.goalAt, firstFinishAt: round.firstFinishAt,
+        startLine: round.startLine, finishLine: round.finishLine, windDeg: round.windDeg,
         results: rows.map((r) => ({
           ...r, penaltyCount: pens.filter((p) => p.entryId === r.entryId && (p.t == null ? i === 0 : p.t >= round.startsAt && p.t <= (r.finishedMs ?? round.goalAt))).length,
         })),
@@ -174,13 +199,15 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
 
   // ---- 各ルート。ctx = { req, res, me(主体), race(読めたレース)、body, m(正規表現の一致)、blocked(ブロックした人の userId の Set) } ----
   const H = {
+    ...ops.handlers, // レース運営(020)
+
     // 一覧
     list({ req, res, me, blocked }) {
       const sp = new URL(req.url, 'http://localhost').searchParams;
       const status = sp.get('status') ?? 'all';
       if (!STATUSES.includes(status)) return err(res, 422, 'invalid_input', `status は ${STATUSES.join('・')} のどれかにしてください`);
       const q = (sp.get('q') ?? '').slice(0, Q_MAX);
-      const rows = races.list({ now: now(), status, q, orgIds: me.orgIds ?? [], userId: me.userId, excludeCreatorIds: [...blocked] }).filter((r) => canReadRace(me, r));
+      const rows = races.list({ now: now(), status, q, orgIds: me.orgIds ?? [], userId: me.userId, excludeCreatorIds: [...blocked] }).filter((r) => canReadRace(me, r, { isCommittee: r.committee }));
       return send(res, 200, { races: rows.map((r) => summaryJson(r, r)) });
     },
 
@@ -324,7 +351,9 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
     putRounds({ res, race, body }) {
       const v = validateRounds(body, race);
       if (!v.ok) return err(res, 422, 'invalid_input', v.message);
-      let list = v.value;
+      // codes はこのレースの参加の分だけ残す(ほかのレースの ID や知らない ID を保存しない)。
+      const mine = new Set(races.entriesOf(race.id).map((e) => e.id));
+      let list = v.value.map((r) => (r.codes ? { ...r, codes: Object.fromEntries(Object.entries(r.codes).filter(([id]) => mine.has(id))) } : r));
       if (list.some((r) => r.id === SINGLE_ROUND_ID)) {
         const saved = saveSingle(race);
         list = list.map((r) => (r.id === SINGLE_ROUND_ID ? { ...r, id: saved?.id ?? null } : r));
@@ -440,7 +469,7 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
 
     let body;
     if (WITH_BODY.has(hit)) {
-      body = await readBody(req, res);
+      body = await readBody(req, res, hit === 'putOps' ? OPS_BODY_MAX : undefined);
       if (body === undefined) return true;
       if (accounts.isGone(me.userId)) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; } // 本文を待つ間に退会した
     }
@@ -450,12 +479,13 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
     if (hit !== 'list' && hit !== 'create') {
       const raw = seg[0] == null ? null : races.get(seg[0]);
       // 読めないレース・ブロックした人が作ったレースは、無いレースと同じ 404。
-      if (!raw || !canReadRace(me, raw) || blocked.has(raw.createdByUserId)) { err(res, 404, 'not_found', 'レースが見つかりません'); return true; }
+      if (!raw || !canRead(me, raw) || blocked.has(raw.createdByUserId)) { err(res, 404, 'not_found', 'レースが見つかりません'); return true; }
       race = raw;
-      if (MANAGE.has(hit) && !manageOf(me, race)) {
-        err(res, 403, 'forbidden', 'レースを変えられるのは、作成者か主催組織の管理者だけです');
-        return true;
-      }
+      const deny = (message) => { err(res, 403, 'forbidden', message); return true; };
+      if (MANAGE.has(hit) && !manageOf(me, race)) return deny('レースを変えられるのは、作成者か主催組織の管理者だけです');
+      if (PROCEED.has(hit) && !ops.canOperate(me, race) && !manageOf(me, race)) return deny('レースを進められるのは、作成者か運営、主催組織の管理者だけです');
+      if (OPERATE.has(hit) && !ops.canOperate(me, race)) return deny('運営の操作ができるのは、作成者か運営だけです');
+      if (CREATOR.has(hit) && !ops.isCreator(me, race)) return deny('運営を登録できるのは、レースを作った人だけです');
     }
     // 2 つ目の ID(参加・ペナルティ・動画)が壊れた % エスケープなら、どれにも当たらない ID にする。
     const mm = [null, ...(seg.length > 1 ? seg.slice(1).map((s) => s ?? '') : [])];

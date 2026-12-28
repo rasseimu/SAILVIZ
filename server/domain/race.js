@@ -3,7 +3,7 @@
 // 検証の戻り値は { ok:true, value } または { ok:false, message }(domain/goals.js と同じ形)。
 //
 //   状態        raceStatus: now < startsAt → upcoming、endedAt があるか startsAt + 12 時間を過ぎた → ended、それ以外 live
-//   読める      canReadRace(全体公開はログインした全員、組織限定はその組織の部員。通報・レース API が共有する 1 か所)
+//   読める      canReadRace(全体公開はログインした全員、組織限定はその組織の部員とレースの運営。通報・レース API が共有する 1 か所)
 //   管理できる  canManageRace(作成者か、主催組織の管理者)
 //   フィニッシュ finishCrossingMs(startsAt 以後に、まず線分から 300 m 以上離れてから、航跡の隣り合う 2 点が線分と最初に交わる時刻を、2 点の間で線形補間。
 //               スタートとフィニッシュが同じ線でも、スタートの通過をフィニッシュにしない)
@@ -32,6 +32,7 @@ export const TURN_POINTS_MAX = 20_000; // 旋回の検出に使う点の最大�
 export const TURN360 = { kind: 'turn360', degrees: 330, windowMs: 30_000 };
 export const TURN720 = { kind: 'turn720', degrees: 690, windowMs: 60_000 };
 export const CANCELLED_MATCH_MS = 5000; // 取り消し済みの自動ペナルティと同じ旋回とみなす時刻の差
+export const FIRST_FINISH_LEAD_MS = 10_000; // 「1 着ゴール」を押すのが遅れても 1 着の艇が漏れないように、押した時刻のこれだけ前から通過を見る(020)
 
 const MAX_EPOCH_MS = 4_102_444_800_000; // 2100-01-01
 const bad = (message) => ({ ok: false, message });
@@ -55,10 +56,11 @@ export function raceWindow(race) {
 
 // ---- 読める・管理できる ----
 
-// 全体公開はログインした全員、組織限定はその組織の部員。知らない公開範囲は拒否。race は { visibility, orgId }。
-export function canReadRace(subject, race) {
+// 全体公開はログインした全員、組織限定はその組織の部員。レースの運営に登録された人(isCommittee。020)は、部員でなくても読める。
+// 知らない公開範囲は拒否(運営を除く)。race は { visibility, orgId }。
+export function canReadRace(subject, race, { isCommittee = false } = {}) {
   if (!race || !isUser(subject)) return false;
-  if (race.visibility === 'public') return true;
+  if (isCommittee || race.visibility === 'public') return true;
   return race.visibility === 'org' && isMemberOfOrg(subject, race.orgId);
 }
 
@@ -388,10 +390,11 @@ export function detectTurns(points) {
 
 // 1 艇の航跡から、フィニッシュ時刻と旋回を求める。endsAt はレースの終わり(旋回を見る範囲の上限)。
 // 旋回は、開始(startsAt)から、フィニッシュした時刻(無ければ endsAt)までだけ見る(スタート前・フィニッシュ後の旋回は罰ではない)。
+// finishFrom・minAwayM は、線を通ったとみなす時刻の下限と、線から離れる条件(1 着ゴールの時刻があるレースで変える。020)。
 // 戻り値 { finishedMs: number | null, turns: [{ kind, t, lat, lon }] }。
-export function analyzeTrack({ points, startsAt, endsAt, finishLine = null }) {
+export function analyzeTrack({ points, startsAt, endsAt, finishLine = null, finishFrom = startsAt, minAwayM = FINISH_ARM_DISTANCE_M }) {
   const pts = cleanPoints(points);
-  const finishedMs = finishLine ? finishCrossingMs(pts, finishLine, startsAt) : null;
+  const finishedMs = finishLine ? finishCrossingMs(pts, finishLine, finishFrom, { minAwayM }) : null;
   const upTo = finishedMs ?? endsAt;
   const turns = detectTurns(thinPoints(pts.filter((p) => p.t >= startsAt && p.t <= upTo), TURN_POINTS_MAX));
   return { finishedMs, turns };
