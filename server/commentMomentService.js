@@ -8,12 +8,13 @@
 // 共有リンクでは、どちらも sessionRows(共有で見える記録)だけから決める。撮影対象の艇がその外なら、走りもレースも付けない。
 // resolve は例外を投げない(判定に失敗しても、コメントは保存できる)。
 import { sailAt } from './domain/commentMoment.js';
-import { canReadRace } from './domain/race.js';
+import { createRaceReadable } from './raceAccess.js';
 import { describeError } from './domain/errorLog.js';
 
 const isSailing = (row) => (row.role ?? 'sailing') !== 'safety';
 
 export function createCommentMomentService({ sessions, videos = null, races = null, access, log = (m) => console.error(m) }) {
+  const canRead = createRaceReadable(races);
   const guard = (what, fn) => {
     try { return fn(); } catch (e) {
       log(`[comment-moment] ${what} failed: ${describeError(e).name}`); // 例外の本文は出さない(入力の断片が入りうる)
@@ -67,7 +68,7 @@ export function createCommentMomentService({ sessions, videos = null, races = nu
 
   // その時刻に開催中で、書いた人が読めるレースが、ちょうど 1 つのときだけ。
   function raceOf(subject, { racing }, atMs) {
-    const ids = (races?.raceIdsAt(racing.map((s) => s.id), atMs) ?? []).filter((id) => canReadRace(subject, races.get(id)));
+    const ids = (races?.raceIdsAt(racing.map((s) => s.id), atMs) ?? []).filter((id) => canRead(subject, races.get(id)));
     return ids.length === 1 ? ids[0] : null;
   }
 

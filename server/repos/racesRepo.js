@@ -1,5 +1,6 @@
 // server/repos/racesRepo.js
-// レース(races・race_entries・race_live_points・race_penalties・race_videos。016、race_rounds・race_round_results・race_entry_past_sessions。019)の DB 窓口。
+// レース(races・race_entries・race_live_points・race_penalties・race_videos。016、race_rounds・race_round_results・race_entry_past_sessions。019、
+// race_ops・race_committee。020)の DB 窓口。
 // 入力の検査は domain/race.js、認可は routes/races.js。ここは読み書きだけ(時刻は呼び出し側が渡す)。
 // 返す行は camelCase。参加の行は userId を持つが、API の応答には載せない(routes/races.js が項目を選んで返す)。
 import { randomBytes } from 'node:crypto';
@@ -48,6 +49,7 @@ const roundRow = (r) => (r ? {
   raceId: r.race_id,
   startsAt: Number(r.starts_at),
   goalAt: Number(r.goal_at),
+  firstFinishAt: r.first_finish_at == null ? null : Number(r.first_finish_at),
   startLine: parseLine(r.start_line),
   finishLine: parseLine(r.finish_line),
   windDeg: r.wind_deg ?? null,
@@ -62,6 +64,12 @@ const penaltyRow = (r) => ({
   lat: r.lat ?? null,
   lon: r.lon ?? null,
 });
+
+// 運営の登録(c)が今も有効か。「チーム全員」で入った人は、レースの組織の部員でなくなったら外れた扱いにする(手で足した人は残る)。
+const COMMITTEE_ACTIVE = `(c.source = 'manual' OR EXISTS (SELECT 1 FROM org_members m JOIN races cr ON cr.org_id = m.org_id
+  WHERE cr.id = c.race_id AND m.user_id = c.user_id))`;
+// レース r の運営か(? は userId)。
+const IS_COMMITTEE = `EXISTS (SELECT 1 FROM race_committee c WHERE c.race_id = r.id AND c.user_id = ? AND ${COMMITTEE_ACTIVE})`;
 
 // 状態ごとの条件(domain/race.js の raceStatus と同じ規則。now は ? で渡す)。
 const STATUS_SQL = {
@@ -113,15 +121,24 @@ export function createRacesRepo({ db }) {
     FROM race_entries e LEFT JOIN users u ON u.id = e.user_id`;
 
   const roundsOf = (raceId) => db.prepare('SELECT * FROM race_rounds WHERE race_id = ? ORDER BY starts_at, id').all(raceId).map(roundRow);
+  // そのレースの記号を codes の内容にする(codes に無い艇の記号は消す。手入力のフィニッシュは残る)。
+  const setRoundCodes = (roundId, codes) => {
+    db.prepare('UPDATE race_round_results SET code = NULL WHERE round_id = ?').run(roundId);
+    for (const [entryId, code] of Object.entries(codes)) {
+      db.prepare('INSERT OR IGNORE INTO race_round_results (round_id, entry_id) VALUES (?, ?)').run(roundId, entryId);
+      db.prepare('UPDATE race_round_results SET code = ? WHERE round_id = ? AND entry_id = ?').run(code, roundId, entryId);
+    }
+  };
   const deleteRound = (id) => {
     db.prepare('DELETE FROM race_round_results WHERE round_id = ?').run(id);
     db.prepare('DELETE FROM race_rounds WHERE id = ?').run(id);
   };
   const insertRound = (raceId, r, now) => {
     const id = genId('rr');
-    db.prepare(`INSERT INTO race_rounds (id, race_id, starts_at, goal_at, start_line, finish_line, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, raceId, r.startsAt, r.goalAt, r.startLine ? JSON.stringify(r.startLine) : null, r.finishLine ? JSON.stringify(r.finishLine) : null, now, now);
+    db.prepare(`INSERT INTO race_rounds (id, race_id, starts_at, goal_at, start_line, finish_line, first_finish_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, raceId, r.startsAt, r.goalAt, r.startLine ? JSON.stringify(r.startLine) : null, r.finishLine ? JSON.stringify(r.finishLine) : null, r.firstFinishAt ?? null, now, now);
+    if (r.codes) setRoundCodes(id, r.codes);
     return id;
   };
 
@@ -170,11 +187,13 @@ export function createRacesRepo({ db }) {
         db.prepare('DELETE FROM race_penalties WHERE race_id = ?').run(id);
         db.prepare('DELETE FROM race_entries WHERE race_id = ?').run(id);
         db.prepare('DELETE FROM race_videos WHERE race_id = ?').run(id);
+        db.prepare('DELETE FROM race_ops WHERE race_id = ?').run(id);
+        db.prepare('DELETE FROM race_committee WHERE race_id = ?').run(id);
         return Number(db.prepare('DELETE FROM races WHERE id = ?').run(id).changes) > 0;
       });
     },
 
-    // 一覧。読める範囲(全体公開 + orgIds の組織限定)に絞った [{ ...race, entryCount, joined }]。
+    // 一覧。読める範囲(全体公開 + orgIds の組織限定 + 自分が運営のレース)に絞った [{ ...race, entryCount, joined, committee }]。
     // 状態が all・joined のときは live → upcoming → ended の順(各 200 件まで)。live・upcoming は今に近い順、ended は新しい順。
     // joined は userId が参加しているレースだけ。q は名前・場所・クラスの部分一致。
     // excludeCreatorIds(ブロックした人の userId)が作ったレースは出さない(件数の上限の前に外す)。作った人が無い(退会した)レースは出す。
@@ -184,14 +203,14 @@ export function createRacesRepo({ db }) {
       const out = [];
       for (const g of groups) {
         const spec = STATUS_SQL[g];
-        // ? に入れる値は、文の中に現れる順(SELECT の joined → 状態 → 公開範囲 → joined の絞り込み → q)。
-        const args = [userId];
+        // ? に入れる値は、文の中に現れる順(SELECT の joined・committee → 状態 → 公開範囲 → joined の絞り込み → q)。
+        const args = [userId, userId];
         for (let i = 0; i < spec.nows; i++) args.push(now);
         const where = [spec.where];
         where.push(orgIds.length
-          ? `(r.visibility = 'public' OR (r.visibility = 'org' AND r.org_id IN (${orgIds.map(() => '?').join(',')})))`
-          : "r.visibility = 'public'");
-        args.push(...orgIds);
+          ? `(r.visibility = 'public' OR (r.visibility = 'org' AND r.org_id IN (${orgIds.map(() => '?').join(',')})) OR ${IS_COMMITTEE})`
+          : `(r.visibility = 'public' OR ${IS_COMMITTEE})`);
+        args.push(...orgIds, userId);
         if (excludeCreatorIds.length) {
           where.push(`(r.created_by_user_id IS NULL OR r.created_by_user_id NOT IN (${excludeCreatorIds.map(() => '?').join(',')}))`);
           args.push(...excludeCreatorIds);
@@ -204,9 +223,10 @@ export function createRacesRepo({ db }) {
           args.push(like, like, like);
         }
         const rows = db.prepare(`SELECT r.*, (SELECT COUNT(*) FROM race_entries c WHERE c.race_id = r.id) AS entry_count,
-            EXISTS (SELECT 1 FROM race_entries m WHERE m.race_id = r.id AND m.user_id = ?) AS joined
+            EXISTS (SELECT 1 FROM race_entries m WHERE m.race_id = r.id AND m.user_id = ?) AS joined,
+            ${IS_COMMITTEE} AS committee
           FROM races r WHERE ${where.join(' AND ')} ORDER BY ${spec.order} LIMIT ${LIST_LIMIT}`).all(...args);
-        for (const r of rows) out.push({ ...raceRow(r), entryCount: Number(r.entry_count), joined: Number(r.joined) === 1 });
+        for (const r of rows) out.push({ ...raceRow(r), entryCount: Number(r.entry_count), joined: Number(r.joined) === 1, committee: Number(r.committee) === 1 });
       }
       return out;
     },
@@ -225,6 +245,42 @@ export function createRacesRepo({ db }) {
         for (const r of rows) out.add(r.id);
       }
       return [...out];
+    },
+
+    // ---- 運営の状態と登録(020) ----
+
+    // { version, state }(state は JSON の文字列のまま)。無ければ null。
+    getOps(raceId) {
+      const r = db.prepare('SELECT state, version FROM race_ops WHERE race_id = ?').get(raceId);
+      return r ? { version: Number(r.version), state: r.state } : null;
+    },
+    saveOps(raceId, { version, state }, now) {
+      db.prepare(`INSERT INTO race_ops (race_id, state, version, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT (race_id) DO UPDATE SET state = excluded.state, version = excluded.version, updated_at = excluded.updated_at`)
+        .run(raceId, state, version, now);
+    },
+    // 運営に登録されているか(作った人は登録に入らない。呼び出し側が別に見る)。
+    isCommittee(raceId, userId) {
+      if (userId == null) return false;
+      return !!db.prepare(`SELECT 1 FROM race_committee c WHERE c.race_id = ? AND c.user_id = ? AND ${COMMITTEE_ACTIVE}`).get(raceId, userId);
+    },
+    // 今も有効な登録 [{ userId, source }](入れた順)。
+    committeeOf(raceId) {
+      return db.prepare(`SELECT c.user_id, c.source FROM race_committee c WHERE c.race_id = ? AND ${COMMITTEE_ACTIVE} ORDER BY c.created_at, c.rowid`)
+        .all(raceId).map((r) => ({ userId: r.user_id, source: r.source }));
+    },
+    // 足したら true(もう有効な登録があれば何もしない)。外れた扱いの行は入れ直す。
+    addCommittee(raceId, userId, source, now) {
+      if (this.isCommittee(raceId, userId)) return false;
+      db.prepare('INSERT OR REPLACE INTO race_committee (race_id, user_id, source, created_at) VALUES (?, ?, ?, ?)').run(raceId, userId, source, now);
+      return true;
+    },
+    removeCommittee(raceId, userId) {
+      db.prepare('DELETE FROM race_committee WHERE race_id = ? AND user_id = ?').run(raceId, userId);
+    },
+    // 「チーム全員」で入れた人だけ外す。
+    removeTeamCommittee(raceId) {
+      db.prepare("DELETE FROM race_committee WHERE race_id = ? AND source = 'team'").run(raceId);
     },
 
     // ---- 参加 ----
@@ -367,17 +423,21 @@ export function createRacesRepo({ db }) {
 
     // 区切りを丸ごと入れ替える。id が今ある区切りと同じものは、手で付けた記号と、新しい時間の中に入る手入力のフィニッシュを残す(自動の時刻は呼び出し側が計算し直す)。
     // 知らない id は新しい区切りとして扱う。
+    // 1 着ゴールの時刻(firstFinishAt)は、送られなければ前の値を残す(新しい時間の外になる値は残さない)。codes を送ったレースは、記号をその内容にする。
     replaceRounds(raceId, list, now) {
       tx(() => {
-        const old = new Set(roundsOf(raceId).map((r) => r.id));
+        const old = new Map(roundsOf(raceId).map((r) => [r.id, r]));
         const keep = new Set(list.map((r) => r.id).filter((id) => old.has(id)));
-        for (const id of old) if (!keep.has(id)) deleteRound(id);
+        for (const id of old.keys()) if (!keep.has(id)) deleteRound(id);
         for (const r of list) {
           if (!keep.has(r.id)) { insertRound(raceId, r, now); continue; }
-          db.prepare('UPDATE race_rounds SET starts_at = ?, goal_at = ?, start_line = ?, finish_line = ?, updated_at = ? WHERE id = ?')
-            .run(r.startsAt, r.goalAt, r.startLine ? JSON.stringify(r.startLine) : null, JSON.stringify(r.finishLine), now, r.id);
+          const prev = old.get(r.id).firstFinishAt;
+          const firstFinishAt = r.firstFinishAt !== undefined ? r.firstFinishAt : prev != null && prev > r.startsAt && prev <= r.goalAt ? prev : null;
+          db.prepare('UPDATE race_rounds SET starts_at = ?, goal_at = ?, start_line = ?, finish_line = ?, first_finish_at = ?, updated_at = ? WHERE id = ?')
+            .run(r.startsAt, r.goalAt, r.startLine ? JSON.stringify(r.startLine) : null, JSON.stringify(r.finishLine), firstFinishAt, now, r.id);
           db.prepare('UPDATE race_round_results SET finished_ms = NULL, finish_source = NULL WHERE round_id = ? AND (finished_ms <= ? OR finished_ms > ?)')
             .run(r.id, r.startsAt, r.goalAt);
+          if (r.codes) setRoundCodes(r.id, r.codes);
         }
         db.prepare('UPDATE races SET updated_at = ? WHERE id = ?').run(now, raceId);
       });

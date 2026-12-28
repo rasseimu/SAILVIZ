@@ -2,7 +2,7 @@
 // アカウント・組織・名簿・トークンの表(002_accounts.sql / 設計書 v2 §5.1)の読み書き。
 // ここは永続化だけ。scrypt・トークン生成・Bearer 抽出・HTTP は S2.2 以降。
 // トークンは呼び出し側がハッシュにした値(tokenHash)だけを受け取り、平文は扱わない。
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { inviteStatus, generateInviteCode } from '../domain/invites.js';
 import { eraseUserData } from '../db/eraseUserData.js';
 
@@ -54,6 +54,25 @@ export function createAccountsRepo({ db }) {
     },
     getUserByEmail(email) {
       return db.prepare('SELECT * FROM users WHERE email = ?').get(normEmail(email)) || null;
+    },
+    getUserByPublicId(publicId) {
+      return db.prepare('SELECT * FROM users WHERE public_id = ?').get(publicId) || null;
+    },
+    // 公開 ID(8 桁。先頭は 1〜9)。まだ無ければ暗号用の乱数で作る(重なったら作り直す)。退会した人には付けない(null)。
+    // メールや内部の userId を出さずに、レースの運営を足すための ID。rand はテスト用の差し替え。
+    ensurePublicId(userId, rand = () => randomInt(10_000_000, 100_000_000)) {
+      const u = this.getUser(userId);
+      if (!u || u.deleted_at != null) return null;
+      if (u.public_id) return u.public_id;
+      for (let i = 0; i < 20; i++) {
+        try {
+          db.prepare('UPDATE users SET public_id = ? WHERE id = ? AND public_id IS NULL').run(String(rand()), userId);
+          return this.getUser(userId).public_id;
+        } catch (e) {
+          if (!/UNIQUE/i.test(String(e?.message))) throw e;
+        }
+      }
+      throw new Error('公開 ID を割り当てられません');
     },
     markEmailVerified(userId, now = Date.now()) {
       db.prepare('UPDATE users SET email_verified_at = ? WHERE id = ?').run(now, userId);

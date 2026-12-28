@@ -104,6 +104,7 @@ test('POST /api/races: 201 で詳細の形。作成者は canManage。主催組�
   assert.deepEqual({ ...body, id: undefined }, {
     id: undefined, name: '秋の練習レース #4', startsAt: RS, endedAt: null, status: 'live', venue: '江の島沖', venueLat: 35.3, venueLon: 139.48,
     className: '470級', visibility: 'public', entryCount: 0, joined: false, course: null, finishLine: null, canManage: true, myEntryId: null, entries: [],
+    isCreator: true, canOperate: true, ops: null, // レース運営(020)
   });
   const row = h.db.prepare('SELECT * FROM races WHERE id = ?').get(body.id);
   assert.equal(row.org_id, org.id); assert.equal(row.created_by_user_id, a.user.id);

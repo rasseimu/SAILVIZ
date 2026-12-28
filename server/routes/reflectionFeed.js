@@ -12,7 +12,7 @@
 import { send } from './http.js';
 import { err } from './jsonApi.js';
 import { createCommentJson } from './comments.js';
-import { canReadRace } from '../domain/race.js';
+import { createRaceReadable } from '../raceAccess.js';
 import { COMMENT_ATTRIBUTES } from '../domain/comments.js';
 import { blockedOf } from '../blocking.js';
 
@@ -38,6 +38,7 @@ const memo = (fn) => {
 
 export function createReflectionFeedRoute({ comments, access, accounts, races = null }) {
   const jsonFor = accounts ? createCommentJson(accounts) : null;
+  const canReadRaceOf = createRaceReadable(races);
 
   return async function reflectionFeedRoute(req, res, ctx) {
     if (ctx.path !== PATH || ctx.method !== 'GET') return false;
@@ -94,7 +95,7 @@ export function createReflectionFeedRoute({ comments, access, accounts, races = 
     });
     const raceOf = memo((id) => {
       const race = races?.get(id) ?? null;
-      return race && canReadRace(me, race) && !blocked.has(race.createdByUserId) ? { id: race.id, name: race.name } : null;
+      return race && canReadRaceOf(me, race) && !blocked.has(race.createdByUserId) ? { id: race.id, name: race.name } : null;
     });
 
     const { toJson } = jsonFor(subject);

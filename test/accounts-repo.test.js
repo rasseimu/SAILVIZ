@@ -29,9 +29,9 @@ test('002 を適用すると §5.1 のアカウント系の表と列ができる
   const { db } = setup();
   const v = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((r) => r.version);
   assert.ok(v.includes(2));
-  // account_kind は 016(立場)で末尾に足された
+  // account_kind は 016(立場)、public_id は 020(レースの運営を足すための公開 ID)で末尾に足された
   assert.deepEqual(cols(db, 'users'), ['id', 'email', 'email_verified_at', 'password_hash', 'name',
-    'affiliation_text', 'default_visibility', 'agreed_at', 'created_at', 'deleted_at', 'account_kind']);
+    'affiliation_text', 'default_visibility', 'agreed_at', 'created_at', 'deleted_at', 'account_kind', 'public_id']);
   assert.deepEqual(cols(db, 'auth_tokens'), ['id', 'user_id', 'token_hash', 'created_at', 'last_used_at', 'expires_at', 'revoked_at']);
   assert.deepEqual(cols(db, 'email_tokens'), ['id', 'user_id', 'purpose', 'token_hash', 'new_email', 'expires_at', 'used_at']);
   // goal・goal_start_date・goal_weeks は 016(組織の目標)で末尾に足された
