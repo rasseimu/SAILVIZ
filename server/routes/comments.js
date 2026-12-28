@@ -1,7 +1,7 @@
 // server/routes/comments.js
 // アプリ向け API のうちコメント(016・018。練習日・記録・動画につく。note は反省ページで書いた反省。旧 /api/video-comments とは別の表 comments)。
 //   GET    /api/comments?dayId=      { comments: [...] }  その練習日(組織の部員・個人の持ち主だけ)と、そこで主体が読める記録・動画への全コメント(createdAt の昇順)
-//   POST   /api/comments             { targetType: day|session|video|note, targetId, positionMs?, tag?: good|issue, text, atMs?, attributes?, mentions? } → 201 で 1 件
+//   POST   /api/comments             { targetType: day|session|video|note, targetId, positionMs?, tag?: good|issue, text, atMs?, attributes?, mentions?, practiceDate? } → 201 で 1 件
 //   PATCH  /api/comments/:id         { text?, tag?, attributes?, mentions? } → 1 件(本人だけ。送ったキーだけ変える)
 //   DELETE /api/comments/:id         → 204(本人か、コメントの組織の管理者)
 //   GET    /api/comments/mention-candidates?targetType=day|session|video&targetId=  → { candidates: [{ userId, name }] }
@@ -12,6 +12,7 @@
 // attributes に足し、開催中のレースを raceId に入れる(commentMomentService.js)。以降は計算し直さない。判定に失敗してもコメントは保存する。
 // mentions は userId の配列(20 人まで)。下の候補の規則に無い人が含まれたら 422。PATCH では、すでに宛先の人はそのまま残せる(読めなくなっていても直せる。読む側は別に絞る)。
 // note は本人だけが読める(組織の管理者も不可)。targetId は省く(付けるなら自分の ID)。mentions・positionMs・tag・atMs は付けられない。
+// practiceDate(どの日の練習の反省か。YYYY-MM-DD)は note だけ。応答には入れず、反省の一覧(routes/reflectionFeed.js の group=day)が使う。
 // 候補(メンションできる人)は、対象の組織の部員のうち対象を読める人(自分を含み、ブロックした人を除く)。組織の無い対象と、組織の外の人には空(部員の一覧を外へ出さない)。
 // 対象を読めるか(練習日・記録・動画・note)は practiceAccess.js(domain/comments.js の readableInDay・canReadNote)。読めない対象は無い対象と同じ 404。
 // 練習日のコメントは、組織の練習日ならその組織の部員、個人の練習日なら持ち主だけ(公開の記録があって練習日が見えるだけの人には、読み書きも件数も出さない)。

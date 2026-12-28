@@ -2,7 +2,7 @@
 // コメント(comments。016・018)と宛先(comment_mentions。018)、通報(reports。016)の DB 窓口。
 // 認可・入力の検査は呼び出し側(routes/comments.js・reports.js、domain/comments.js)。
 // 返すコメントは { id, orgId, targetType, targetId, positionMs, tag, text, authorUserId, createdAt, updatedAt,
-//   atMs, attributes: [属性], raceId, mentions: [userId(付けた順)] }。
+//   atMs, attributes: [属性], raceId, mentions: [userId(付けた順)], practiceDate(022。note だけ) }。
 // 記録・動画を消すときのコメントの削除は、消す側(sessionsRepo・videosRepo・dbRepo)が同じトランザクションの中でする。
 // 宛先は、どこからコメントを消しても DB のトリガー(018)が消す。
 import { randomBytes } from 'node:crypto';
@@ -27,6 +27,7 @@ const rowOf = (r) => (r ? {
   atMs: r.at_ms == null ? null : Number(r.at_ms),
   attributes: parseAttributes(r.attributes),
   raceId: r.race_id ?? null,
+  practiceDate: r.practice_date ?? null,
 } : null);
 
 const TYPES = ['day', 'session', 'video']; // 練習日の一覧・件数に出る対象(note は出さない)
@@ -85,11 +86,11 @@ export function createCommentsRepo({ db }) {
     },
 
     // 入れた行を返す。id は省略すると採番する(テストでは固定できる)。
-    insert({ id = genId('cm'), orgId = null, targetType, targetId, positionMs = null, tag = null, text, authorUserId, now, atMs = null, attributes = [], raceId = null, mentions = [] }) {
+    insert({ id = genId('cm'), orgId = null, targetType, targetId, positionMs = null, tag = null, text, authorUserId, now, atMs = null, attributes = [], raceId = null, mentions = [], practiceDate = null }) {
       tx(() => {
-        db.prepare(`INSERT INTO comments (id, org_id, target_type, target_id, position_ms, tag, text, author_user_id, created_at, updated_at, at_ms, attributes, race_id)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-          .run(id, orgId, targetType, targetId, positionMs, tag, text, authorUserId, now, now, atMs, JSON.stringify(attributes), raceId);
+        db.prepare(`INSERT INTO comments (id, org_id, target_type, target_id, position_ms, tag, text, author_user_id, created_at, updated_at, at_ms, attributes, race_id, practice_date)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(id, orgId, targetType, targetId, positionMs, tag, text, authorUserId, now, now, atMs, JSON.stringify(attributes), raceId, practiceDate);
         setMentions(id, mentions);
       });
       return this.get(id);

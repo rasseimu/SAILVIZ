@@ -17,6 +17,7 @@ import { createCommentMomentService } from './commentMomentService.js';
 import { createSessionsRoute } from './routes/sessions.js';
 import { createMeRoute } from './routes/me.js';
 import { createGoalsRoute } from './routes/goals.js';
+import { createCalendarRoute } from './routes/calendar.js';
 import { createReflectionExtrasRoute } from './routes/reflectionExtras.js';
 import { createPracticeDaysRoute } from './routes/practiceDays.js';
 import { createVideosRoute, createVideoStreamer } from './routes/videos.js';
@@ -48,7 +49,7 @@ import { describeError } from './domain/errorLog.js';
 export function createApi({
   legacyMembers = [], // 従来の名簿 [{ family, given, kana }](server/config.js の resolveLegacyMembers)
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, goals, videoComments, videos, comments, races, shares, blocks, reportMailTo, r2, drive, purgeTimeoutMs, purgeBudgetMs,
+  migrationOrgId, sessions, app, goals, calendar, videoComments, videos, comments, races, shares, blocks, reportMailTo, r2, drive, purgeTimeoutMs, purgeBudgetMs,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
@@ -105,6 +106,8 @@ export function createApi({
   const meRoute = createMeRoute({ app: accounts ? app : null, accounts, now: authOptions.now });
   // 大会(/api/me/events)と組織の目標(/api/orgs/:orgId/goal)。goals(goalsRepo)は STORAGE=db のときだけ。無ければ 503。
   const goalsRoute = createGoalsRoute({ goals: accounts ? goals : null, accounts, now: authOptions.now });
+  // ホームのカレンダーと練習日ごとの目標(022)。calendar(calendarRepo)は STORAGE=db のときだけ。無ければ 503。
+  const calendarRoute = createCalendarRoute({ calendar: accounts ? calendar : null, accounts, now: authOptions.now });
   // 反省の進捗とコメント(Phase 4。§6)。app が無ければ /api/reflections/* は 503。
   const reflectionExtrasRoute = createReflectionExtrasRoute({ app: accounts ? app : null, accounts, now: authOptions.now });
   // 動画の瞬間コメント(②。③も共用)。videoComments(videoCommentsRepo)は STORAGE=db のときだけ。無ければ 503。
@@ -264,6 +267,7 @@ export function createApi({
       if (await sessionsRoute(req, res, ctx)) return true;
       if (await meRoute(req, res, ctx)) return true;
       if (await goalsRoute(req, res, ctx)) return true;
+      if (await calendarRoute(req, res, ctx)) return true;
       if (await reflectionExtrasRoute(req, res, ctx)) return true;
       if (await videoCommentsRoute(req, res, ctx)) return true;
       if (await studyCommentsRoute(req, res, ctx)) return true;
