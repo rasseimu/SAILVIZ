@@ -69,7 +69,7 @@ export function validateRounds(body, race) {
   return { ok: true, value };
 }
 
-// { entryId: 記号 }。参加かどうかは呼び出し側が見る(ここは形だけ)。
+// { entryId: 記号 }。ここは形だけを見る。そのレースの参加でない ID は、呼び出し側が捨てる。
 function validateCodes(v) {
   if (!isObj(v)) return bad('codes はオブジェクトにしてください');
   const entries = Object.entries(v);

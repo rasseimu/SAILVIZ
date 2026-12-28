@@ -351,7 +351,9 @@ export function createRacesRoute({ races, sessions = null, videos = null, accoun
     putRounds({ res, race, body }) {
       const v = validateRounds(body, race);
       if (!v.ok) return err(res, 422, 'invalid_input', v.message);
-      let list = v.value;
+      // codes はこのレースの参加の分だけ残す(ほかのレースの ID や知らない ID を保存しない)。
+      const mine = new Set(races.entriesOf(race.id).map((e) => e.id));
+      let list = v.value.map((r) => (r.codes ? { ...r, codes: Object.fromEntries(Object.entries(r.codes).filter(([id]) => mine.has(id))) } : r));
       if (list.some((r) => r.id === SINGLE_ROUND_ID)) {
         const saved = saveSingle(race);
         list = list.map((r) => (r.id === SINGLE_ROUND_ID ? { ...r, id: saved?.id ?? null } : r));

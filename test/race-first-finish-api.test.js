@@ -123,6 +123,20 @@ test('firstFinishAt は送らなければ残り、null で消える。時間の�
   assert.equal((await rounds(solo.a, solo.race.id)).rounds[0].firstFinishAt, null);
 });
 
+test('区切りと一緒に送る記号は、そのレースの艇の分だけ保存する(ほかのレースの参加・知らない ID は捨てる)', { skip }, async () => {
+  const other = await setup([wayA]);
+  const { a, race, ids: [A] } = await setup([wayA]);
+  const codes = { [A]: 'UFD', [other.ids[0]]: 'DNS', zzz: 'DSQ' };
+  const stored = () => h.db.prepare(`SELECT x.entry_id AS id, x.code AS code FROM race_round_results x
+    JOIN race_rounds r ON r.id = x.round_id WHERE r.race_id = ?`).all(race.id).map((r) => [r.id, r.code]);
+  // 新しい区切り
+  const [r] = (await json(await putRounds(a, race.id, [{ ...R, codes }]))).rounds;
+  assert.deepEqual(stored(), [[A, 'UFD']]);
+  // 今ある区切りの入れ替え
+  await json(await putRounds(a, race.id, [{ ...R, id: r.id, codes }]));
+  assert.deepEqual(stored(), [[A, 'UFD']]);
+});
+
 test('区切りと一緒に送る記号: そのレースの記号は送った内容になる。送らなければ前のまま。手入力の時刻は残る', { skip }, async () => {
   const { a, race, ids: [A, B, C] } = await setup();
   const [r] = (await json(await putRounds(a, race.id, [{ ...R, firstFinishAt: FIRST, codes: { [A]: 'UFD', [B]: 'BFD', zzz: 'DSQ' } }]))).rounds;
