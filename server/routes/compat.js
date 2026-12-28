@@ -25,8 +25,9 @@ import { randomBytes } from 'node:crypto';
 
 export async function compatRoute(req, res, ctx) {
   const {
+    legacyMembers = [],
     store, token, viewEnabled, viewSecret, viewUser, viewPassword,
-    secureCookie, path, method, requireViewer, requireWrite, accounts, now = Date.now, trash = null, legacyMembers = [],
+    secureCookie, path, method, requireViewer, requireWrite, accounts, now = Date.now, trash = null,
   } = ctx;
 
   // ---- 認可 ----
