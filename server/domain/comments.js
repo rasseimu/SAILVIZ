@@ -16,6 +16,7 @@
 //   note(反省ページの反省。018) 書いた本人だけ(canReadNote)。
 import { canRead, isMemberOfOrg } from './policy.js';
 import { validateCommentText, validPositionMs } from './videoComments.js';
+import { isYmd } from './goals.js';
 
 export const COMMENT_TARGET_TYPES = ['day', 'session', 'video', 'note'];
 export const COMMENT_ATTRIBUTES = ['rig', 'upwind', 'reach', 'downwind', 'tactics']; // 保存と応答はこの順
@@ -47,6 +48,7 @@ const absent = (v) => v === undefined || v === null;
 
 // POST /api/comments。positionMs は動画だけ必須(0〜24 時間の整数 ms)。動画以外に付けたら不可(null は付けなかったことにする)。
 // atMs(海上の時刻。0 以上の整数 ms)は day・session だけ。attributes・mentions は任意。
+// practiceDate(どの日の練習の反省か。022)は note だけ。無ければ書いた日の反省として扱う。
 // note(反省ページの反省)は、対象が書いた本人(userId)。targetId は省ける(付けるなら本人の ID だけ)。mentions・positionMs・tag は付けられない。
 export function validateCommentCreate(body, { userId = null } = {}) {
   if (!isObj(body)) return bad('本文は JSON オブジェクトにしてください');
@@ -90,7 +92,13 @@ export function validateCommentCreate(body, { userId = null } = {}) {
     if (!mentions) return bad(MENTIONS_MESSAGE);
     if (note && mentions.length) return bad('note に mentions は付けられません');
   }
-  return { ok: true, value: { targetType, targetId, positionMs, tag, text: body.text, atMs, attributes, mentions } };
+  const day = {};
+  if (!absent(body.practiceDate)) {
+    if (!note) return bad('practiceDate は note だけに付けられます');
+    if (!isYmd(body.practiceDate)) return bad('practiceDate は YYYY-MM-DD の日付にしてください');
+    day.practiceDate = body.practiceDate;
+  }
+  return { ok: true, value: { targetType, targetId, positionMs, tag, text: body.text, atMs, attributes, mentions, ...day } };
 }
 
 // PATCH /api/comments/:id。送ったキーだけ検証する(tag は null で消せる。attributes・mentions は空の配列で消せる)。空の更新は不可。位置は変えられない。

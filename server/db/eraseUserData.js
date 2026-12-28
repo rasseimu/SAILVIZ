@@ -6,11 +6,13 @@
 //          本人への許可・本人が共有した動画。消える記録と個人の練習日につくコメント・共有(と許可)も消す。
 //          019 の表: 本人の参加の、区切ったレースの結果と前に付けていた記録。
 //          020: 本人のレースの運営の登録と公開 ID。
+//          022: 練習日ごとの目標・個人のカレンダーの予定。
 //          017 の表: ブロック(本人がブロックした行と、本人がブロックされた行)。
 //  戻す:   旧名簿の名前で本人に結び付いた部の旧データ(結び付ける前の持ち主なしへ)。名前の一致は本人の証明にならず、
 //          他人の名前に変えて退会すればその人の記録を消せてしまうので、名前だけを根拠には消さない。
 //  名前を外す: 他人の記録の乗員欄、他人の反省に書いた本人のコメント
 //  残す:   練習動画(videosRepo.releaseUploader が投稿者を外す)・瞬間コメント(名前は users から引くので匿名で出る)
+//          組織のカレンダーの予定(022。入れた人 created_by_user_id だけ外す)
 //          レース(作った人 created_by_user_id だけ外す)・通報(通報した人 reporter_user_id だけ外す)
 //          他人のレース参加が指していた、消える記録(session_id だけ外す。参加そのものは他人のもの)
 import { createHash } from 'node:crypto';
@@ -59,6 +61,10 @@ export function eraseUserData(db, { userId, now }) {
 
   // ---- 016 の表(大会・参加・コメント・共有・通報)と 017 のブロック。消える記録(gone)・個人の練習日(personalDays)を指すものも消す ----
   db.prepare('DELETE FROM user_events WHERE user_id = ?').run(userId);
+  // 022: 練習日ごとの目標と個人のカレンダーは消す。組織のカレンダーに入れた予定は残して、入れた人だけ外す。
+  db.prepare('DELETE FROM practice_goals WHERE user_id = ?').run(userId);
+  db.prepare('DELETE FROM calendar_days WHERE owner_user_id = ?').run(userId);
+  db.prepare('UPDATE calendar_days SET created_by_user_id = NULL WHERE created_by_user_id = ?').run(userId);
   // レースへの参加は、位置の点・ペナルティごと(entry_id がキー)。他人の参加が消える記録を指していたら、その指しだけ外す。
   for (const t of ['race_live_points', 'race_penalties', 'race_round_results', 'race_entry_past_sessions']) {
     db.prepare(`DELETE FROM ${t} WHERE entry_id IN (SELECT id FROM race_entries WHERE user_id = ?)`).run(userId);
