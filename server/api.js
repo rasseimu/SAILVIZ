@@ -7,7 +7,8 @@ import { isAuthorized, isViewer, extractBearer } from './auth.js';
 import { createFileRepo } from './repos/fileRepo.js';
 import { basemapRoute } from './routes/basemap.js';
 import { aiRoute } from './routes/ai.js';
-import { compatRoute } from './routes/compat.js';
+import { compatRoute, SHARED_LOGIN_LIMIT } from './routes/compat.js';
+import { createRateLimiter } from './domain/rateLimit.js';
 import { createAuthRoute, unavailableRoute } from './routes/auth.js';
 import { createOrgsRoute } from './routes/orgs.js';
 import { createOrgPracticeRoute } from './routes/orgPractice.js';
@@ -156,6 +157,8 @@ export function createApi({
   const deletedDir = dataDir ? join(dataDir, DELETED_DIR_NAME) : null;
   const trash = deletedDir ? { save: (entry) => saveDeleted(deletedDir, entry, (authOptions.now || Date.now)()) } : null;
   const viewSecret = viewEnabled ? randomBytes(24).toString('hex') : null;
+  // 共有ログイン・unlock の失敗の回数(createApi ごと。モジュールに置くと別のサーバ・テストと混ざる)。
+  const sharedLoginLimiter = createRateLimiter(SHARED_LOGIN_LIMIT);
 
   return async function api(req, res) {
     const url = new URL(req.url, 'http://localhost');
@@ -203,7 +206,7 @@ export function createApi({
     const ctx = {
       store, token, geminiKey, viewEnabled, viewSecret, viewUser, viewPassword,
       secureCookie, path, method, requireViewer, requireWrite, getSubject, getBlocked, accounts,
-      now: authOptions.now || Date.now, trash,
+      now: authOptions.now || Date.now, trash, sharedLoginLimiter,
     };
 
     try {
@@ -275,6 +278,8 @@ export function createApi({
     } catch (e) {
       // 壊れた JSON(readBody)は 400。旧 API の 400 と同じ { error: 文字列 } の形。
       if (e && e.code === 'bad_json') { send(res, 400, { error: 'bad json' }); return true; }
+      // 大きすぎる本文は残りを読み続けず、応答のあとに接続を閉じる。
+      if (e && e.code === 'too_large') { send(res, 413, { error: 'too large' }, { connection: 'close' }); return true; }
       // 内部の例外メッセージは利用者へ返さない。ログにも e.message は出さない
       // (入力の断片=パスワード等が入りうる)。例外名とスタックのフレーム行だけ出す。
       const { name, frames } = describeError(e);

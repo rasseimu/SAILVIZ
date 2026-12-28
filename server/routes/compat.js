@@ -2,8 +2,8 @@
 // 旧 API(共有ログイン・projects・overlays・sensor-imports・minutes-imports・uploads など)。
 // api.js から挙動不変で切り出した。判定順序・バリデーション・戻り値をそのまま保つ。
 // 処理したら true、どのパスにも一致しなければ false(呼び出し側が 404 を返す)。
-import { send, readBody } from './http.js';
-import { isAuthorized } from '../auth.js';
+import { send, readBody, ipOf } from './http.js';
+import { isAuthorized, sameSecret } from '../auth.js';
 import {
   OVERLAY_NAMES, isValidProjectName, isValidProjectId, isValidImportId, isValidUploadFile,
 } from '../storage.js';
@@ -23,11 +23,33 @@ import { rosterForSubject } from '../orgMembers.js';
 import { validateVideoAppend, validateVideoTargetPatch } from '../../src/videolink.js';
 import { randomBytes } from 'node:crypto';
 
+// 共有ログイン・unlock の失敗の回数制限(IP ごと・別々に数える)。limiter は api.js が createApi ごとに作る。
+export const SHARED_LOGIN_LIMIT = { max: 20, windowMs: 15 * 60 * 1000 };
+const LOGIN_BODY_MAX = 64 * 1024; // ログインの本文は短い。認証の前なので小さく抑える
+
 export async function compatRoute(req, res, ctx) {
   const {
     store, token, viewEnabled, viewSecret, viewUser, viewPassword,
-    secureCookie, path, method, requireViewer, requireWrite, accounts, now = Date.now, trash = null,
+    secureCookie, path, method, requireViewer, requireWrite, accounts, now = Date.now, trash = null, sharedLoginLimiter,
   } = ctx;
+
+  // 秘密の照合と失敗の記録。本文を読み終えたあとに呼ぶ。中で await しないので、同時に送られても上限を超えない。
+  // 成功は数えず、成功しても失敗の記録は消さない(1つの IP を部員が共有するので、誰かの成功で消すと制限の意味が薄れる)。
+  // 上限なら 429、不一致なら 401 を送って false。
+  const checkShared = (kind, matches, message) => {
+    const key = `${kind}:${ipOf(req)}`;
+    const t = now();
+    const { limited, retryAfterMs } = sharedLoginLimiter.check(key, t);
+    if (limited) {
+      send(res, 429, { error: '試行回数が多すぎます。しばらくしてからやり直してください' },
+        { 'retry-after': String(Math.max(1, Math.ceil(retryAfterMs / 1000))) });
+      return false;
+    }
+    if (matches()) return true;
+    sharedLoginLimiter.record(key, t);
+    send(res, 401, { error: message });
+    return false;
+  };
 
   // ---- 認可 ----
   // DB 版の repo(getProjectAccess を持つ)では policy.js の判定で絞る(S2.5-P2)。
@@ -101,7 +123,7 @@ export async function compatRoute(req, res, ctx) {
   // 閲覧ゲート Cookie・書込トークン・アカウントのセッション(Cookie sailviz_session / Bearer)を見る。
   // 所属外の X-Sailviz-Org でも 403 にせずログイン済みを返す(ホームに入れる)。
   if (path === '/api/session' && method === 'GET') {
-    // users はログイン画面の候補表示用(ユーザー名のみ・パスワードは返さない)。
+    // 共有ログインのユーザー名は返さない(未ログインでも読める応答なので)。
     // noOrg: 個人アカウントで、どの組織にも所属していない(進捗管理などの組織の画面を出さない目印)。
     const subject = ctx.getSubject();
     send(res, 200, {
@@ -109,7 +131,6 @@ export async function compatRoute(req, res, ctx) {
       loggedIn: subject != null,
       noOrg: subject?.kind === 'user' && !(subject.orgIds || []).length,
       gate: viewEnabled,
-      users: viewEnabled ? [viewUser] : [],
     });
     return true;
   }
@@ -122,12 +143,25 @@ export async function compatRoute(req, res, ctx) {
       else send(res, 200, { loggedIn: true });
       return true;
     }
-    const body = await readBody(req) || {};
-    if (body.user === viewUser && body.password === viewPassword) {
+    const body = await readBody(req, LOGIN_BODY_MAX) || {};
+    const rejected = 'ユーザー名またはパスワードが違います';
+    // Web はメールアドレスのログインでも先にここを試す。共有ユーザー名がメール形でなければ決して通らないので、
+    // 失敗に数えない(個人アカウントのログインで、同じ IP の共有ログインの回数を使い切らないように)。
+    if (typeof body.user === 'string' && body.user.includes('@') && !viewUser.includes('@')) {
+      send(res, 401, { error: rejected });
+      return true;
+    }
+    const ok = checkShared('login', () => {
+      // 片方の不一致で打ち切らず、両方を比べてから判定する(どちらが違うかを応答時間から推測させない)。
+      const userOk = sameSecret(body.user, viewUser);
+      const passwordOk = sameSecret(body.password, viewPassword);
+      return userOk && passwordOk;
+    }, rejected);
+    if (ok) {
       send(res, 200, { loggedIn: true }, {
         'set-cookie': `sailviz_view=${viewSecret}; HttpOnly; SameSite=Lax; Path=/${secureCookie}`,
       });
-    } else send(res, 401, { error: 'ユーザー名またはパスワードが違います' });
+    }
     return true;
   }
 
@@ -281,12 +315,12 @@ export async function compatRoute(req, res, ctx) {
 
   if (path === '/api/unlock' && method === 'POST') {
     if (!token) { send(res, 503, { error: 'write disabled' }); return true; }
-    const body = await readBody(req);
-    if (body?.password === token) {
+    const body = await readBody(req, LOGIN_BODY_MAX);
+    if (checkShared('unlock', () => sameSecret(body?.password, token), 'invalid password')) {
       send(res, 200, { unlocked: true }, {
         'set-cookie': `sailviz_token=${token}; HttpOnly; SameSite=Lax; Path=/${secureCookie}`,
       });
-    } else send(res, 401, { error: 'invalid password' });
+    }
     return true;
   }
 

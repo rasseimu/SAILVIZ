@@ -239,6 +239,14 @@ export function checkEmailChange(current, next) {
   return { ok: true, email: v };
 }
 
+// PATCH /api/me(メール変更)の本文。今のパスワードが必須(加工せずそのまま送る)。
+export function buildEmailChangeBody(current, next, password) {
+  const c = checkEmailChange(current, next);
+  if (!c.ok) return c;
+  if (typeof password !== 'string' || password === '') return bad('今のパスワードを入力してください');
+  return { ok: true, body: { email: c.email, password } };
+}
+
 // 表示中の組織の切り替えボタン用。所属が 1 つ以下なら切り替える先が無いので空(ボタンを出さない)。
 // 切り替えは表示だけの選択で、データの所属・権限は変わらない。
 export function orgSwitchItems(orgs, activeId) {

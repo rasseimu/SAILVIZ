@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createApi } from './api.js';
 import { serveStatic } from './static.js';
+import { setSecurityHeaders } from './securityHeaders.js';
 import { respondStaticError } from './domain/errorLog.js';
 import { resolveViewGate } from './config.js';
 import { resolveFeatures } from './features.js';
@@ -92,6 +93,7 @@ const api = createApi({
 });
 
 const server = createServer(async (req, res) => {
+  setSecurityHeaders(res); // API・静的配信・エラーのすべての応答に付ける
   try {
     if (await api(req, res)) return;
     await serveStatic(req, res, ROOT, { features: FEATURES });

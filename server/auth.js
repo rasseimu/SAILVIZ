@@ -1,5 +1,14 @@
 // server/auth.js
 // 共有トークンの抽出・照合。DOM/http 非依存の純関数でテストする。
+import { timingSafeEqual } from 'node:crypto';
+
+// 秘密の値の時間一定比較(一致した文字数を応答時間から推測させない)。文字列でない値・空は不一致。
+export function sameSecret(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  const x = Buffer.from(a); const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
 export function parseCookies(header) {
   const out = {};
   if (!header) return out;
@@ -54,14 +63,13 @@ export function extractAuth(req) {
 }
 
 export function isAuthorized(req, token) {
-  if (!token) return false;
-  return extractToken(req) === token;
+  return sameSecret(extractToken(req), token);
 }
 
 // 閲覧セッションの判定。編集モード(write token)は閲覧を内包する。
 // viewSecret が未設定(閲覧ゲート無効)なら誰でも閲覧可として true を返す。
 export function isViewer(req, viewSecret, writeToken) {
   if (!viewSecret) return true;
-  if (writeToken && extractToken(req) === writeToken) return true;
-  return parseCookies(req.headers.cookie).sailviz_view === viewSecret;
+  if (sameSecret(extractToken(req), writeToken)) return true;
+  return sameSecret(parseCookies(req.headers.cookie).sailviz_view, viewSecret);
 }

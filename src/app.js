@@ -71,6 +71,7 @@ import { isDaySummaryShape } from './daysummaryschema.js';
 import {
   teamGoalOf, setTeamGoal, latestPractice, recentPracticeHtml, memberGoalsHtml, guideHtml, appGuideHtml,
 } from './homeview.js';
+import { trackRowHtml, markRowHtml } from './sidebarrows.js';
 
 // トラック自動割当＆色変更メニューの共通パレット(識別しやすい12色)。
 const PALETTE = [
@@ -1628,11 +1629,7 @@ function renderSidebar() {
   const tl = $('track-list'); tl.innerHTML = '';
   state.tracks.forEach((tr, i) => {
     const row = document.createElement('div'); row.className = 'track-row';
-    row.innerHTML =
-      `<input type="checkbox" ${tr.visible ? 'checked' : ''} data-i="${i}" />` +
-      `<span class="swatch swatch-btn" style="background:${tr.color}" data-color="${i}" title="クリックで色を変更"></span>` +
-      `<span class="track-name" data-i="${i}" title="ダブルクリックで名前を変更">${tr.name}</span>` +
-      `<button data-del="${i}">×</button>`;
+    row.innerHTML = trackRowHtml(tr, i);
     tl.appendChild(row);
   });
   tl.querySelectorAll('.track-name').forEach((s) =>
@@ -1660,11 +1657,7 @@ function renderSidebar() {
   const ml = $('mark-list'); ml.innerHTML = '';
   state.marks.forEach((mk, i) => {
     const row = document.createElement('div'); row.className = 'track-row';
-    const glyph = mk.shape === 'triangle' ? '▲' : '●';
-    row.innerHTML =
-      `<span style="color:${mk.color}">${glyph}</span>` +
-      `<span>${mk.shape === 'triangle' ? '三角' : '丸'}</span>` +
-      `<button data-delmark="${i}">×</button>`;
+    row.innerHTML = markRowHtml(mk, i);
     ml.appendChild(row);
   });
   ml.querySelectorAll('button[data-delmark]').forEach((b) =>
@@ -1785,9 +1778,15 @@ editModeBtn.addEventListener('click', async () => {
 loginForm.addEventListener('submit', async (e) => {
   if (e.submitter && e.submitter.value !== 'ok') return;
   e.preventDefault();
-  const ok = await store.unlock(loginPassword.value);
-  if (ok) { loginDialog.close(); applyEditableState(); }
-  else { loginError.hidden = false; }
+  let message = 'パスワードが違います';
+  try {
+    if (await store.unlock(loginPassword.value)) { loginDialog.close(); applyEditableState(); return; }
+  } catch (err) {
+    if (err.status !== 429) throw err;
+    message = err.message; // 試行回数の上限
+  }
+  loginError.textContent = message;
+  loginError.hidden = false;
 });
 
 // 閲覧者向け周知バナー: 個人データ(氏名・反省・GPS)を表示する旨を初回のみ通知。
@@ -1973,27 +1972,12 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAccou
 const viewLoginDialog = $('viewLoginDialog');
 const viewLoginForm = $('viewLoginForm');
 const viewLoginUser = $('viewLoginUser');
-const viewLoginUserList = $('viewLoginUserList');
 const viewLoginPassword = $('viewLoginPassword');
 const viewLoginError = $('viewLoginError');
 const contactDialog = $('contactDialog');
-// セッションから候補ユーザー名を取得し datalist に反映(選択＋入力絞り込み用)。
-// 失敗時は候補なし(手入力は従来どおり可能)。DOM API で組み立て、値は自動エスケープ。
-async function populateUserOptions() {
-  try {
-    const s = await store.session();
-    const users = Array.isArray(s.users) ? s.users : [];
-    viewLoginUserList.replaceChildren(...users.map((u) => {
-      const o = document.createElement('option');
-      o.value = u;
-      return o;
-    }));
-  } catch { /* 候補取得失敗は無視 */ }
-}
 function openViewLogin() {
   viewLoginError.hidden = true;
   viewLoginForm.reset();
-  populateUserOptions();
   viewLoginDialog.showModal();
   viewLoginUser.focus();
 }

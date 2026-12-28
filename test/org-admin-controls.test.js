@@ -1,7 +1,8 @@
 // test/org-admin-controls.test.js — 組織の管理者の権限: 部員の記録の削除(DELETE /api/sessions/:id)と、部員の除籍(DELETE /api/orgs/:orgId/members/:userId)。合成データのみ。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startApi, skip, T0 } from './helpers/apiHarness.js';
+import { startApi, skip, clock, T0 } from './helpers/apiHarness.js';
+import { hashPassword } from '../server/domain/password.js';
 
 const DATE = '2026-10-26';
 const orgH = (o) => ({ 'x-sailviz-org': o.id });
@@ -194,7 +195,7 @@ test('除籍: 自分自身・ほかの管理者は 422 invalid_input。部員で
   } finally { await h.close(); }
 });
 
-test('除籍: 名簿の結び付き(roster_id)も一緒に消え、名簿の行は残る。招待リンクで入り直すと、名簿に結び付かない部員になる', { skip }, async () => {
+test('除籍: 名簿の結び付き(roster_id)も一緒に消え、名簿の行は残る。新しい招待リンクで入り直すと、名簿に結び付かない部員になる', { skip }, async () => {
   const { h, a, b, org } = await setup();
   try {
     const email = 'roster-b@example.test';
@@ -202,6 +203,7 @@ test('除籍: 名簿の結び付き(roster_id)も一緒に消え、名簿の行�
     const row = h.accounts.listRoster(org.id)[0];
     h.accounts.linkMember({ orgId: org.id, userId: b.user.id, rosterId: row.id, now: 10 });
     assert.equal(h.accounts.listMembers(org.id).find((m) => m.user_id === b.user.id).roster_id, row.id);
+    const before = h.accounts.createInvite({ orgId: org.id, createdByUserId: a.user.id, expiresAt: null, maxUses: null, now: 15 });
 
     assert.equal((await h.call('DELETE', `/api/orgs/${org.id}/members/${b.user.id}`, a.tok)).status, 204);
     assert.equal(h.db.prepare('SELECT COUNT(*) AS n FROM org_members WHERE org_id = ? AND user_id = ?').get(org.id, b.user.id).n, 0);
@@ -209,11 +211,76 @@ test('除籍: 名簿の結び付き(roster_id)も一緒に消え、名簿の行�
     const gotRoster = await (await h.call('GET', `/api/orgs/${org.id}/roster`, a.tok)).json();
     assert.equal(gotRoster[0].linkedUserId, null);
 
-    // 招待リンクで入り直せる(退会の流れと同じ)。名簿には結び付かない
+    // 除籍の前に配った招待リンクは失効していて、入り直せない
+    assert.equal((await h.call('POST', `/api/invites/${encodeURIComponent(before.code)}/accept`, b.tok)).status, 410);
+    assert.equal(h.accounts.isMember(org.id, b.user.id), false);
+    // 除籍のあとに作った招待リンクでは入り直せる。名簿には結び付かない
     const inv = h.accounts.createInvite({ orgId: org.id, createdByUserId: a.user.id, expiresAt: null, maxUses: null, now: 20 });
     assert.equal((await h.call('POST', `/api/invites/${encodeURIComponent(inv.code)}/accept`, b.tok)).status, 200);
     const back = h.accounts.listMembers(org.id).find((m) => m.user_id === b.user.id);
     assert.ok(back);
     assert.equal(back.roster_id, null);
+  } finally { await h.close(); }
+});
+
+test('除籍: その組織の有効な招待がすべて失効する(常設・期限つき)。外された人は古いリンクでもログイン時の inviteCode でも戻れない', { skip }, async () => {
+  const { h, a, b, org, ox } = await setup();
+  try {
+    const password = 'dummy-pass-word';
+    h.accounts.updateUser(b.user.id, { passwordHash: await hashPassword(password, { N: 1024, r: 8, p: 3, keyLen: 32, saltLen: 16 }) });
+    const link = async (tok, orgId) => (await (await h.call('POST', `/api/orgs/${orgId}/invite-link`, tok)).json()).code;
+    const old = await link(b.tok, org.id);
+    const limited = (await (await h.call('POST', `/api/orgs/${org.id}/invites`, a.tok, { expiresInDays: 7, maxUses: 5 })).json()).code;
+    const other = h.accounts.createInvite({ orgId: ox.id, createdByUserId: null, expiresAt: null, maxUses: null, now: clock });
+
+    assert.equal((await h.call('DELETE', `/api/orgs/${org.id}/members/${b.user.id}`, a.tok)).status, 204);
+
+    for (const code of [old, limited]) {
+      const r = await h.call('POST', `/api/invites/${code}/accept`, b.tok);
+      assert.equal(r.status, 410);
+      assert.equal(await errCode(r), 'invite_revoked');
+    }
+    const login = await h.call('POST', '/api/auth/login', null, { email: b.user.email, password, inviteCode: old });
+    assert.equal(login.status, 200);
+    assert.equal((await login.json()).invite.status, 'revoked');
+    assert.equal(h.accounts.isMember(org.id, b.user.id), false);
+    // 新しいリンクは別のコードで、別の人は入れる
+    const fresh = await link(a.tok, org.id);
+    assert.notEqual(fresh, old);
+    const newcomer = h.mkUser();
+    assert.equal((await h.call('POST', `/api/invites/${fresh}/accept`, newcomer.tok)).status, 200);
+    assert.equal(h.accounts.isMember(org.id, newcomer.user.id), true);
+    // ほかの組織の招待は有効のまま
+    assert.equal(h.accounts.getInvite(other.id).revoked_at, null);
+    assert.deepEqual(h.accounts.listActiveInvites(ox.id, clock).map((i) => i.id), [other.id]);
+  } finally { await h.close(); }
+});
+
+test('除籍: 422・404 で終わるときは招待に触れない', { skip }, async () => {
+  const { h, a, b, c, x, org } = await setup();
+  try {
+    h.accounts.addOrgAdmin(org.id, c.user.id);
+    const inv = h.accounts.createInvite({ orgId: org.id, createdByUserId: a.user.id, expiresAt: null, maxUses: null, now: clock });
+    const del = async (tok, userId) => (await h.call('DELETE', `/api/orgs/${org.id}/members/${userId}`, tok)).status;
+    assert.equal(await del(a.tok, a.user.id), 422);
+    assert.equal(await del(a.tok, c.user.id), 422);
+    assert.equal(await del(a.tok, x.user.id), 404);
+    assert.equal(await del(b.tok, c.user.id), 403);
+    assert.equal(h.accounts.getInvite(inv.id).revoked_at, null);
+  } finally { await h.close(); }
+});
+
+test('repo: revokeActiveInvites はその組織の有効な招待だけを失効させる', { skip }, async () => {
+  const { h, org, ox } = await setup();
+  try {
+    const mk = (orgId, extra = {}) => h.accounts.createInvite({ orgId, createdByUserId: null, expiresAt: null, maxUses: null, now: 1, ...extra });
+    const standing = mk(org.id);
+    const expiring = mk(org.id, { expiresAt: clock + 1000 });
+    const expired = mk(org.id, { expiresAt: clock - 1 });
+    const other = mk(ox.id);
+    assert.equal(h.accounts.revokeActiveInvites(org.id, clock), 2);
+    for (const inv of [standing, expiring]) assert.equal(h.accounts.getInvite(inv.id).revoked_at, clock);
+    for (const inv of [expired, other]) assert.equal(h.accounts.getInvite(inv.id).revoked_at, null); // 期限切れは期限切れのまま
+    assert.equal(h.accounts.revokeActiveInvites(org.id, clock), 0);
   } finally { await h.close(); }
 });

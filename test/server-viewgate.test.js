@@ -11,8 +11,8 @@ import { createApi } from '../server/api.js';
 
 let server, base, dataDir;
 const TOKEN = 's3cret';
-const VIEW_USER = '芝浦工業大学体育会ヨット部';
-const VIEW_PASSWORD = '6235';
+const VIEW_USER = 'dummy-user';
+const VIEW_PASSWORD = 'dummy-pass';
 
 before(async () => {
   dataDir = await mkdtemp(join(tmpdir(), 'sailviz-viewgate-'));
@@ -35,11 +35,13 @@ test('session reports gate on and logged out initially', async () => {
   assert.equal(s.loggedIn, false);
 });
 
-// ログイン画面の候補表示用に、設定済みユーザー名(パスワードは含めない)を公開する。
-test('session exposes configured usernames (no password)', async () => {
-  const s = await (await fetch(`${base}/api/session`)).json();
-  assert.deepEqual(s.users, [VIEW_USER]);
+// 未ログインでも読める応答なので、共有ログインのユーザー名もパスワードも返さない。
+test('session exposes neither the shared username nor the password', async () => {
+  const text = await (await fetch(`${base}/api/session`)).text();
+  const s = JSON.parse(text);
+  assert.equal('users' in s, false);
   assert.equal('password' in s, false);
+  assert.ok(!text.includes(VIEW_USER) && !text.includes(VIEW_PASSWORD));
 });
 
 // ファイル版にはアカウントが無いので、sailviz_session Cookie だけではログイン済みにならない。

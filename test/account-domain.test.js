@@ -19,6 +19,20 @@ test('rateLimit: 上限で limited、窓が過ぎれば解除、clear で解除'
   assert.equal(rl.check('k', 300).limited, false);
 });
 
+test('rateLimit: unrecord は指定した1件だけを取り消し、ほかの記録・ほかのキーは残す', () => {
+  const rl = createRateLimiter({ max: 3, windowMs: 1000 });
+  rl.record('k', 0); rl.record('k', 100); rl.record('k', 100); rl.record('other', 100);
+  assert.equal(rl.check('k', 200).limited, true);
+  rl.unrecord('k', 100); // 同じ時刻が2件あっても1件だけ
+  assert.equal(rl.check('k', 200).limited, false);
+  rl.record('k', 200);
+  assert.equal(rl.check('k', 300).limited, true); // 0・100・200 の3件
+  rl.unrecord('k', 999); rl.unrecord('none', 100); // 無い記録・無いキーは何もしない
+  assert.equal(rl.check('k', 300).limited, true);
+  rl.unrecord('other', 100);
+  assert.equal(rl.size, 1); // 空になったキーは残さない
+});
+
 test('rateLimit: キー数が上限を超えたら古いものから捨てる', () => {
   const rl = createRateLimiter({ max: 1, windowMs: 1000, maxKeys: 3 });
   for (let i = 0; i < 10; i++) rl.record(`k${i}`, 0);
@@ -106,4 +120,9 @@ test('mail: log アダプタはリンクを出し、宛先はマスクする。s
   assert.equal(stub.last('verify'), null);
   assert.ok(createMailer({}).send); // 既定は log
   assert.throws(() => createMailer({ provider: 'nope' }), /未実装/);
+});
+
+test('validateProfilePatch: password は無視する(更新項目にならない)', () => {
+  assert.deepEqual(validateProfilePatch({ email: 'a@example.test', password: 'dummy-pass' }), { ok: true, value: { email: 'a@example.test' } });
+  assert.equal(validateProfilePatch({ password: 'dummy-pass' }).ok, false);
 });
