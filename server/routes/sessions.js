@@ -291,7 +291,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         }
         if (b.visibility !== undefined) {
           if (!VIS.includes(b.visibility)) { err(res, 422, 'invalid_input', 'visibility が正しくありません'); return true; }
-          // レースは常に全体公開(§5.4)。
+          // レースの公開範囲は常に public(§5.4)。読めるのはログインした人だけ(policy の 'race')。
           if ((patch.kind ?? s.kind) !== 'race') patch.visibility = b.visibility;
         }
         const dateBefore = sessions.practiceDateOf(s.id);

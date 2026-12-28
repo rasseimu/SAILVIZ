@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApi } from '../server/api.js';
+import { LEGACY_MEMBERS } from './helpers/legacyMembers.js';
 
 const [major, minor] = process.versions.node.split('.').map(Number);
 const hasSqlite = major > 22 || (major === 22 && minor >= 5);
@@ -61,7 +62,7 @@ before(async () => {
   const y = mk('y@example.com', [A]);
   xTok = x.tok; yTok = y.tok; yId = y.id;
 
-  const api = createApi({ repo, token: TOKEN, accounts, migrationOrgId: A });
+  const api = createApi({ repo, token: TOKEN, accounts, migrationOrgId: A, legacyMembers: LEGACY_MEMBERS });
   server = createServer(async (req, res) => { if (await api(req, res)) return; res.writeHead(404).end(); });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -192,11 +193,10 @@ test('進捗 PUT は表示中の組織の反省だけを変える', { skip }, as
 });
 
 test('取込み: 応答に id が入り、ユーザーの取込みは表示中の組織の器を使う', { skip }, async () => {
-  const { memberList } = await import('../src/members.js');
   const day = Date.UTC(2026, 4, 31, 15, 0, 0); // JST 2026-06-01 0 時(センサー取込みの practiceDate と完全一致する)
   // ユーザーの取込みの名簿は表示中の組織のメンバー(x は A・B の両方に所属)。従来の名簿の名前は組織に居なければ通らない
   const body = { practiceDate: day, rows: [{ fullName: 'テスト', goal: '議事録' }] }; // x のアカウント名(mk の name)
-  const outside = await call('POST', '/api/minutes-imports/commit', { auth: xTok, org: B, body: { practiceDate: day, rows: [{ fullName: memberList()[0].fullName, goal: 'x' }] } });
+  const outside = await call('POST', '/api/minutes-imports/commit', { auth: xTok, org: B, body: { practiceDate: day, rows: [{ fullName: `${LEGACY_MEMBERS[0].family} ${LEGACY_MEMBERS[0].given}`, goal: 'x' }] } });
   assert.equal(outside.status, 400, '組織に居ない名前は名簿外');
   const r = await call('POST', '/api/minutes-imports/commit', { auth: xTok, org: B, body });
   assert.equal(r.status, 200, JSON.stringify(r.json));

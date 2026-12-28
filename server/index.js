@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { createApi } from './api.js';
 import { serveStatic } from './static.js';
 import { respondStaticError } from './domain/errorLog.js';
-import { resolveViewGate } from './config.js';
+import { resolveViewGate, resolveLegacyMembers, legacyMembersWarning } from './config.js';
 import { resolveFeatures } from './features.js';
 import { openRepo } from './repos/openRepo.js';
 import { createAccountsRepo } from './repos/accountsRepo.js';
@@ -81,6 +81,11 @@ if (STORAGE === 'db') {
   }
 }
 
+// 従来の名簿(共有ログイン・ファイル版のメンバー候補)。未設定・壊れていても起動は止めない。
+const legacy = resolveLegacyMembers(process.env);
+const legacyWarn = legacyMembersWarning({ nodeEnv: process.env.NODE_ENV, storage: STORAGE, ...legacy });
+if (legacyWarn) console.warn(legacyWarn);
+
 // 凍結した Web の入口(名簿・招待の期限と回数・後任の選択など)。既定は隠す。FEATURE_ACCOUNT_EXTRAS=1 で表示(FZ1)。
 const FEATURES = resolveFeatures(process.env);
 
@@ -89,6 +94,7 @@ const api = createApi({
   viewUser: VIEW_USER, viewPassword: VIEW_PASSWORD,
   accounts, mailer, baseUrl: PUBLIC_BASE_URL, migrationOrgId: MIGRATION_ORG_ID, sessions, app, goals, videoComments, videos, comments, races, shares, blocks,
   reportMailTo: process.env.REPORT_MAIL_TO || null, // 通報を運営へメールで知らせる送り先。未設定なら送らない(通報は DB に残る)
+  legacyMembers: legacy.members,
 });
 
 const server = createServer(async (req, res) => {

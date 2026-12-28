@@ -63,22 +63,22 @@ import { memberList } from '../src/members.js';
 
 const SAMPLE = `# 練習振り返り 議事録
 
-## ゆま（本間ゆま）
+## しろう（丁田しろう）
 - **今日の目標**：ジャイブ。加えてクローズ・ランニングの艇速を安定させる。
 - **課題**：強風クローズで起こしきれず、あまり何もせず走ってしまった。
 - **発見**：北に強く吹いた時のランニングは何もしない方が速いのではと感じた。
 
-## だいき（風間）
+## しちろう（辛島）
 - **今日の目標**：リーチの閉じ具合の誤差をなくす。
 - **課題**：閉じ過ぎていることが多かった。
 - **発見**：特になし。
 
-## しゅゆ
+## たけこ
 - **今日の目標**：追風のクルーワークを行うこと。
 - **課題**：スピンが貼れず、原因を詰めたい。
 - **取り組み**：午前・午後とも動画を撮影し学んだ。
 
-## ゆうと（吉田）
+## あきこ（例示）
 - **今日の目標**：タックのタイミングを早く。
 - **課題**：うねりの処理ができなかった。
 - **今後**：ジャイブでロールをかけたい。`;
@@ -86,9 +86,9 @@ const SAMPLE = `# 練習振り返り 議事録
 test('parseMinutes は ## 見出しごとにブロック分割し括弧内をヒントにする', () => {
   const blocks = parseMinutes(SAMPLE);
   assert.equal(blocks.length, 4);
-  assert.equal(blocks[0].headerName, 'ゆま');
-  assert.equal(blocks[0].fullNameHint, '本間ゆま');
-  assert.equal(blocks[2].headerName, 'しゅゆ');
+  assert.equal(blocks[0].headerName, 'しろう');
+  assert.equal(blocks[0].fullNameHint, '丁田しろう');
+  assert.equal(blocks[2].headerName, 'たけこ');
   assert.equal(blocks[2].fullNameHint, null);
 });
 
@@ -101,18 +101,18 @@ test('parseMinutes は目標/課題/発見ラベルを吸収する', () => {
 
 test('parseMinutes は 今後/取り組み を discovery に集約する', () => {
   const blocks = parseMinutes(SAMPLE);
-  const shuyu = blocks[2];
-  const yuto = blocks[3];
-  assert.match(shuyu.discovery, /動画を撮影/);   // 取り組み → discovery
-  assert.match(yuto.discovery, /ロールをかけたい/); // 今後 → discovery
+  const third = blocks[2];
+  const fourth = blocks[3];
+  assert.match(third.discovery, /動画を撮影/);   // 取り組み → discovery
+  assert.match(fourth.discovery, /ロールをかけたい/); // 今後 → discovery
 });
 
 test('matchMember: 括弧フルネーム→姓→kana の順で名簿に解決する', () => {
   const roster = memberList();
-  assert.equal(matchMember('ゆま', '本間ゆま', roster).member.fullName, '本間 由真');
-  assert.equal(matchMember('だいき', '風間', roster).member.fullName, '風間 大煕');
-  assert.equal(matchMember('しゅゆ', null, roster).member.fullName, '原田 修有'); // kana
-  assert.equal(matchMember('れい', null, roster).member.fullName, '村瀬 礼');     // kana
+  assert.equal(matchMember('しろう', '丁田しろう', roster).member.fullName, '丁田 四郎');
+  assert.equal(matchMember('しちろう', '辛島', roster).member.fullName, '辛島 七郎');
+  assert.equal(matchMember('たけこ', null, roster).member.fullName, '例題 竹子'); // kana
+  assert.equal(matchMember('はじめ', null, roster).member.fullName, '甲野 一');     // kana
   assert.equal(matchMember('だれか', null, roster).member, null);                 // 未一致
 });
 
@@ -307,30 +307,30 @@ test('windBinKey は境界とnullを正しく分類', () => {
 
 test('summarize は部員別に目標/課題/発見(風速ビン)を束ねる', () => {
   const reflections = [
-    refl('r1', '本間 由真', 1000, { goal: 'ジャイブ', issue: '起こし', discovery: '微風は無操作', speed: 2 }),
-    refl('r2', '本間 由真', 2000, { goal: 'クローズ', issue: '角度', discovery: 'ブロー対応', speed: 7 }),
-    refl('r3', '風間 大煕', 1000, { goal: 'リーチ', issue: '閉じ過ぎ', discovery: '', speed: 5 }),
+    refl('r1', '丁田 四郎', 1000, { goal: 'ジャイブ', issue: '起こし', discovery: '微風は無操作', speed: 2 }),
+    refl('r2', '丁田 四郎', 2000, { goal: 'クローズ', issue: '角度', discovery: 'ブロー対応', speed: 7 }),
+    refl('r3', '辛島 七郎', 1000, { goal: 'リーチ', issue: '閉じ過ぎ', discovery: '', speed: 5 }),
   ];
   const progress = { r1: { issueStage: 2, goalDone: true }, r2: { issueStage: 1, goalDone: false } };
   const s = summarize(reflections, progress);
-  const yuma = s.byMember['本間 由真'];
-  assert.equal(yuma.issues.length, 2);
-  assert.equal(yuma.issues[0].stage, 2);
-  assert.equal(yuma.goals[0].done, true);
-  assert.equal(yuma.discoveriesByBin[WIND_BINS[0].key][0].text, '微風は無操作'); // speed2 → <3
-  assert.equal(yuma.discoveriesByBin[WIND_BINS[2].key][0].text, 'ブロー対応');   // speed7 → >=6
+  const member = s.byMember['丁田 四郎'];
+  assert.equal(member.issues.length, 2);
+  assert.equal(member.issues[0].stage, 2);
+  assert.equal(member.goals[0].done, true);
+  assert.equal(member.discoveriesByBin[WIND_BINS[0].key][0].text, '微風は無操作'); // speed2 → <3
+  assert.equal(member.discoveriesByBin[WIND_BINS[2].key][0].text, 'ブロー対応');   // speed7 → >=6
 });
 
 test('summarize.resolutionSeries は解決課題の累計を練習日昇順で出す', () => {
   const reflections = [
-    refl('r1', '本間 由真', 1000, { issue: 'a' }),
-    refl('r2', '本間 由真', 2000, { issue: 'b' }),
-    refl('r3', '風間 大煕', 1500, { issue: 'c' }),
+    refl('r1', '丁田 四郎', 1000, { issue: 'a' }),
+    refl('r2', '丁田 四郎', 2000, { issue: 'b' }),
+    refl('r3', '辛島 七郎', 1500, { issue: 'c' }),
   ];
   const progress = { r1: { issueStage: 2 }, r2: { issueStage: 2 }, r3: { issueStage: 2 } };
   const s = summarize(reflections, progress);
   assert.deepEqual(s.resolutionSeries.all.map((p) => p.value), [1, 2, 3]); // 1000,1500,2000 で累計
-  assert.deepEqual(s.resolutionSeries['本間 由真'].map((p) => p.value), [1, 2]);
+  assert.deepEqual(s.resolutionSeries['丁田 四郎'].map((p) => p.value), [1, 2]);
 });
 ```
 

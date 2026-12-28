@@ -19,7 +19,7 @@
 - **AI 既定モデル** `gemini-3.6-flash`。AI 出力は必ずユーザー承認後に挿入。失敗はトースト表示し手入力継続。
 - **認証**: 書込系（PUT / AIコメント）は `sailviz_token` Cookie 必須。unlock は `POST /api/unlock {password}`。
 - **部員名簿（20名・fullName = "<family> <given>" 半角スペース区切り・id m0..m19）**:
-  村瀬 礼 / 高田 咲 / 木下 佳穂 / 本間 由真 / 高原 直翔 / 小川 勇希 / 西本 亜美 / 風間 大煕 / 伊藤 理々子 / 佐藤 妙 / 大澤 希 / 押尾 明汰 / 上島 滉起 / 吉田 悠翔 / 宮田 櫂澄 / 引池 匠 / 緒方 菜那子 / 田巻 隆雅 / 原田 修有 / 星川 桃香
+  甲野 一 / 乙川 二 / 丙山 三郎 / 丁田 四郎 / 戊井 五郎 / 己原 六郎 / 庚村 春子 / 辛島 七郎 / 壬野 三千子 / 癸木 九 / 試験 十 / 見本 八郎 / 架空 夏子 / 例示 秋子 / 模擬 冬子 / 検証 百 / 試作 千代子 / 雛形 松子 / 例題 竹子 / 試行 梅子
 - **rig 12キー（順序）**: `boatNo,gear,prebend,rake,sideTension,foreTension,puller,peakRope,bridleHeight,jibLeader,jibPull,vangPull`
 - **notes 5キー**: `goal,issue,discovery,slowFactor,fastFactor`
 - **各純関数タスクの最後は必ず `flutter test <path>` PASS 確認 → commit**。
@@ -259,8 +259,8 @@ void main() {
   test('20名・id連番・fullNameは半角スペース区切り', () {
     expect(kMembers.length, 20);
     expect(kMembers.first.id, 'm0');
-    expect(kMembers.first.fullName, '村瀬 礼');
-    expect(kMembers.last.fullName, '星川 桃香');
+    expect(kMembers.first.fullName, '甲野 一');
+    expect(kMembers.last.fullName, '試行 梅子');
   });
 
   test('memberSlug はファイル名規則に適合（英数字）', () {
@@ -290,13 +290,13 @@ class Member {
 }
 
 const List<Member> kMembers = [
-  Member('m0', '村瀬', '礼'), Member('m1', '高田', '咲'), Member('m2', '木下', '佳穂'),
-  Member('m3', '本間', '由真'), Member('m4', '高原', '直翔'), Member('m5', '小川', '勇希'),
-  Member('m6', '西本', '亜美'), Member('m7', '風間', '大煕'), Member('m8', '伊藤', '理々子'),
-  Member('m9', '佐藤', '妙'), Member('m10', '大澤', '希'), Member('m11', '押尾', '明汰'),
-  Member('m12', '上島', '滉起'), Member('m13', '吉田', '悠翔'), Member('m14', '宮田', '櫂澄'),
-  Member('m15', '引池', '匠'), Member('m16', '緒方', '菜那子'), Member('m17', '田巻', '隆雅'),
-  Member('m18', '原田', '修有'), Member('m19', '星川', '桃香'),
+  Member('m0', '甲野', '一'), Member('m1', '乙川', '二'), Member('m2', '丙山', '三郎'),
+  Member('m3', '丁田', '四郎'), Member('m4', '戊井', '五郎'), Member('m5', '己原', '六郎'),
+  Member('m6', '庚村', '春子'), Member('m7', '辛島', '七郎'), Member('m8', '壬野', '三千子'),
+  Member('m9', '癸木', '九'), Member('m10', '試験', '十'), Member('m11', '見本', '八郎'),
+  Member('m12', '架空', '夏子'), Member('m13', '例示', '秋子'), Member('m14', '模擬', '冬子'),
+  Member('m15', '検証', '百'), Member('m16', '試作', '千代子'), Member('m17', '雛形', '松子'),
+  Member('m18', '例題', '竹子'), Member('m19', '試行', '梅子'),
 ];
 
 String memberSlug(Member m) => m.id;
@@ -342,7 +342,7 @@ void main() {
   test('build: 正規化して sailviz スキーマの JSON になる', () {
     final r = Reflection.build(
       id: 'refl1_m0', createdAt: 1000, text: '本文',
-      people: ['村瀬 礼'],
+      people: ['甲野 一'],
       wind: {'dir': '南西', 'speed': 5, 'source': 'manual'},
       practice: {'date': '2026/08/28', 'startMs': 0, 'endMs': 0},
       rig: {'rake': '5'}, waveHeight: '1.2',
@@ -350,7 +350,7 @@ void main() {
     );
     final j = r.toJson();
     expect(j['id'], 'refl1_m0');
-    expect(j['people'], ['村瀬 礼']);
+    expect(j['people'], ['甲野 一']);
     expect(j['videos'], []);
     expect((j['rig'] as Map).keys.toSet(), kRigFields.toSet());
     expect(j['rig']['rake'], 5);
@@ -362,7 +362,7 @@ void main() {
 
   test('fromJson→toJson は安定（round-trip）', () {
     final src = Reflection.build(
-      id: 'refl2_m1', createdAt: 2000, text: 't', people: ['高田 咲'],
+      id: 'refl2_m1', createdAt: 2000, text: 't', people: ['乙川 二'],
       rig: {'gear': 3}, notes: {'issue': 'ヘルム'},
     ).toJson();
     final back = Reflection.fromJson(src).toJson();
@@ -497,7 +497,7 @@ import 'package:sailviz_reflect/core/project_builder.dart';
 import 'package:sailviz_reflect/core/reflection.dart';
 
 void main() {
-  final refl = Reflection.build(id: 'refl1_m0', createdAt: 1000, people: ['村瀬 礼']);
+  final refl = Reflection.build(id: 'refl1_m0', createdAt: 1000, people: ['甲野 一']);
 
   test('buildReflectionProject は tracks 等を含めない軽量プロジェクト', () {
     final p = buildReflectionProject(refl, practiceDate: 5000, savedAt: 6000);
@@ -826,14 +826,14 @@ import 'package:sailviz_reflect/core/roadmap.dart';
 void main() {
   test('mergeMyRoadmapKey: 自分キーだけ更新し他は不変', () {
     final overlay = {
-      '高田 咲': {'goal': 'keep', 'milestones': []},
+      '乙川 二': {'goal': 'keep', 'milestones': []},
     };
     final merged = mergeMyRoadmapKey(
-        overlay, '村瀬 礼', {'goal': 'new', 'milestones': []});
-    expect(merged['高田 咲'], {'goal': 'keep', 'milestones': []});
-    expect(merged['村瀬 礼']['goal'], 'new');
+        overlay, '甲野 一', {'goal': 'new', 'milestones': []});
+    expect(merged['乙川 二'], {'goal': 'keep', 'milestones': []});
+    expect(merged['甲野 一']['goal'], 'new');
     // 元 overlay は破壊しない
-    expect(overlay.containsKey('村瀬 礼'), false);
+    expect(overlay.containsKey('甲野 一'), false);
   });
 
   test('roadmapProgress: 最初の未達が現在地、全達成は total', () {
@@ -1411,19 +1411,19 @@ void main() {
       ], const {}),
       'GET /api/projects/a.sailviz.json': HttpResp(200, {
         'reflections': [
-          {'id': 'r1', 'createdAt': 100, 'people': ['村瀬 礼'], 'rig': {'rake': 4}}
+          {'id': 'r1', 'createdAt': 100, 'people': ['甲野 一'], 'rig': {'rake': 4}}
         ]
       }, const {}),
       'GET /api/projects/b.sailviz.json': HttpResp(200, {
         'reflections': [
-          {'id': 'r2', 'createdAt': 300, 'people': ['村瀬 礼'], 'rig': {'rake': 6}},
-          {'id': 'r3', 'createdAt': 400, 'people': ['高田 咲'], 'rig': {'rake': 9}},
+          {'id': 'r2', 'createdAt': 300, 'people': ['甲野 一'], 'rig': {'rake': 6}},
+          {'id': 'r3', 'createdAt': 400, 'people': ['乙川 二'], 'rig': {'rake': 9}},
         ]
       }, const {}),
     });
     final repo = ReflectionRepository(ApiClient(t));
-    final rig = await repo.loadMyPreviousRig('村瀬 礼');
-    expect(rig['rake'], 6); // 高田の 9 は無視
+    final rig = await repo.loadMyPreviousRig('甲野 一');
+    expect(rig['rake'], 6); // 乙川の 9 は無視
   });
 
   test('saveReflection: 正しいファイル名で PUT する', () async {
@@ -1433,7 +1433,7 @@ void main() {
     });
     final repo = ReflectionRepository(ApiClient(t));
     await repo.saveReflection(
-      refl: Reflection.build(id: 'r', createdAt: 1, people: ['村瀬 礼']),
+      refl: Reflection.build(id: 'r', createdAt: 1, people: ['甲野 一']),
       slug: 'm0', tsJst: DateTime(2026, 9, 8, 9, 5), practiceDate: 5000,
     );
     expect(t.puts.first[0], '/api/projects/sailviz-20260908-0905-m0.sailviz.json');
@@ -1556,18 +1556,18 @@ class FakeTransport implements HttpTransport {
 
 void main() {
   test('saveMyEntry: re-read してから自分キーだけマージ PUT', () async {
-    final t = FakeTransport({'高田 咲': {'goal': 'keep', 'milestones': []}});
+    final t = FakeTransport({'乙川 二': {'goal': 'keep', 'milestones': []}});
     final repo = RoadmapRepository(ApiClient(t));
-    await repo.saveMyEntry('村瀬 礼', {'goal': 'mine', 'milestones': []});
+    await repo.saveMyEntry('甲野 一', {'goal': 'mine', 'milestones': []});
     final put = t.lastPut as Map;
-    expect(put['高田 咲'], {'goal': 'keep', 'milestones': []}); // 他人不変
-    expect(put['村瀬 礼']['goal'], 'mine');
+    expect(put['乙川 二'], {'goal': 'keep', 'milestones': []}); // 他人不変
+    expect(put['甲野 一']['goal'], 'mine');
   });
 
   test('loadMyEntry: 無ければ空エントリ', () async {
     final t = FakeTransport({});
     final repo = RoadmapRepository(ApiClient(t));
-    final e = await repo.loadMyEntry('村瀬 礼');
+    final e = await repo.loadMyEntry('甲野 一');
     expect(e['goal'], '');
     expect(e['milestones'], []);
   });

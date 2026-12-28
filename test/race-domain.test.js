@@ -71,9 +71,9 @@ test('canManageRace: 作成者か、主催組織の管理者だけ', () => {
 });
 
 test('entryName: 未設定(null)はアカウント名、空文字は出さない、設定があればそれ', () => {
-  assert.equal(entryName({ displayName: null, userId: 'u1', accountName: '村瀬 礼' }), '村瀬 礼');
-  assert.equal(entryName({ displayName: '', userId: 'u1', accountName: '村瀬 礼' }), null);
-  assert.equal(entryName({ displayName: 'M.R', userId: 'u1', accountName: '村瀬 礼' }), 'M.R');
+  assert.equal(entryName({ displayName: null, userId: 'u1', accountName: '甲野 一' }), '甲野 一');
+  assert.equal(entryName({ displayName: '', userId: 'u1', accountName: '甲野 一' }), null);
+  assert.equal(entryName({ displayName: 'K.H', userId: 'u1', accountName: '甲野 一' }), 'K.H');
   // アカウント名が空なら、表示名の補い(ユーザー + 4 文字。メールの @ 前は使わない)
   assert.match(entryName({ displayName: null, userId: 'u1', accountName: '  ' }), /^ユーザー[0-9a-f]{4}$/);
 });
@@ -362,7 +362,7 @@ test('validateRacePatch: 送ったキーだけ。finishLine は null で消せ�
 });
 
 test('validateEntryCreate・validateEntryPatch: 艇番 1〜20 字、表示名は null(アカウント名)・空(出さない)・40 字まで', () => {
-  assert.deepEqual(ok(validateEntryCreate({ boatNo: ' 1234 ', displayName: '村瀬 礼' })), { boatNo: '1234', displayName: '村瀬 礼' });
+  assert.deepEqual(ok(validateEntryCreate({ boatNo: ' 1234 ', displayName: '甲野 一' })), { boatNo: '1234', displayName: '甲野 一' });
   assert.deepEqual(ok(validateEntryCreate({ boatNo: '1' })), { boatNo: '1', displayName: null });
   assert.deepEqual(ok(validateEntryCreate({ boatNo: '1', displayName: null })), { boatNo: '1', displayName: null });
   assert.deepEqual(ok(validateEntryCreate({ boatNo: '1', displayName: '  ' })), { boatNo: '1', displayName: '' });

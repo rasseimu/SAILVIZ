@@ -45,6 +45,7 @@ import { describeError } from './domain/errorLog.js';
 // accounts(accountsRepo)があればアカウント API(§10.2)が有効。無い(STORAGE=file)ときは該当パスが 503。
 // mailer / baseUrl は確認・再設定メール用(MAIL_PROVIDER 未設定なら log)。authOptions はテスト用の差し替え。
 export function createApi({
+  legacyMembers = [], // 従来の名簿 [{ family, given, kana }](server/config.js の resolveLegacyMembers)
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
   migrationOrgId, sessions, app, goals, videoComments, videos, comments, races, shares, blocks, reportMailTo, r2, drive, purgeTimeoutMs, purgeBudgetMs,
 }) {
@@ -201,6 +202,7 @@ export function createApi({
     };
 
     const ctx = {
+      legacyMembers,
       store, token, geminiKey, viewEnabled, viewSecret, viewUser, viewPassword,
       secureCookie, path, method, requireViewer, requireWrite, getSubject, getBlocked, accounts,
       now: authOptions.now || Date.now, trash,

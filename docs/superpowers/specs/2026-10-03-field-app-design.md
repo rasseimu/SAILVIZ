@@ -187,7 +187,7 @@ Flutter + Riverpod + dio + cookie_jar + flutter_secure_storage + shared_preferen
 ```jsonc
 {
   "id": "refl<ts>_<自分slug>", "createdAt": <epoch ms>, "text": "自由記述",
-  "people": ["村瀬 礼"],                 // ★ people[0] = 自分フルネーム（進捗/ロードマップ帰属キー）
+  "people": ["甲野 一"],                 // ★ people[0] = 自分フルネーム（進捗/ロードマップ帰属キー）
   "videos": [],
   "wind": { "dir":"南西", "dirIdx":10, "speed":5,
             "source":"amedas"|"manual", "station":"辻堂", "obsMs":<ms> } | null,
@@ -368,9 +368,9 @@ notes ラベル: 目標/感じている課題/発見/遅かった要因/速か�
 軽量プロジェクト(アプリが PUT): {version:1, savedAt:<ms>, reflections:[<反省1件>], practiceDate:<ms>} // tracks/videos/marks/pins は含めない
 ロードマップ overlay: { "<フルネーム>": {goal:"", milestones:[{id,title,done,doneAt}]} }
 部員名簿: 20名を同梱。fullName="<family> <given>"（半角スペース区切り）。member id m0..m19。
-  [村瀬 礼, 高田 咲, 木下 佳穂, 本間 由真, 高原 直翔, 小川 勇希, 西本 亜美, 風間 大煕,
-   伊藤 理々子, 佐藤 妙, 大澤 希, 押尾 明汰, 上島 滉起, 吉田 悠翔, 宮田 櫂澄, 引池 匠,
-   緒方 菜那子, 田巻 隆雅, 原田 修有, 星川 桃香]
+  [甲野 一, 乙川 二, 丙山 三郎, 丁田 四郎, 戊井 五郎, 己原 六郎, 庚村 春子, 辛島 七郎,
+   壬野 三千子, 癸木 九, 試験 十, 見本 八郎, 架空 夏子, 例示 秋子, 模擬 冬子, 検証 百,
+   試作 千代子, 雛形 松子, 例題 竹子, 試行 梅子]
 
 ## 反省・ロードマップ・アメダス（v1範囲）
 - rig は previousRig(自分の反省群) でプリフィル（天候は引き継がない）。

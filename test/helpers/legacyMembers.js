@@ -1,0 +1,23 @@
+// test/helpers/legacyMembers.js — 従来の名簿のダミー(本番では LEGACY_MEMBERS_JSON の中身)。全員架空の氏名。
+export const LEGACY_MEMBERS = [
+  { family: '甲野', given: '一', kana: 'はじめ' },
+  { family: '乙川', given: '二', kana: 'つぎ' },
+  { family: '丙山', given: '三郎', kana: 'さぶろう' },
+  { family: '丁田', given: '四郎', kana: 'しろう' },
+  { family: '戊井', given: '五郎', kana: 'ごろう' },
+  { family: '己原', given: '六郎', kana: 'ろくろう' },
+  { family: '庚村', given: '春子', kana: 'はるこ' },
+  { family: '辛島', given: '七郎', kana: 'しちろう' },
+  { family: '壬野', given: '三千子', kana: 'みちこ' },
+  { family: '癸木', given: '九', kana: 'ここの' },
+  { family: '試験', given: '十', kana: 'みつる' },
+  { family: '見本', given: '八郎', kana: 'はちろう' },
+  { family: '架空', given: '夏子', kana: 'なつこ' },
+  { family: '例示', given: '秋子', kana: 'あきこ' },
+  { family: '模擬', given: '冬子', kana: 'ふゆこ' },
+  { family: '検証', given: '百', kana: 'ひゃく' },
+  { family: '試作', given: '千代子', kana: 'ちよこ' },
+  { family: '雛形', given: '松子', kana: 'まつこ' },
+  { family: '例題', given: '竹子', kana: 'たけこ' },
+  { family: '試行', given: '梅子', kana: 'うめこ' },
+];

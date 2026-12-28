@@ -3,6 +3,7 @@
 // 合成データのみ。実名・実位置・資格情報は使わない。
 import { test, before, after } from 'node:test';
 import { legacyMemberList } from '../src/members.js';
+import { LEGACY_MEMBERS } from './helpers/legacyMembers.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -83,8 +84,8 @@ before(async () => {
   const owner = mk('owner@example.com', [ORG]);
   memberTok = member.tok; outsiderTok = outsider.tok; ownerTok = owner.tok;
 
-  const api = createApi({ repo, token: TOKEN, viewUser: VU, viewPassword: VP, accounts, migrationOrgId: ORG });
-  const apiNoOrg = createApi({ repo, token: TOKEN, viewUser: VU, viewPassword: VP, accounts }); // MIGRATION_ORG_ID 未設定
+  const api = createApi({ repo, token: TOKEN, viewUser: VU, viewPassword: VP, accounts, migrationOrgId: ORG, legacyMembers: LEGACY_MEMBERS });
+  const apiNoOrg = createApi({ repo, token: TOKEN, viewUser: VU, viewPassword: VP, accounts, legacyMembers: LEGACY_MEMBERS }); // MIGRATION_ORG_ID 未設定
   ({ s: serverA, base: baseA } = await listen(api));
   ({ s: serverB, base: baseB } = await listen(apiNoOrg));
   cookie = await loginCookie(baseA);
@@ -232,7 +233,7 @@ test('(3) 新しい器は MIGRATION_ORG_ID の組織で作られる', { skip }, 
 });
 
 test('(3) 閲覧ゲート無効でもアカウント機能がある版は、未ログインを共有ログインにしない(読みも 401・ランディングへ)。書込トークンなら書ける', { skip }, async () => {
-  const apiOpen = createApi({ repo, token: TOKEN, accounts, migrationOrgId: ORG }); // 閲覧ゲート無効
+  const apiOpen = createApi({ repo, token: TOKEN, accounts, migrationOrgId: ORG, legacyMembers: LEGACY_MEMBERS }); // 閲覧ゲート無効
   const { s, base } = await listen(apiOpen);
   try {
     assert.equal((await call(base, 'GET', '/api/projects')).status, 401);
@@ -266,7 +267,8 @@ test('(3) DELETE: 見えない中身がある器は 403、全部見える器も�
 
 // ---- (4) オーバーレイ ----
 // 共有ログインの名簿(従来の名簿)の先頭の人。新しいコメントには名簿の名前が要る。
-const MEMBER = legacyMemberList()[0].fullName;
+const ROSTER = legacyMemberList(LEGACY_MEMBERS);
+const MEMBER = ROSTER[0].fullName;
 test('(4)(c)(d) progress: 見える反省の進捗だけ読める。private の進捗は PUT しても書き換わらない', { skip }, async () => {
   db.exec('DELETE FROM reflection_comments; DELETE FROM reflection_progress;');
   repo.writeOverlay('progress', {
@@ -349,8 +351,7 @@ test('(b) MIGRATION_ORG_ID 未設定: 共有ログインは何も読めない・
 // ---- 取込み系 ----
 test('取込み: minutes-imports commit は自組織の器に書き、他組織の器は使わない', { skip }, async () => {
   const day = Date.UTC(2026, 0, 3, 3, 0, 0); // D3 と同じ JST 日(2026-01-03)。D3 は他組織なので使われない
-  const { memberList } = await import('../src/members.js');
-  const rowsBody = [{ fullName: memberList()[0].fullName, goal: '議事録の目標' }]; // 名簿は同梱のものを使う(実名をテストに書かない)
+  const rowsBody = [{ fullName: MEMBER, goal: '議事録の目標' }]; // 名簿は createApi に渡したダミー
   const r = await call(baseA, 'POST', '/api/minutes-imports/commit', { ck: cookie, body: { practiceDate: day, rows: rowsBody } });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.notEqual(r.json.id, pid(D3), '他組織の器には書かない');
@@ -415,8 +416,7 @@ test('P2-1: minutes-imports commit は id の無い見えない反省を組織�
   const base = Date.UTC(2026, 1, 1, 3, 0, 0);
   repo.createProject(proj({ practiceDate: base, reflections: [{ people: ['テスト部員A'], createdAt: 1, notes: { goal: '無id秘密' } }] }), { name: DAY, orgId: ORG });
   db.prepare("UPDATE reflections SET visibility = 'private', author_user_id = 'u_x' WHERE practice_day_id = (SELECT id FROM practice_days WHERE legacy_name = ?)").run(DAY);
-  const { memberList } = await import('../src/members.js');
-  const r = await call(baseA, 'POST', '/api/minutes-imports/commit', { ck: cookie, body: { practiceDate: base, rows: [{ fullName: memberList()[0].fullName, goal: '議事録2' }] } });
+  const r = await call(baseA, 'POST', '/api/minutes-imports/commit', { ck: cookie, body: { practiceDate: base, rows: [{ fullName: MEMBER, goal: '議事録2' }] } });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.equal(r.json.id, pid(DAY));
   const secret = rows("SELECT visibility, author_user_id FROM reflections WHERE body LIKE '%無id秘密%'");
@@ -431,8 +431,7 @@ test('P2-3: minutes-imports commit は日付の合う器を全部たどり、書
   const day = Date.UTC(2026, 1, 5, 3, 0, 0);
   repo.createProject(proj({ practiceDate: day, reflections: [refl('rM', '自組織')] }), { name: mine, orgId: ORG });
   repo.createProject(proj({ practiceDate: day, reflections: [refl('rT', '他組織')] }), { name: theirs, orgId: OTHER });
-  const { memberList } = await import('../src/members.js');
-  const r = await call(baseA, 'POST', '/api/minutes-imports/commit', { ck: cookie, body: { practiceDate: day, rows: [{ fullName: memberList()[0].fullName, goal: '議事録3' }] } });
+  const r = await call(baseA, 'POST', '/api/minutes-imports/commit', { ck: cookie, body: { practiceDate: day, rows: [{ fullName: MEMBER, goal: '議事録3' }] } });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.equal(r.json.id, pid(mine));
   assert.equal(r.json.created, false);
@@ -562,11 +561,14 @@ test('GET /api/members: 組織に所属していないアカウントは空(従�
 });
 
 test('GET /api/members: 共有ログイン(閲覧ゲートの Cookie)・書込トークンは従来の名簿、アカウントは表示中の組織のメンバー', { skip }, async () => {
-  const { legacyMemberList } = await import('../src/members.js');
-  const legacy = legacyMemberList().map((m) => m.fullName);
+  const legacy = ROSTER.map((m) => m.fullName);
   const viaCookie = await call(baseA, 'GET', '/api/members', { ck: cookie });
   assert.equal(viaCookie.status, 200);
   assert.deepEqual(viaCookie.json.map((m) => m.fullName), legacy);
+  // 応答は { id: m0…, fullName, displayName, family, given, kana }(渡した並び順)
+  assert.deepEqual(viaCookie.json, LEGACY_MEMBERS.map((m, i) => ({
+    id: `m${i}`, fullName: `${m.family} ${m.given}`, displayName: `${m.family} ${m.given}`, ...m,
+  })));
   assert.deepEqual((await call(baseA, 'GET', '/api/members', { auth: TOKEN })).json.map((m) => m.fullName), legacy);
   const viaUser = await call(baseA, 'GET', '/api/members', { auth: outsiderTok });
   assert.equal(viaUser.status, 200);
@@ -575,17 +577,16 @@ test('GET /api/members: 共有ログイン(閲覧ゲートの Cookie)・書込�
 });
 
 test('GET /api/members: 閲覧ゲートの Cookie とアカウントのセッション Cookie の両方がある Web は、データと同じく共有ログイン扱い(従来の名簿)', { skip }, async () => {
-  const { legacyMemberList } = await import('../src/members.js');
   // 対照: セッション Cookie だけならアカウント(OTHER のメンバー)
   const onlySession = await call(baseA, 'GET', '/api/members', { ck: `sailviz_session=${outsiderTok}` });
   assert.deepEqual(onlySession.json.map((m) => m.fullName), ['テスト']);
   const both = `${cookie}; sailviz_session=${outsiderTok}`;
   const r = await call(baseA, 'GET', '/api/members', { ck: both });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.json.map((m) => m.fullName), legacyMemberList().map((m) => m.fullName));
+  assert.deepEqual(r.json.map((m) => m.fullName), ROSTER.map((m) => m.fullName));
   // 議事録の取込の検証も同じ名簿: 従来の名簿の名前が通る
   const day = Date.UTC(2026, 6, 1, 15, 0, 0);
-  const ok = await call(baseA, 'POST', '/api/minutes-imports/commit', { ck: both, body: { practiceDate: day, rows: [{ fullName: legacyMemberList()[0].fullName, goal: '両方の Cookie' }] } });
+  const ok = await call(baseA, 'POST', '/api/minutes-imports/commit', { ck: both, body: { practiceDate: day, rows: [{ fullName: MEMBER, goal: '両方の Cookie' }] } });
   assert.equal(ok.status, 200, JSON.stringify(ok.json));
 });
 

@@ -8,15 +8,15 @@
 //   GET   /api/practice-days/:id/analysis            {boats, vmg}(読める記録の風軸・タック/ジャイブ・VMG。形は domain/dayAnalysis.js)
 //   GET   /api/race-records?scope=mine|public        [{id, ownerUserId, raceDate, title, venue, sessionCount}](raceDate の新しい順)
 //   GET   /api/race-records/:id                      {raceRecord: {id, ownerUserId, raceDate, title, venue}, sessions}
-//   (レースは常に公開。mine は要ログイン、public(既定)と 1 件は未ログインでも読める。設計書 §8)
+//   (レース記録はログインした人だけが読める(policy の 'race')。未ログインは、mine が 401、public(既定)は空の一覧、1 件は 404)
 //   PATCH /api/practice-days/:id                     {webState} → {practiceDay}(注釈・表示設定。送ったキーだけ上書き)
 // 器の中身(セッション・反省・動画)の絞り込みは practiceAccess.js(domain/comments.js の readableInDay。コメント・通報と同じ規則)。
 // 見える中身が無い器は「無い」扱い(一覧に出さない・404)。ただし器の組織のメンバーと、組織なしの器の持ち主本人には、中身が空でも器を見せる。
-// mine・org は要ログイン(401)、public と 1 件は未ログインでも読める。エラーは { error: { code, message } }。
+// 練習日は、mine・org が要ログイン(401)、public と 1 件は未ログインでも読める。エラーは { error: { code, message } }。
 import { send } from './http.js';
 import { err, readJson } from './jsonApi.js';
 import { sessionJson } from './sessions.js';
-import { isMemberOfOrg } from '../domain/policy.js';
+import { canRead, isMemberOfOrg } from '../domain/policy.js';
 import { boatCount, venueCenter } from '../domain/comments.js';
 
 const SCOPES = ['mine', 'org', 'public'];
@@ -38,18 +38,20 @@ export function createPracticeDaysRoute({ app, sessions, access, comments = null
 
     if (isRace) {
       if (method !== 'GET') return false;
+      // レース記録には乗員の名前が入るので、読めるかはレースの記録と同じ規則。
+      const readable = canRead(subject, { kind: 'race' });
       if (path === '/api/race-records') {
         const scope = new URL(req.url, 'http://localhost').searchParams.get('scope') || 'public';
         if (scope !== 'mine' && scope !== 'public') { err(res, 422, 'invalid_input', 'scope は mine・public のどれかです'); return true; }
         if (scope === 'mine' && !me) { err(res, 401, 'unauthorized', 'ログインが必要です'); return true; }
-        send(res, 200, app.listRaceRecords(scope === 'mine' ? { ownerUserId: me.userId } : {}));
+        send(res, 200, readable ? app.listRaceRecords(scope === 'mine' ? { ownerUserId: me.userId } : {}) : []);
         return true;
       }
       const rm = /^\/api\/race-records\/([^/]+)$/.exec(path);
       if (!rm) return false;
       let rid;
       try { rid = decodeURIComponent(rm[1]); } catch { err(res, 404, 'not_found', 'レース記録が見つかりません'); return true; }
-      const got = app.raceRecordWithSessions(rid);
+      const got = readable ? app.raceRecordWithSessions(rid) : null;
       if (!got) { err(res, 404, 'not_found', 'レース記録が見つかりません'); return true; }
       const r = got.raceRecord;
       send(res, 200, {

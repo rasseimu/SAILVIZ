@@ -24,7 +24,7 @@ import { applyWindAxisOverrides, pushOverride } from './windaxisoverride.js';
 import { minuteWinnersDetailed } from './vmgminute.js';
 import { assessComparison, formatConfidenceLabel, windAxisReasonRows } from './analysisconfidence.js';
 import { nextRotation, rotatedFitBox } from './videoview.js';
-import { memberList, filterMembers } from './members.js';
+import { memberList, filterMembers, setMemberRoster } from './members.js';
 import { loadMemberRoster } from './memberroster.js';
 import { parseMinutes, matchMember, parseMinutesDate } from './minutes.js';
 import { jstWallToMs, msToJstWall, jstYmd } from './time.js';
@@ -1847,7 +1847,7 @@ function enterApp() { routeToLocation(); }
   // me が取れなかったときも覚えている組織で固定する(ヘッダー無しで送って所属の先頭へ書かない)。
   lockActiveOrg(getActiveOrgId());
   if (noOrgAccount) renderNoOrgAccount();
-  // 反省・議事録・進捗のメンバー候補(サーバーが読み書きの主体と同じ判定で決める。取れなければ従来の名簿のまま)
+  // 反省・議事録・進捗のメンバー候補(サーバーが読み書きの主体と同じ判定で決める。取れなければ空のまま)
   if (sess.loggedIn) await loadMemberRoster();
   if (sess.loggedIn) enterApp(); else showLanding();
 })();
@@ -1886,6 +1886,7 @@ function resetAccountOrg() {
 }
 async function doLogout() {
   try { await store.logout(); } catch { /* 失敗しても画面は戻す */ }
+  setMemberRoster(null); // 前の人の名簿を次のログインに残さない
   showLanding();
   history.replaceState(null, '', '/'); // 次にログインした人を前の人の画面へ連れて行かない
 }
@@ -2004,8 +2005,13 @@ viewLoginForm.addEventListener('submit', async (e) => {
   const r = await store.loginAny(viewLoginUser.value.trim(), viewLoginPassword.value);
   // アカウントでログインしたら読み込み直す(所属組織・名簿・組織未所属の判定を起動時の手順で決め直す)。
   if (r.ok && r.kind === 'account') { location.reload(); return; }
-  if (r.ok) { if (noOrgAccount) resetAccountOrg(); noOrgAccount = false; viewLoginDialog.close(); enterApp(); } // 共有ログインは組織(芝浦)のメンバー
-  else { viewLoginError.textContent = r.error || 'ログインに失敗しました'; viewLoginError.hidden = false; }
+  if (r.ok) { // 共有ログインは組織(芝浦)のメンバー
+    if (noOrgAccount) resetAccountOrg();
+    noOrgAccount = false;
+    await loadMemberRoster(); // Web は名簿を内蔵しないので、読み込んでから入る
+    viewLoginDialog.close();
+    enterApp();
+  } else { viewLoginError.textContent = r.error || 'ログインに失敗しました'; viewLoginError.hidden = false; }
 });
 $('viewLoginCancel').addEventListener('click', () => viewLoginDialog.close());
 // ランディング上のログイン/登録トリガ(ヘッダー・ヒーロー・CTAをまとめて委譲)。

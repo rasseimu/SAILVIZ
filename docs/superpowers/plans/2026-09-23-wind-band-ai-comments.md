@@ -515,8 +515,8 @@ function refl(id, name, notes, { speed = null, dateMs = 0 } = {}) {
 
 test('buildKnowledgeInput: 解決済み課題+以降の発見を帯別にまとめ、実名を含めない', () => {
   const reflections = [
-    refl('r1', '村瀬 礼', { issue: '微風で走らない' }, { speed: 2, dateMs: 100 }),
-    refl('d1', '村瀬 礼', { discovery: 'カニンガムを緩める' }, { speed: 2, dateMs: 150 }),
+    refl('r1', '甲野 一', { issue: '微風で走らない' }, { speed: 2, dateMs: 100 }),
+    refl('d1', '甲野 一', { discovery: 'カニンガムを緩める' }, { speed: 2, dateMs: 150 }),
   ];
   const progress = { r1: { issueStage: 2 } };
   const { teamByBand } = buildKnowledgeInput(reflections, progress, []);
@@ -525,12 +525,12 @@ test('buildKnowledgeInput: 解決済み課題+以降の発見を帯別にまと�
   assert.equal(bihuu.resolved[0].text, '微風で走らない');
   assert.ok(bihuu.resolved[0].evidence.some((e) => e.text === 'カニンガムを緩める'));
   // 実名がどこにも載らない
-  assert.ok(!JSON.stringify(teamByBand).includes('村瀬'));
+  assert.ok(!JSON.stringify(teamByBand).includes('甲野'));
 });
 
 test('buildKnowledgeInput: slowFactor/fastFactor も notes として帯別に拾う', () => {
   const reflections = [
-    refl('r2', '本間 由真', { slowFactor: '強風でヒールしすぎ', fastFactor: '微風で艇を立てた' }, { speed: 4, dateMs: 10 }),
+    refl('r2', '丁田 四郎', { slowFactor: '強風でヒールしすぎ', fastFactor: '微風で艇を立てた' }, { speed: 4, dateMs: 10 }),
   ];
   const { teamByBand } = buildKnowledgeInput(reflections, {}, []);
   // slowFactor は語「強風」で kyou、fastFactor は語「微風」で bihuu(語優先)
@@ -815,8 +815,8 @@ test('renderKnowledgeMd: 帯見出しと箇条書き、空帯はデータ不足'
 
 test('generateWindKnowledge: 入力→Gemini1回→md/bandBullets/statsを返す', async () => {
   const reflections = [
-    { id: 'r1', people: ['村瀬 礼'], notes: { issue: '微風で走らない' }, wind: { speed: 2 }, practice: { startMs: 100 } },
-    { id: 'd1', people: ['村瀬 礼'], notes: { discovery: 'カニンガムを緩める' }, wind: { speed: 2 }, practice: { startMs: 150 } },
+    { id: 'r1', people: ['甲野 一'], notes: { issue: '微風で走らない' }, wind: { speed: 2 }, practice: { startMs: 100 } },
+    { id: 'd1', people: ['甲野 一'], notes: { discovery: 'カニンガムを緩める' }, wind: { speed: 2 }, practice: { startMs: 150 } },
   ];
   const progress = { r1: { issueStage: 2 } };
   let calls = 0;
@@ -1117,7 +1117,7 @@ git commit -m "feat(aicomment): 帯フィルタと風速帯ノート注入を追
 ```javascript
 // test/peerlearning.test.js に追記
 test('buildPeerGroundPrompt: bandBullets があれば技術ノートを本文に含める', () => {
-  const matches = [{ poolId: 'p0', member: '村瀬 礼', field: 'issue', text: '微風で走らない', evidence: [] }];
+  const matches = [{ poolId: 'p0', member: '甲野 一', field: 'issue', text: '微風で走らない', evidence: [] }];
   const { user } = buildPeerGroundPrompt({ field: 'issue', text: '微風で遅い' }, matches, ['微風は緩める 〔部内実績〕']);
   assert.match(user, /風速帯の技術ノート/);
   assert.match(user, /微風は緩める/);
@@ -1130,8 +1130,8 @@ test('buildPeerGroundPrompt: bandBullets 空なら技術ノートを付けない
 
 test('generatePeerComments: digest 注入(該当帯ノートが根拠付けに載る)', async () => {
   const reflections = [
-    { id: 'r1', people: ['村瀬 礼'], notes: { issue: '微風で走らない' }, wind: { speed: 2 }, practice: { startMs: 100 } },
-    { id: 'd1', people: ['村瀬 礼'], notes: { discovery: 'カニンガムを緩める' }, wind: { speed: 2 }, practice: { startMs: 150 } },
+    { id: 'r1', people: ['甲野 一'], notes: { issue: '微風で走らない' }, wind: { speed: 2 }, practice: { startMs: 100 } },
+    { id: 'd1', people: ['甲野 一'], notes: { discovery: 'カニンガムを緩める' }, wind: { speed: 2 }, practice: { startMs: 150 } },
   ];
   const progress = { r1: { issueStage: 2 } };
   const items = [{ reflId: 'x1', field: 'issue', text: '微風で遅い' }];
@@ -1141,7 +1141,7 @@ test('generatePeerComments: digest 注入(該当帯ノートが根拠付けに�
     call++;
     if (call === 1) return JSON.stringify([{ reflId: 'x1', field: 'issue', poolId: 'p0' }]);
     groundUser = parts.map((p) => p.text || '').join('');
-    return JSON.stringify({ comment: '村瀬さんが緩めて解決。', usedPoolIds: ['p0'] });
+    return JSON.stringify({ comment: '甲野さんが緩めて解決。', usedPoolIds: ['p0'] });
   };
   const out = await generatePeerComments({
     items, reflections, progress, geminiGenerate: gg,
@@ -1154,8 +1154,8 @@ test('generatePeerComments: digest 注入(該当帯ノートが根拠付けに�
 
 test('generatePeerComments: digest 不在でも従来通り(回帰)', async () => {
   const reflections = [
-    { id: 'r1', people: ['村瀬 礼'], notes: { issue: '微風で走らない' }, wind: { speed: 2 }, practice: { startMs: 100 } },
-    { id: 'd1', people: ['村瀬 礼'], notes: { discovery: 'カニンガムを緩める' }, wind: { speed: 2 }, practice: { startMs: 150 } },
+    { id: 'r1', people: ['甲野 一'], notes: { issue: '微風で走らない' }, wind: { speed: 2 }, practice: { startMs: 100 } },
+    { id: 'd1', people: ['甲野 一'], notes: { discovery: 'カニンガムを緩める' }, wind: { speed: 2 }, practice: { startMs: 150 } },
   ];
   const gg = stubGemini([
     JSON.stringify([{ reflId: 'x1', field: 'issue', poolId: 'p0' }]),
@@ -1200,7 +1200,7 @@ export function buildPeerGroundPrompt(item, matches, bandBullets = []) {
   const system = [
     'あなたは経験豊富なセーリングコーチです。以下のチーム内の解決事例だけを根拠に、対象の',
     '未解決の目標/課題へ具体的で実践的な助言を日本語3〜5文で書きます。誰(実名)が似た目標/課題を',
-    'どう解決したかを引用します(例「村瀬さんも同様の課題を『カニンガムを緩める』という発見で',
+    'どう解決したかを引用します(例「甲野さんも同様の課題を『カニンガムを緩める』という発見で',
     '解決しています」)。対象本人自身の過去事例なら「自分の△△の時の発見が使えます」と促します。',
     '事例に無い内容は憶測で書かないこと。',
   ].join('');

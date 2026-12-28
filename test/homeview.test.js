@@ -12,10 +12,10 @@ import { decomposeRoadmap, assembleRoadmap } from '../server/domain/overlayRows.
 test('teamGoalOf / setTeamGoal: 予約キーに置き、部員のエントリは変えない', () => {
   assert.equal(teamGoalOf({}), '');
   assert.equal(teamGoalOf(null), '');
-  const rm = { '村瀬 礼': { goal: '上り速く', milestones: [{ id: 'a', title: 'x', done: false, doneAt: null }] } };
+  const rm = { '甲野 一': { goal: '上り速く', milestones: [{ id: 'a', title: 'x', done: false, doneAt: null }] } };
   const next = setTeamGoal(rm, '  全日本インカレ入賞  ');
   assert.equal(teamGoalOf(next), '全日本インカレ入賞');
-  assert.deepEqual(next['村瀬 礼'], rm['村瀬 礼']);
+  assert.deepEqual(next['甲野 一'], rm['甲野 一']);
   assert.deepEqual(next[TEAM_GOAL_KEY].milestones, []);
   assert.equal(rm[TEAM_GOAL_KEY], undefined); // 元は変えない
 });
@@ -26,7 +26,7 @@ test('setTeamGoal: 既存の milestones は残す', () => {
 });
 
 test('全体目標は roadmap の DB 行分解を往復する', () => {
-  const rm = setTeamGoal({ '村瀬 礼': { goal: 'g', milestones: [] } }, '部の目標');
+  const rm = setTeamGoal({ '甲野 一': { goal: 'g', milestones: [] } }, '部の目標');
   assert.equal(teamGoalOf(assembleRoadmap(decomposeRoadmap(rm))), '部の目標');
 });
 

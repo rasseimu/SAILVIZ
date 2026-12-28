@@ -41,6 +41,7 @@ SAILVIZ_WRITE_TOKEN=test npm start
 - `PORT`（デフォルト 8000）：バインドポート
 - `DATA_DIR`（デフォルト `./data`）：プロジェクトデータ保存先
 - `SAILVIZ_WRITE_TOKEN`：書き込み認証用パスワード（未設定で書き込み禁止）
+- `LEGACY_MEMBERS_JSON`：共有ログイン・ファイル版で使う部員の名簿（@メンション・進捗の部員一覧・議事録の取込の照合）。JSON の配列 `[{"family","given","kana"}]` で、値の例は `[{"family":"試験","given":"太郎","kana":"たろう"}]`。`kana` は下の名前のひらがな読み（分からなければ `""`）。並び順がそのまま id（`m0`, `m1`, …）になる。未設定なら名簿は空。実在の氏名はリポジトリに書かない
 
 ### デプロイ（Fly.io）
 
@@ -76,6 +77,9 @@ fly volumes create sailviz_data --region nrt --size 1 --app sailviz-sit
 
 # (6) 書き込み認証パスワードを Secret として登録（イメージには焼き込まない）
 fly secrets set SAILVIZ_WRITE_TOKEN=<secret-password> --app sailviz-sit
+
+# (7) 部員の名簿を Secret として登録（デプロイの前に入れる。未設定だと共有ログインの名簿が空になる。値はダミーの例）
+fly secrets set LEGACY_MEMBERS_JSON='[{"family":"試験","given":"太郎","kana":"たろう"}]' --app sailviz-sit
 ```
 
 #### 2. デプロイ
@@ -127,7 +131,7 @@ DB ファイルが無い・未適用のマイグレーションがあるとき�
 重複行と拒否行は付け替えません。付け替え済みは数えないので、2回流しても結果は変わりません（取り消しはありません）。
 
 ### 認証・動画
-- **閲覧**：誰でも可（パスワード不要）
+- **閲覧**：Web の画面は、閲覧ゲート（共有ログイン）かアカウントのログインが必要。レースの記録と部員の名簿は、ログインしていない相手には返さない
 - **書き込み**：編集モード（ロードマップ編集など）時にパスワード入力
 - **動画**：各自のローカル/Google Drive 同期フォルダを選択（サーバーには置かない）
 

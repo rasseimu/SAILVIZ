@@ -9,8 +9,8 @@ function refl(id, name, notes, { speed = null, dateMs = 0 } = {}) {
 
 test('buildKnowledgeInput: 解決済み課題+以降の発見を帯別にまとめ、実名を含めない', () => {
   const reflections = [
-    refl('r1', '村瀬 礼', { issue: '微風で走らない' }, { speed: 2, dateMs: 100 }),
-    refl('d1', '村瀬 礼', { discovery: 'カニンガムを緩める' }, { speed: 2, dateMs: 150 }),
+    refl('r1', '甲野 一', { issue: '微風で走らない' }, { speed: 2, dateMs: 100 }),
+    refl('d1', '甲野 一', { discovery: 'カニンガムを緩める' }, { speed: 2, dateMs: 150 }),
   ];
   const progress = { r1: { issueStage: 2 } };
   const { teamByBand } = buildKnowledgeInput(reflections, progress, []);
@@ -19,12 +19,12 @@ test('buildKnowledgeInput: 解決済み課題+以降の発見を帯別にまと�
   assert.equal(bihuu.resolved[0].text, '微風で走らない');
   assert.ok(bihuu.resolved[0].evidence.some((e) => e.text === 'カニンガムを緩める'));
   // 実名がどこにも載らない
-  assert.ok(!JSON.stringify(teamByBand).includes('村瀬'));
+  assert.ok(!JSON.stringify(teamByBand).includes('甲野'));
 });
 
 test('buildKnowledgeInput: slowFactor/fastFactor も notes として帯別に拾う', () => {
   const reflections = [
-    refl('r2', '本間 由真', { slowFactor: '強風でヒールしすぎ', fastFactor: '微風で艇を立てた' }, { speed: 4, dateMs: 10 }),
+    refl('r2', '丁田 四郎', { slowFactor: '強風でヒールしすぎ', fastFactor: '微風で艇を立てた' }, { speed: 4, dateMs: 10 }),
   ];
   const { teamByBand } = buildKnowledgeInput(reflections, {}, []);
   // slowFactor は語「強風」で kyou、fastFactor は語「微風」で bihuu(語優先)
@@ -112,8 +112,8 @@ test('renderKnowledgeMd: 帯見出しと箇条書き、空帯はデータ不足'
 
 test('generateWindKnowledge: 入力→Gemini1回→md/bandBullets/statsを返す', async () => {
   const reflections = [
-    { id: 'r1', people: ['村瀬 礼'], notes: { issue: '微風で走らない' }, wind: { speed: 2 }, practice: { startMs: 100 } },
-    { id: 'd1', people: ['村瀬 礼'], notes: { discovery: 'カニンガムを緩める' }, wind: { speed: 2 }, practice: { startMs: 150 } },
+    { id: 'r1', people: ['甲野 一'], notes: { issue: '微風で走らない' }, wind: { speed: 2 }, practice: { startMs: 100 } },
+    { id: 'd1', people: ['甲野 一'], notes: { discovery: 'カニンガムを緩める' }, wind: { speed: 2 }, practice: { startMs: 150 } },
   ];
   const progress = { r1: { issueStage: 2 } };
   let calls = 0;
