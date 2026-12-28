@@ -115,6 +115,8 @@ async function purgeDeletedData() {
     console.warn(`[warn] 削除した練習の保管の片付けに失敗: ${e?.message}`);
   }
 }
+// 休止・再起動の前に写しきれなかった動画を拾う(部の Drive への自動バックアップ)。
+setTimeout(() => api.kickDriveBackup(), 30_000).unref();
 purgeDeletedData();
 setInterval(purgeDeletedData, 60 * 60 * 1000).unref();
 

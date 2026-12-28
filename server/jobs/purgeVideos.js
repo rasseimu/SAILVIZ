@@ -19,9 +19,9 @@ export async function purgeOne(row, { videos, r2, drive, now, archiveStaleMs, ti
   if (row.driveFileId) {
     if (!drive) blocked = true; else await drive.del(row.driveFileId, o());
   }
-  // 途中で失敗したアーカイブの写しが Drive に残りうる。Drive が使えるなら必ず名前(<id>.mp4)で探して全部消す。
+  // 途中で失敗した写しが Drive に残りうる。Drive が使えるなら必ず動画の印で探して全部消す(部員のファイルには印が無い)。
   // Drive が使えないときは、アーカイブを 1 度も始めていない行だけを先へ進める。
-  if (drive) for (const id of await drive.findByName(`${row.videoId}.mp4`, o())) await drive.del(id, o());
+  if (drive) for (const id of await drive.findByVideoId(row.videoId, o())) await drive.del(id, o());
   else if (row.archiveAttempted || row.wasArchiving) blocked = true;
   if (blocked) return 'keep';
   // アーカイブ中に消された行は、確保が切れるまで Drive への写しが後からできうる。切れるまで行を残す。

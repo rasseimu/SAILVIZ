@@ -28,7 +28,7 @@ const fakes = () => {
   r2.del = async (k) => { if (r2.fail) throw new Error('x'); r2.calls.push(`del ${k}`); };
   const drive = { calls: [], found: [] };
   drive.del = async (id) => { drive.calls.push(`del ${id}`); };
-  drive.findByName = async (n) => { drive.calls.push(`find ${n}`); return drive.found; };
+  drive.findByVideoId = async (n) => { drive.calls.push(`find ${n}`); return drive.found; };
   return { r2, drive };
 };
 const quiet = () => {};
@@ -70,12 +70,12 @@ test('was_archiving: R2 deleted now, row kept until the stale window passes, the
   let out = await runPurge({ videos, r2, drive, now: () => 1000 + STALE - 1, archiveStaleMs: STALE, log: quiet });
   assert.deepEqual(out, { purged: 0, failed: 0 });
   assert.deepEqual(r2.calls, ['del videos/o_a/2026-10-26/v1.mp4']);
-  assert.deepEqual(drive.calls, ['find v1.mp4'], 'looks up copies already, but keeps the row until the window passes');
+  assert.deepEqual(drive.calls, ['find v1'], 'looks up copies already, but keeps the row until the window passes');
   assert.ok(videos.getPurge('v1'));
   drive.found = ['X1', 'X2'];
   out = await runPurge({ videos, r2, drive, now: () => 1000 + STALE, archiveStaleMs: STALE, log: quiet });
   assert.deepEqual(out, { purged: 1, failed: 0 });
-  assert.deepEqual(drive.calls.slice(1), ['find v1.mp4', 'del X1', 'del X2']);
+  assert.deepEqual(drive.calls.slice(1), ['find v1', 'del X1', 'del X2']);
   assert.equal(videos.getPurge('v1'), null);
 });
 
@@ -92,7 +92,7 @@ test('I1: a ready video whose earlier archive attempt failed still gets its Driv
   drive.found = ['LEFT'];
   const out = await runPurge({ videos, r2, drive, now: () => 10, archiveStaleMs: STALE, log: quiet });
   assert.deepEqual(out, { purged: 1, failed: 0 });
-  assert.deepEqual(drive.calls, ['find v1.mp4', 'del LEFT']);
+  assert.deepEqual(drive.calls, ['find v1', 'del LEFT']);
   assert.equal(videos.getPurge('v1'), null);
 });
 
@@ -115,7 +115,7 @@ test('I1: a Drive copy from an attempt made before the flag existed is still fou
   assert.equal(videos.getPurge('v1').archiveAttempted, false);
   const out = await runPurge({ videos, r2, drive, now: () => 10, archiveStaleMs: STALE, log: quiet });
   assert.deepEqual(out, { purged: 1, failed: 0 });
-  assert.deepEqual(drive.calls, ['find v1.mp4', 'del D_old']);
+  assert.deepEqual(drive.calls, ['find v1', 'del D_old']);
 });
 
 // 本物のクライアントに、signal が切れるまで返らない fetch を渡す。signal が届いていなければ永久に止まる。
