@@ -33,6 +33,8 @@ function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+// 出典のリンクは保存データ(サーバ)から来るので、http(s) だけをリンクにする(ほかは書名だけ出す)。
+export const safeRefLink = (link) => (typeof link === 'string' && /^https?:\/\//i.test(link) ? link : null);
 function fmtDate(ms) {
   return new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -205,7 +207,7 @@ export function createProgress({
       const refs = c.refs || (c.ai && (c.link || c.title) ? [{ link: c.link || null, title: c.title }] : []);
       let link = '';
       if (c.ai && refs.length) {
-        const parts = refs.map((r) => (r.link
+        const parts = refs.map((r) => (safeRefLink(r.link)
           ? `<a class="comment-ref-link" href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.title || '参考')}</a>`
           : `<span class="comment-ref-src">${esc(r.title || '参考')}</span>`));
         link = ` <span class="comment-refs">（出典: ${parts.join('、')}）</span>`;

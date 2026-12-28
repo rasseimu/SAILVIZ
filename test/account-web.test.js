@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  pageModeForPath, tokenFromSearch, apiErrorMessage, parseRosterText, rosterToText, checkNewPassword, checkRegisterForm, membersView, orgSwitchItems,
+  pageModeForPath, tokenFromSearch, apiErrorMessage, parseRosterText, rosterToText, checkNewPassword, checkRegisterForm, membersView, orgSwitchItems, buildEmailChangeBody,
 } from '../src/account/logic.js';
 
 test('pageModeForPath: パスで画面を決める', () => {
@@ -114,4 +114,19 @@ test('組織の画面: 切り替えボタン群を先頭に出し、押すと覚
   assert.match(main, /setActiveOrgId\(it\.id\);[\s\S]*renderOrgHome\(encodeURIComponent\(it\.id\)\)/);
   assert.match(main, /mount\(\.\.\.\[orgSwitchBar\(\)\]\.filter\(Boolean\), /);
   assert.match(main, /resolveActiveOrg\(me\.orgs\)/);
+});
+
+test('buildEmailChangeBody: 新しいアドレスと今のパスワードが必要。パスワードは加工せず送る', () => {
+  assert.deepEqual(buildEmailChangeBody('a@example.test', ' b@example.test ', ' pass word '), { ok: true, body: { email: 'b@example.test', password: ' pass word ' } });
+  assert.deepEqual(buildEmailChangeBody('a@example.test', 'b@example.test', ''), { ok: false, message: '今のパスワードを入力してください' });
+  assert.equal(buildEmailChangeBody('a@example.test', 'b@example.test', undefined).ok, false);
+  assert.equal(buildEmailChangeBody('a@example.test', 'x', 'pw').message, 'メールアドレスの形式が正しくありません');
+  assert.equal(buildEmailChangeBody('a@example.test', 'A@example.test', 'pw').message, '今と同じメールアドレスです');
+});
+
+test('メール変更の欄は、今のパスワード(current-password)を送る前に確かめる', () => {
+  const main = readFileSync(new URL('../src/account/main.js', import.meta.url), 'utf8');
+  assert.match(main, /id: 'ac-email-password', type: 'password', autocomplete: 'current-password'/);
+  assert.match(main, /buildEmailChangeBody\(me\.user\.email, email\.value, pw\.value\)/);
+  assert.match(main, /api\('PATCH', '\/api\/me', b\.body\)/);
 });

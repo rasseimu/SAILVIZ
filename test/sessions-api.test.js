@@ -203,6 +203,29 @@ test('finalize: 欠番は 422、そろえば軌跡になり、二度呼んでも
   assert.equal(got.session.csvName, '4321_20261026-0900.csv');
 });
 
+test('finalize: chunkCount が上限(seq の上限 + 1)を超えると 422 invalid_input。0 以下は missing_chunks', { skip }, async () => {
+  const me = mkUser();
+  const s = newSession(me);
+  await call('POST', '/api/sessions', me.tok, s);
+  const fin = async (chunkCount) => {
+    const r = await call('POST', `/api/sessions/${s.id}/finalize`, me.tok, { endedMs: T0, chunkCount });
+    assert.equal(r.status, 422, `${chunkCount}`);
+    return (await r.json()).error;
+  };
+  for (const n of [100_002, Number.MAX_SAFE_INTEGER]) assert.equal((await fin(n)).code, 'invalid_input', `${n}`);
+  for (const n of [0, -1]) assert.deepEqual(await fin(n), { code: 'missing_chunks', message: 'チャンクがそろっていません(欠番 なし・受信 0 件)' });
+  // 上限ちょうどは件数の不足として返し、欠番は 20 件まで並べる
+  await putChunk(s.id, 1, chunkCsv(0, 3), me.tok);
+  const max = await fin(100_001);
+  assert.equal(max.code, 'missing_chunks');
+  assert.equal(max.message, `チャンクがそろっていません(欠番 0,${Array.from({ length: 19 }, (_, i) => i + 2).join(',')} ほか 99980 件・受信 1 件)`);
+  // 欠番が 20 件以下なら全部並べる(今までと同じ文面)
+  const upTo = (n) => Array.from({ length: n }, (_, i) => i).filter((i) => i !== 1).join(',');
+  assert.equal((await fin(21)).message, `チャンクがそろっていません(欠番 ${upTo(21)}・受信 1 件)`);
+  assert.equal((await fin(22)).message, `チャンクがそろっていません(欠番 ${upTo(21)} ほか 1 件・受信 1 件)`);
+  assert.equal((await fin(1)).message, 'チャンクがそろっていません(欠番 0・受信 1 件)');
+});
+
 test('finalize: GPS として読めない CSV は 422', { skip }, async () => {
   const me = mkUser();
   const s = newSession(me);

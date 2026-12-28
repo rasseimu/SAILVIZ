@@ -5,9 +5,10 @@
 // 旧名簿の氏名との結び付きの状態(メンバー本人): GET /api/orgs/:orgId/legacy-claim → { available, linked }。
 //   結び付けは氏名(空白を除く)の一致で自動(server/legacyAutoLink.js)。旧データを取り込んだ組織(MIGRATION_ORG_ID)だけが対象。
 // 部員用の常設招待リンク: POST /api/orgs/:orgId/invite-link → { code, url }(部員なら誰でも。管理者用の招待 API は別)。
-// 部員の除籍(管理者だけ): DELETE /api/orgs/:orgId/members/:userId → 204。org_members の行(名簿との結び付きも)だけを消す。
+// 部員の除籍(管理者だけ): DELETE /api/orgs/:orgId/members/:userId → 204。org_members の行(名簿との結び付きも)を消し、
+//   同じトランザクションでその組織の有効な招待をすべて失効させる(外された人が手元の招待リンクで戻れないように)。
 //   アカウント・記録・コメント・動画は消さない。自分自身・ほかの管理者は 422 invalid_input、組織の部員でない userId は 404。
-//   外された人は招待リンクでまた入れる(退会のときと同じ unlinkMember)。
+//   また入れるときは、新しい招待リンク(invite-link が作り直す)を渡す。
 import { send } from './http.js';
 import { resolveIdentity } from '../accountAuth.js';
 import { validateRosterRows } from '../domain/rosterInput.js';
@@ -146,13 +147,16 @@ export function createOrgsRoute({
     send(res, 200, { ok: true });
   }
 
-  // 部員の除籍。外すのは組織から(org_members の行だけ)。自分自身(退会は別の操作)と管理者は外せない。
+  // 部員の除籍。組織から外し(org_members の行)、招待を失効させる。自分自身(退会は別の操作)と管理者は外せない。
   async function handleMemberRemove(req, res, orgId, userId) {
     const id = gate(req, res, orgId, 'admin'); if (!id) return;
     if (userId === id.user.id) return err(res, 422, 'invalid_input', '自分自身は除籍できません');
     if (!accounts.isMember(orgId, userId)) return err(res, 404, 'not_found', '部員が見つかりません');
     if (accounts.isOrgAdmin(orgId, userId)) return err(res, 422, 'invalid_input', '管理者は除籍できません');
-    accounts.unlinkMember(orgId, userId);
+    accounts.withTx(() => {
+      accounts.unlinkMember(orgId, userId);
+      accounts.revokeActiveInvites(orgId, now());
+    });
     res.writeHead(204, { 'cache-control': 'no-store' });
     res.end();
   }

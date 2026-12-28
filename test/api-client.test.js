@@ -5,7 +5,7 @@ import {
   apiGetProject, apiPutProject, apiUnlock, apiCommitMinutes, apiCreateProject, apiListProjects, apiMe, apiDeleteProject,
   apiGetProjectVideos, apiAppendProjectVideos,
   apiListVideoComments, apiCreateVideoComment, apiUpdateVideoComment, apiDeleteVideoComment, apiVideoCommentsAvailable,
-  apiListStudyComments, apiCreateStudyComment,
+  apiListStudyComments, apiCreateStudyComment, apiLogin,
 } from '../src/api.js';
 import { getActiveOrgId, setActiveOrgId, resolveActiveOrg } from '../src/activeorg.js';
 
@@ -51,6 +51,23 @@ test('apiPutProject throws on non-2xx', async () => {
 test('apiUnlock returns false on 401', async () => {
   globalThis.fetch = async () => ({ ok: false, status: 401, json: async () => ({}) });
   assert.equal(await apiUnlock('bad'), false);
+});
+
+test('apiUnlock は 429 ならサーバの文面で投げる(本文が読めなければ既定の文面)', async () => {
+  globalThis.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: '試行回数の上限です' }) });
+  await assert.rejects(() => apiUnlock('dummy-pass'), { status: 429, message: '試行回数の上限です' });
+  globalThis.fetch = async () => ({ ok: false, status: 429, json: async () => { throw new Error('not json'); } });
+  await assert.rejects(() => apiUnlock('dummy-pass'), { status: 429, message: /^試行回数が多すぎます/ });
+});
+
+test('apiLogin は 401・429 でサーバの error を返し、ほかの失敗は状態コードの文面', async () => {
+  const reply = (status, body) => { globalThis.fetch = async () => ({ ok: status < 300, status, json: async () => body }); };
+  for (const status of [401, 429]) {
+    reply(status, { error: `理由${status}` });
+    assert.deepEqual(await apiLogin('dummy-user', 'dummy-pass'), { ok: false, error: `理由${status}` });
+  }
+  reply(500, { error: 'internal_error' });
+  assert.deepEqual(await apiLogin('dummy-user', 'dummy-pass'), { ok: false, error: 'ログインに失敗 (500)' });
 });
 
 test('apiCommitMinutes returns parsed json on 200', async () => {

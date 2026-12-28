@@ -1,8 +1,8 @@
 // server/domain/rateLimit.js
 // メモリ上のスライディングウィンドウ回数制限(設計書 v2 §4.3「ログインに回数制限をかける」)。
 // マシンは1台(Fly 1台構成)なので共有ストアは要らない。再起動で数え直しになる(許容)。
-// 時刻は引数で受ける(テストしやすさ)。使い方は2通り: ログインのように失敗だけを record し成功したら clear する用途と、
-// emailChange・register・orgCreate のように試行そのものを record して数える用途。
+// 時刻は引数で受ける(テストしやすさ)。使い方は2通り: ログインのように失敗だけを数える用途(照合の前に record し、
+// 成功したら unrecord か clear)と、emailChange・register・orgCreate のように試行そのものを record して数える用途。
 export function createRateLimiter({ max, windowMs, maxKeys = 10_000 }) {
   const hits = new Map(); // key -> 昇順の epoch ms 配列
 
@@ -30,6 +30,14 @@ export function createRateLimiter({ max, windowMs, maxKeys = 10_000 }) {
         for (const k of [...hits.keys()]) live(k, now);
         while (hits.size > maxKeys) hits.delete(hits.keys().next().value);
       }
+    },
+    // record した1件だけを取り消す(照合の前に数えておき、成功したら戻す用)。at は record に渡した時刻。ほかの記録は残す。
+    unrecord(key, at) {
+      const arr = hits.get(key);
+      const i = arr ? arr.lastIndexOf(at) : -1;
+      if (i < 0) return;
+      arr.splice(i, 1);
+      if (!arr.length) hits.delete(key);
     },
     clear(key) { hits.delete(key); },
     get size() { return hits.size; },

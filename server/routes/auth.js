@@ -2,7 +2,7 @@
 // アカウント API(設計書 v2 §10.2): /api/auth/* と /api/me。処理したら true、対象外なら false。
 // アカウントは SQLite に置くので、ctx.accounts(accountsRepo)が無い(STORAGE=file)ときは 503。
 // 平文トークンは応答に一度だけ載せ、DB にはハッシュだけ(accountAuth.js)。
-import { send } from './http.js';
+import { send, ipOf } from './http.js';
 import { SESSION_COOKIE } from '../auth.js';
 import {
   issueAuthToken, issueEmailToken, consumeEmailToken, peekEmailToken, revokeToken, resolveIdentity,
@@ -31,6 +31,7 @@ export const LIMITS = {
   resend: { max: 3, windowMs: 60 * MIN }, // 本人ごと
   emailChange: { max: 3, windowMs: 60 * MIN }, // PATCH /api/me のメール変更(確認メールの乱発防止)、本人ごと
   deletePassword: { max: 5, windowMs: 15 * MIN }, // 本人ごとの削除時パスワード失敗
+  emailPassword: { max: 5, windowMs: 15 * MIN }, // 本人ごとのメール変更時パスワード失敗
   orgCreate: { max: 10, windowMs: 60 * MIN }, // POST /api/orgs の試行(失敗も数える)、本人ごと
 };
 
@@ -76,8 +77,6 @@ export function createAuthRoute({
   const clearCookie = () => ({
     'set-cookie': `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureCookie}`,
   });
-  const ipOf = (req) => String(req.headers['fly-client-ip'] || req.socket?.remoteAddress || 'unknown');
-
   const limited = (res, ...checks) => {
     for (const [lim, key] of checks) {
       const r = lim.check(key, now());
@@ -93,6 +92,14 @@ export function createAuthRoute({
   const sendMail = async (to, kind, token) => {
     try { await mailer.send({ to, kind, url: buildLink(baseUrl, kind, token) }); return true; }
     catch (e) { logger(`[mail] ${kind} の送信に失敗: ${e && e.message || e}`); return false; }
+  };
+
+  // パスワードを照合する回数制限は、await の前に失敗として数え、成功したら取り消す
+  // (照合を待つ間に同時に送られた分が、上限をすり抜けないように)。
+  const reserve = (...checks) => {
+    const at = now();
+    for (const [lim, key] of checks) lim.record(key, at);
+    return at;
   };
 
   const requireUser = (req, res) => {
@@ -190,15 +197,14 @@ export function createAuthRoute({
       const email = normalizeEmail(body.email);
       const eKey = `e:${email}`; const ipKey = ipOf(req);
       if (limited(res, [limiters.loginEmail, eKey], [limiters.loginIp, ipKey])) return;
+      const at = reserve([limiters.loginEmail, eKey], [limiters.loginIp, ipKey]);
       const user = email && typeof body.password === 'string' ? accounts.getUserByEmail(email) : null;
       const usable = user && user.deleted_at == null && user.password_hash;
       // 不在・未設定でもダミーのハッシュで照合して時間をそろえる
       const ok = await verifyPassword(typeof body.password === 'string' ? body.password : '', usable ? user.password_hash : await getDummy());
-      if (!usable || !ok) {
-        limiters.loginEmail.record(eKey, now()); limiters.loginIp.record(ipKey, now());
-        return err(res, 401, 'invalid_credentials', 'メールアドレスまたはパスワードが違います');
-      }
+      if (!usable || !ok) return err(res, 401, 'invalid_credentials', 'メールアドレスまたはパスワードが違います');
       limiters.loginEmail.clear(eKey);
+      limiters.loginIp.unrecord(ipKey, at); // IP の分はこの1件だけ戻す(ほかの失敗は残す)
       if (needsRehash(user.password_hash, hashParams)) {
         accounts.updateUser(user.id, { passwordHash: await hashPassword(body.password, hashParams) });
       }
@@ -296,6 +302,23 @@ export function createAuthRoute({
       const patch = { ...v.value };
       const emailChanged = patch.email !== undefined && patch.email !== id.user.email;
       if (!emailChanged) delete patch.email;
+      // メールの変更はアカウントを移せる操作なので、ログイン中でも今のパスワードを求める。
+      // ここを通らない限り、emailChange の回数は使わず、そのアドレスが登録済みかも分からない。
+      if (emailChanged) {
+        if (typeof body.password !== 'string' || !body.password) {
+          return err(res, 422, 'invalid_password', 'メールアドレスの変更には、今のパスワードが必要です');
+        }
+        if (limited(res, [limiters.emailPassword, id.user.id])) return;
+        const at = reserve([limiters.emailPassword, id.user.id]);
+        const ok = await verifyPassword(body.password, id.user.password_hash || await getDummy());
+        if (!ok || !id.user.password_hash) return err(res, 422, 'invalid_password', 'パスワードが違います');
+        limiters.emailPassword.unrecord(id.user.id, at);
+        // 照合を待つ間に、退会・ログアウト(→ 401)や、メール・パスワードの変更がありうるので読み直す。
+        const again = requireUser(req, res); if (!again) return;
+        if (again.user.email !== id.user.email || again.user.password_hash !== id.user.password_hash) {
+          return err(res, 409, 'conflict', 'アカウントの情報が変わりました。もう一度やり直してください');
+        }
+      }
       if (emailChanged && limited(res, [limiters.emailChange, id.user.id])) return;
       // 409 で終わる試行も数える(登録済みアドレスかどうかを無制限に調べられないように)。getUserByEmail より前に record する。
       if (emailChanged) limiters.emailChange.record(id.user.id, now());
@@ -326,12 +349,11 @@ export function createAuthRoute({
     async deleteMe(req, res, body) {
       const id = requireUser(req, res); if (!id) return;
       if (limited(res, [limiters.deletePassword, id.user.id])) return;
+      const at = reserve([limiters.deletePassword, id.user.id]);
       const stored = id.user.password_hash || await getDummy();
       const ok = await verifyPassword(typeof body.password === 'string' ? body.password : '', stored);
-      if (!ok || !id.user.password_hash) {
-        limiters.deletePassword.record(id.user.id, now());
-        return err(res, 422, 'invalid_password', 'パスワードが違います');
-      }
+      if (!ok || !id.user.password_hash) return err(res, 422, 'invalid_password', 'パスワードが違います');
+      limiters.deletePassword.unrecord(id.user.id, at);
       const uid = id.user.id;
       // H25: 唯一の管理者の組織は後任へ引き継ぐ(指定があれば検証して使い、無ければ linked_at 最古→user_id 昇順)。
       const adminOrgIds = accounts.listOrgIdsAdministeredBy(uid);

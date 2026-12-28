@@ -214,6 +214,11 @@ export async function apiAuthStatus() { return (await getJson('/api/auth')).unlo
 export async function apiUnlock(password) {
   const res = await send('/api/unlock', 'POST', { password });
   if (res.status === 401) return false;
+  // 回数制限は「パスワード違い」と分けて画面に出すので、サーバの文面と状態を付けて投げる。
+  if (res.status === 429) {
+    const d = await res.json().catch(() => ({}));
+    throw Object.assign(new Error(d.error || '試行回数が多すぎます。しばらくしてからやり直してください'), { status: 429 });
+  }
   if (!res.ok) throw new Error(`ログインに失敗 (${res.status})`);
   return (await res.json()).unlocked === true;
 }
@@ -241,7 +246,7 @@ export async function apiSession() {
 }
 export async function apiLogin(user, password) {
   const res = await send('/api/login', 'POST', { user, password });
-  if (res.status === 401) {
+  if (res.status === 401 || res.status === 429) {
     const d = await res.json().catch(() => ({}));
     return { ok: false, error: d.error || 'ログインに失敗しました' };
   }
