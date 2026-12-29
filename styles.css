@@ -339,6 +339,13 @@ body.view-top #color-menu { display: none !important; }
 /* 次の手順への矢印(画像の高さの中ほど、列の間) */
 .hs-app-flow .hs-app-step:not(:last-child)::after { content: ""; position: absolute; top: 200px; right: -22px; width: 10px; height: 10px;
   border: solid var(--gd-text2); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+/* 4 列の右端では、次の手順が下の段になるので矢印を出さない */
+@media (min-width: 861px) { .hs-app-flow .hs-app-step:nth-child(4n)::after { display: none; } }
+/* 流れの下の補足 */
+.hs-app-tips { margin: 32px 0 0; padding-top: 16px; border-top: 1px solid var(--gd-border); display: grid; gap: 12px 40px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.hs-app-tips dt { font-size: 14px; font-weight: 600; }
+.hs-app-tips dd { margin: 2px 0 0; font-size: 13px; line-height: 1.6; color: var(--gd-text2); }
 .hs-beta { margin-left: 4px; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 500; color: var(--gd-text2); background: var(--gd-border); }
 .hs-store { display: inline-block; margin-top: 12px; text-decoration: none; }
 @media (max-width: 860px) {

@@ -3,11 +3,12 @@
 // 画面の画像は src/guide/ に置く。撮り直すときは、氏名・メール・使える招待リンクが写らないようにする。
 
 // App Store のページ。null の間は、ボタンを出さず文章だけにする。
-export const APP_STORE_URL = null;
+export const APP_STORE_URL = 'https://apps.apple.com/jp/app/sailviz-field/id6849388307';
 
 const shot = (name, alt) => ({ src: `/src/guide/${name}.jpg`, alt });
 
 // flow: true は、上から順に進む流れ(番号と矢印を付ける)。false は順番のない項目。
+// tips: 流れの下に出す補足({ title, text })。
 // steps: title(すること)、text・note(補足)、shot(画面の画像。alt は画面の説明)、store(App Store のボタンを出す)。
 export const APP_GUIDE = [
   { title: 'アプリを入れて登録する', flow: true, steps: [
@@ -41,9 +42,36 @@ export const APP_GUIDE = [
   { title: 'レースに出る', beta: true, flow: true, steps: [
     { title: '「このレースに参加」を押す', text: '「レース」で出るレースを選び、艇番号と表示名を入れます。',
       shot: shot('race-join', 'レースに参加する画面') },
-    { title: '出艇前に「レースを開始」を押す', shot: shot('race-start', 'レースの画面にある「レースを開始」') },
+    { title: '出艇前に「レースを開始」を押す', text: '1日に何本あっても、押すのは1回だけです。',
+      note: '運営が進めているレースでは、旗とスタートまでの時間も出ます。',
+      shot: shot('race-start', '旗とスタートまでの時間、「レースを開始」が出ているレースの画面') },
     { title: '着艇したら「終了」を押す', shot: shot('race-recording', 'レースの記録中に画面の下へ出る「終了」') },
-    { title: '順位と軌跡を見る', text: 'プロテストや反省に使えます。', shot: shot('race', 'レースの結果と軌跡') },
+    { title: '総合順位と、レースごとの順位・軌跡を見る', text: '運営が集計すると出ます。プロテストや反省に使えます。',
+      shot: shot('race', '総合順位の表と、レースごとのタブ') },
+  ] },
+  { title: 'レースを運営する', beta: true, flow: true, steps: [
+    { title: 'レースを作り、運営の人を登録する', text: '登録は、レースの画面の地図の右上から。名前・ID・メールアドレスで探します。',
+      note: '登録できるのは、レースを作った人だけです。',
+      shot: shot('ops-committee', '運営の人を登録する画面') },
+    { title: '「運営に切り替える」を押す', shot: shot('ops-switch', 'レースの画面にある「運営に切り替える」') },
+    { title: '出艇前に「D旗を揚げる」を押す', shot: shot('ops-d', '運営の画面にある「D旗を揚げる」') },
+    { title: '「オレンジ旗を揚げる」を押す',
+      text: 'スタートの6分前です。クラス旗、準備旗、スタートは自動で進み、旗が変わるたびに通知が来ます。',
+      shot: shot('ops-orange', '運営の画面にある「オレンジ旗を揚げる」') },
+    { title: '「1着ゴール」と「1レース目を終了」を押す', text: '先頭の艇がゴールしたら「1着ゴール」、全艇が終わったら「終了」です。次のレースは4から。',
+      shot: shot('ops-finish', 'レース中の運営の画面にある「1着ゴール」') },
+    { title: '全部終わったら「今日は終わり」を押す', shot: shot('ops-day-end', '運営の画面にある「今日は終わり」') },
+    { title: 'スタートとゴールを確かめ、「集計開始」を押す',
+      text: '「スタートとゴールを確かめる」から開きます。線は航跡から自動で置かれ、指で動かせます。',
+      shot: shot('ops-cut', 'スタートラインとゴールラインを確かめる画面') },
+    { title: '総合順位を確かめる', text: 'カットレースの有無を選べます。',
+      shot: shot('ops-results', '総合順位の表とカットレースの切り替え') },
+  ], tips: [
+    { title: '延期', text: 'スタートの前に押します。旗を降ろすと、クラス旗からもう一度始まります。' },
+    { title: 'リコール・ゼネリコ', text: 'スタートの直後に、フライングした艇を記録するか、全艇のスタートをやり直します。' },
+    { title: '中止', text: 'スタートのあと、そのレースをやめるときに押します。' },
+    { title: '押し間違い', text: '8秒以内なら「取り消す」で戻せます。' },
+    { title: '運営が2人以上のとき', text: 'アプリを開いたままにします。閉じていると、ほかの人の延期やリコールが通知に反映されません。' },
   ] },
   { title: 'そのほか', flow: false, steps: [
     { title: '部員を招待する', text: '「設定」の「招待リンクをコピー」を押し、LINE などで送ります。部員なら誰でも送れます。',

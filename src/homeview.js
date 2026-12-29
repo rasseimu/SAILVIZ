@@ -144,7 +144,8 @@ export function appGuideHtml(groups = APP_GUIDE, storeUrl = APP_STORE_URL) {
   return groups.map((g) => {
     const tag = g.flow ? 'ol' : 'ul';
     return `<section class="hs-app-group"><h3>${escapeHtml(g.title)}${g.beta ? ' <span class="hs-beta">beta</span>' : ''}</h3>`
-      + `<${tag} class="hs-app-steps${g.flow ? ' hs-app-flow' : ''}">${g.steps.map((st) => appStepHtml(st, storeUrl)).join('')}</${tag}></section>`;
+      + `<${tag} class="hs-app-steps${g.flow ? ' hs-app-flow' : ''}">${g.steps.map((st) => appStepHtml(st, storeUrl)).join('')}</${tag}>`
+      + (g.tips ? `<dl class="hs-app-tips">${g.tips.map((t) => `<div><dt>${escapeHtml(t.title)}</dt><dd>${escapeHtml(t.text)}</dd></div>`).join('')}</dl>` : '') + '</section>';
   }).join('');
 }
 
