@@ -65,6 +65,15 @@ export function canRemoveComment(c, viewer, added = false) {
   return viewer == null || added || (viewer !== '-' && (c.byUserId === viewer || c.authorUserId === viewer));
 }
 
+// コメントの本文と種類(kinds)を直す。空にした種類も送る(サーバは kinds が無ければ変えない)。
+export function updateComment(obj, reflId, field, idx, { text, kinds }) {
+  const list = obj[reflId]?.comments?.[field];
+  const t = String(text).trim();
+  if (!list?.[idx] || t === '') return obj;
+  const next = list.map((c, i) => (i === idx ? { ...c, text: t, kinds } : c));
+  return { ...obj, [reflId]: { ...obj[reflId], comments: { ...obj[reflId].comments, [field]: next } } };
+}
+
 export function removeComment(obj, reflId, field, idx) {
   const prev = obj[reflId];
   if (!prev?.comments?.[field]) return obj;
@@ -89,6 +98,14 @@ export function setTextOverride(obj, reflId, field, text) {
   if (Object.keys(text0).length) entry.text = text0;
   else delete entry.text;
   return { ...obj, [reflId]: entry };
+}
+
+// 以前の課題・発見に付けた種類(クローズなど)。field ∈ {issue,discovery}。空なら消す。
+export function setKinds(obj, reflId, field, kinds) {
+  const { kinds: prev, ...entry } = { issueStage: 0, goalDone: false, ...obj[reflId] };
+  const { [field]: _old, ...rest } = prev || {};
+  const next = kinds.length ? { ...rest, [field]: kinds } : rest;
+  return { ...obj, [reflId]: Object.keys(next).length ? { ...entry, kinds: next } : entry };
 }
 
 // カードの削除フラグ(ゴミ箱)。field ∈ {goal,issue,discovery}。真実源は書き換えず、
@@ -140,7 +157,7 @@ export function summarize(reflections, progress) {
       if (del.goal) trash.push({ name, field: 'goal', reflId: r.id, text: ov.goal ?? notes.goal, dateMs });
       else bucket.goals.push({ reflId: r.id, text: ov.goal ?? notes.goal, dateMs, done: !!st.goalDone, comments: cm.goal || [] });
     }
-    if (notes.issue && !del.issue) bucket.issues.push({ reflId: r.id, text: ov.issue ?? notes.issue, dateMs, stage: st.issueStage ?? 0, speed: r.wind?.speed ?? null, comments: cm.issue || [] });
+    if (notes.issue && !del.issue) bucket.issues.push({ reflId: r.id, text: ov.issue ?? notes.issue, dateMs, stage: st.issueStage ?? 0, speed: r.wind?.speed ?? null, kinds: st.kinds?.issue || [], comments: cm.issue || [] });
     else if (notes.issue && del.issue) trash.push({ name, field: 'issue', reflId: r.id, text: ov.issue ?? notes.issue, dateMs });
     if (notes.discovery) {
       const speed = r.wind?.speed ?? null;
@@ -148,7 +165,7 @@ export function summarize(reflections, progress) {
       if (del.discovery) trash.push({ name, field: 'discovery', reflId: r.id, text: dtext, dateMs, speed });
       else {
         const bk = classifyWindBand(dtext, speed);
-        (bucket.discoveriesByBin[bk] ||= []).push({ reflId: r.id, text: dtext, dateMs, speed, comments: cm.discovery || [] });
+        (bucket.discoveriesByBin[bk] ||= []).push({ reflId: r.id, text: dtext, dateMs, speed, kinds: st.kinds?.discovery || [], comments: cm.discovery || [] });
       }
     }
     // 課題追加を累計(ステージ無関係)。課題を持つ反省のみ対象。削除済みは数えない。

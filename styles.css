@@ -954,7 +954,7 @@ body.no-org #progress-bar, body.no-org #progress-nav, body.no-org #progress-cont
 .progress-status { font-size: 13px; color: var(--gd-danger); }
 #progress-nav, #progress-kinds { display: flex; gap: 8px; overflow-x: auto; padding: 8px 20px 12px; flex: none; }
 #progress-nav { border-bottom: 1px solid var(--gd-border); }
-#progress-kinds { padding: 12px 20px; }
+#progress-kinds { padding: 12px 20px; flex-wrap: wrap; }
 #progress-kinds[hidden] { display: none; }
 .pg-chip { flex: none; border: 0; background: #e9eef4; color: var(--gd-text); border-radius: 18px; padding: 6px 14px;
   font-size: 14px; min-height: 36px; }
@@ -1049,6 +1049,7 @@ h3.pg-text { font-size: 17px; line-height: 1.5; font-weight: 600; margin: 0; }
   #progress-goals { display: flex; gap: 8px; overflow-x: auto; padding: 2px 20px; }
   .pg-goal { flex: 0 0 220px; margin: 0; border: 1px solid var(--gd-border); }
   #progress-main { flex: 1; }
+  #progress-kinds { flex-wrap: nowrap; }
   .pg-input, .pg-form select { font-size: 16px; } /* iPhone の自動拡大を防ぐ */
 }
 

@@ -3,7 +3,7 @@
 //   GET /api/orgs/:orgId/progress-board → { me: userId,
 //     goals: [{ id, userId, date, text, shared, comments: [返信] }],                     date の新しい順
 //     items: [{ id, userIds, kind: note|comment, date, text, attributes, author: { userId, name }, createdAt, canDelete, shared, comments: [返信] }] }
-//   返信: { id, author: { userId, name }, text, createdAt, canDelete }(古い順)
+//   返信: { id, author: { userId, name }, text, attributes, createdAt, canEdit, canDelete }(古い順)
 // goals・note は、部員に見せたもの(org_id がこの組織)と、自分だけに書いた自分の分(shared: false)。
 // items の comment は、組織の練習日・記録・動画に付いたコメントのうち主体が読めるもの。userIds は、宛先の人(無ければ書いた人)で、今も部員の人。
 // items は date の新しい順、同じ日は書いた時刻の新しい順。書く・消すのは /api/comments(targetType: note・goal・comment)。
@@ -48,9 +48,9 @@ export function createProgressBoardRoute({ comments, calendar, access, accounts 
       if (blocked.has(c.authorUserId)) continue;
       if (c.targetType !== 'goal' && c.targetType !== 'comment') { roots.push(c); continue; }
       const key = `${c.targetType}:${c.targetId}`;
-      const { id, author, text, createdAt, canDelete } = toJson(c);
+      const { id, author, text, attributes, createdAt, canEdit, canDelete } = toJson(c);
       if (!replies.has(key)) replies.set(key, []);
-      replies.get(key).push({ id, author: { userId: author.userId, name: author.name }, text, createdAt, canDelete });
+      replies.get(key).push({ id, author: { userId: author.userId, name: author.name }, text, attributes, createdAt, canEdit, canDelete });
     }
 
     const goals = calendar.listGoalsForBoard({ orgId, userId: me })

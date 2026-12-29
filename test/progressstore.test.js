@@ -4,7 +4,7 @@ import {
   STORAGE_KEY, loadProgress, saveProgress,
   setIssueStage, setGoalDone, setTextOverride, summarize,
   addComment, hasAiComment, setCardDeleted,
-  commentName,
+  commentName, updateComment, setKinds,
 } from '../src/progressstore.js';
 import { WIND_BANDS } from '../src/windband.js';
 
@@ -222,4 +222,21 @@ test('commentName: 覚えた名前が名簿にあればそれ、無ければ空(
 test('addComment: 名前(author)を付けて保存する', () => {
   const out = addComment({}, 'r1', 'goal', ' よい ', 5, { author: '乗員1' });
   assert.deepEqual(out.r1.comments.goal, [{ text: 'よい', ts: 5, author: '乗員1' }]);
+});
+
+test('updateComment: 本文と種類だけを直し、書いた人と時刻は残す。空の本文では変えない', () => {
+  const p = { r1: { issueStage: 1, comments: { issue: [{ text: 'a', ts: 1 }, { text: 'b', ts: 2, author: 'x', byUserId: 'u1' }] } } };
+  const next = updateComment(p, 'r1', 'issue', 1, { text: ' c ', kinds: ['start'] });
+  assert.deepEqual(next.r1.comments.issue, [{ text: 'a', ts: 1 }, { text: 'c', ts: 2, author: 'x', byUserId: 'u1', kinds: ['start'] }]);
+  assert.equal(p.r1.comments.issue[1].text, 'b');
+  assert.equal(updateComment(p, 'r1', 'issue', 1, { text: ' ', kinds: [] }), p);
+  assert.equal(updateComment(p, 'r1', 'issue', 9, { text: 'x', kinds: [] }), p);
+});
+
+test('setKinds: 項目ごとに種類を持ち、空なら消す', () => {
+  let p = setKinds({}, 'r1', 'issue', ['start']);
+  p = setKinds(p, 'r1', 'discovery', ['rig']);
+  assert.deepEqual(p.r1, { issueStage: 0, goalDone: false, kinds: { issue: ['start'], discovery: ['rig'] } });
+  p = setKinds(setKinds(p, 'r1', 'issue', []), 'r1', 'discovery', []);
+  assert.deepEqual(p.r1, { issueStage: 0, goalDone: false });
 });

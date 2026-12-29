@@ -6,7 +6,7 @@
 //   DELETE /api/comments/:id         → 204(本人か、コメントの組織の管理者)
 //   GET    /api/comments/mention-candidates?targetType=day|session|video&targetId=  → { candidates: [{ userId, name }] }
 // 1 件: { id, targetType, targetId, positionMs, tag, text, createdAt, updatedAt, author: { userId, name, accountKind }, canEdit, canDelete,
-//         atMs, attributes: [rig|upwind|reach|downwind|tactics], raceId, mentions: [{ userId, name }] }
+//         atMs, attributes: [rig|start|upwind|reach|downwind|tactics], raceId, mentions: [{ userId, name }] }
 // positionMs は動画のコメントだけ必須(ほかに付けたら 422)。text は 1〜1000 字。
 // atMs は day・session だけ(動画はサーバが 撮影開始 + ずれ補正 + positionMs で求める)。作成時に 1 回だけ、その時刻の走り(upwind・reach・downwind)を
 // attributes に足し、開催中のレースを raceId に入れる(commentMomentService.js)。以降は計算し直さない。判定に失敗してもコメントは保存する。
@@ -14,7 +14,7 @@
 // note は本人だけが読める(組織の管理者も不可)。targetId は省く(付けるなら自分の ID)。mentions・positionMs・tag・atMs は付けられない。
 // practiceDate(どの日の練習の反省か。YYYY-MM-DD)は note だけ。応答には入れず、反省の一覧(routes/reflectionFeed.js の group=day)が使う。
 // note に orgId を付けると、その組織の部員に見せる(023。付けなければ本人だけ)。応答には入れない。
-// goal(targetId は「書いた人の ID:日付」)は部員に見せた目標へのコメント、comment(targetId はコメントの ID)は返信。どちらも text だけ(023)。
+// goal(targetId は「書いた人の ID:日付」)は部員に見せた目標へのコメント、comment(targetId はコメントの ID)は返信。どちらも text と attributes だけ(023)。
 //   一覧は routes/progressBoard.js だけが返す(アプリの反省の一覧・練習日の一覧には出ない)。
 // 候補(メンションできる人)は、対象の組織の部員のうち対象を読める人(自分を含み、ブロックした人を除く)。組織の無い対象と、組織の外の人には空(部員の一覧を外へ出さない)。
 // 対象を読めるか(練習日・記録・動画・note)は practiceAccess.js(domain/comments.js の readableInDay・canReadNote)。読めない対象は無い対象と同じ 404。
