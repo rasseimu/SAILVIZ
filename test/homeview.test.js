@@ -113,6 +113,8 @@ test('appGuideHtml: まとまりごとに見出し・手順・画像を出し、
   const items = APP_GUIDE.flatMap((g) => g.steps);
   assert.equal((html.match(/class="hs-app-step"/g) || []).length, items.length);
   assert.equal((html.match(/<ol /g) || []).length, APP_GUIDE.filter((g) => g.flow).length, '順番のある流れは番号付き');
+  assert.equal((html.match(/<dt>/g) || []).length, APP_GUIDE.flatMap((g) => g.tips || []).length);
+  assert.match(html, /レースを運営する <span class="hs-beta">beta<\/span>/);
   assert.match(html, /レースに出る <span class="hs-beta">beta<\/span>/);
   assert.match(html, /招待リンクをコピー/);
   assert.match(html, /所属チームの招待コード/);
