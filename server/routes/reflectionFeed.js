@@ -1,6 +1,6 @@
 // server/routes/reflectionFeed.js
 // アプリ向け API のうち反省の一覧(018)。自分に来ているコメントと、自分で書いた反省を時系列に返す。
-//   GET /api/me/reflection-feed?attribute=rig|upwind|reach|downwind|tactics&cursor=&limit=  → { items, nextCursor }
+//   GET /api/me/reflection-feed?attribute=rig|start|upwind|reach|downwind|tactics&cursor=&limit=  → { items, nextCursor }
 // 含めるもの: 自分がメンションされたコメント、メンションの無い自分のコメント、自分の note。
 // 並びは書いた時刻の新しい順(同じ時刻は id の降順)。limit は既定 30・上限 100。cursor は前の応答の nextCursor(createdAt と id の組)。続きが無ければ null。
 // group=day(022)を付けると、書いた順でなく練習日の新しい順(同じ日は書いた時刻の新しい順)に並べ、1 件に practiceDate(YYYY-MM-DD)を足す。

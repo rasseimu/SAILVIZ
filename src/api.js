@@ -261,7 +261,7 @@ async function sendOk(path, method, body, label) {
 export const apiAddNote = ({ text, attributes, practiceDate }) => sendOk('/api/comments', 'POST',
   { targetType: 'note', text, attributes, practiceDate, orgId: locked ? lockedOrgId : getActiveOrgId() }, '保存');
 // 目標(goal)・反省やコメント(comment)への返信。
-export const apiAddReply = (targetType, targetId, text) => sendOk('/api/comments', 'POST', { targetType, targetId, text }, '送信');
+export const apiAddReply = (targetType, targetId, { text, attributes }) => sendOk('/api/comments', 'POST', { targetType, targetId, text, attributes }, '送信');
 export const apiEditComment = (id, patch) => sendOk(`/api/comments/${encodeURIComponent(id)}`, 'PATCH', patch, '保存');
 export const apiDeleteComment = (id) => sendOk(`/api/comments/${encodeURIComponent(id)}`, 'DELETE', undefined, '削除');
 

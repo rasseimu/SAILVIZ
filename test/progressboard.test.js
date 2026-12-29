@@ -59,6 +59,24 @@ test('種類で絞ると、当てはまる反省がある日だけ。部員で�
   assert.equal(filterDays(days).length, 3);
 });
 
+test('種類で絞ると、コメントに付けた種類も当てはまる。目標は当てはまるコメントだけ残る', () => {
+  const tagged = (id, attributes) => ({ ...reply(id, id), attributes });
+  const days = build({
+    goals: [goal('u1', '2026-12-27', 'g', [tagged('g1', ['start']), tagged('g2', [])]), goal('u1', '2026-12-20', 'h', [tagged('g3', [])])],
+    items: [item('a', ['u1'], '2026-12-26', [], { comments: [tagged('c1', ['start']), tagged('c2', ['foiling'])] }), item('b', ['u1'], '2026-12-27', ['rig'])],
+  });
+  assert.deepEqual(filterDays(days, { kind: 'start' }).map((d) => [d.date, d.goals.map((g) => g.comments.map((c) => c.id)), d.items.map((i) => i.comments.map((c) => [c.id, c.kinds]))]),
+    [['2026-12-27', [['g1']], []], ['2026-12-26', [], [[['c1', ['start']], ['c2', []]]]]]);
+});
+
+test('以前の課題・発見とそのコメントに付けた種類も出て、絞れる', () => {
+  const old = summarize([{ id: 'r1', people: ['旧 一'], practice: { startMs: at('2026-12-27') }, notes: { issue: 'i', discovery: 'd' } }],
+    { r1: { kinds: { issue: ['upwind', 'start'] }, comments: { discovery: [{ text: 'x', ts: 1, kinds: ['tactics'] }] } } });
+  const days = build({}, old);
+  assert.deepEqual(days[0].items.map((i) => [i.tag, i.kinds]), [['課題', ['start', 'upwind']], ['発見', []]]);
+  assert.deepEqual(filterDays(days, { kind: 'tactics' })[0].items.map((i) => i.tag), ['発見']);
+});
+
 test('反省を書く日: 見ている日 → 直近 14 日の最後の練習日 → 今日。先の日は選べない', () => {
   const calendar = [{ date: '2026-12-27' }, { date: '2027-01-03' }, { date: '2026-12-20' }];
   const today = '2026-12-29';

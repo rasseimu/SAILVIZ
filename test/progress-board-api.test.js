@@ -61,7 +61,8 @@ test('目標と反省にコメントできる。本人だけの分と、返信�
   assert.equal((await post(b, { targetType: 'goal', targetId: `${a.user.id}:2027-01-02`, text: 'x' })).status, 404);
   assert.equal((await post(b, { targetType: 'comment', targetId: priv.id, text: 'x' })).status, 404);
   assert.equal((await post(a, { targetType: 'comment', targetId: c1.id, text: 'x' })).status, 404);
-  assert.equal((await post(b, { targetType: 'comment', targetId: n.id, text: 'x', attributes: ['rig'] })).status, 422);
+  assert.equal((await post(b, { targetType: 'comment', targetId: n.id, text: 'x', attributes: ['foiling'] })).status, 422);
+  assert.equal((await post(b, { targetType: 'comment', targetId: n.id, text: 'x', tag: 'good' })).status, 422);
   assert.equal((await post(b, { targetType: 'comment', targetId: n.id, text: 'x', mentions: [a.user.id] })).status, 422);
   const v = await board(a, org);
   assert.deepEqual(v.goals[0].comments.map((c) => [c.id, c.text, c.author.userId, c.canDelete]), [[g1.id, '目標へ', b.user.id, true]]); // a は管理者
@@ -73,6 +74,22 @@ test('目標と反省にコメントできる。本人だけの分と、返信�
   assert.equal((await h.call('PATCH', `/api/comments/${n.id}`, b.tok, { text: 'x' })).status, 404);
   assert.equal((await h.call('DELETE', `/api/comments/${n.id}`, b.tok)).status, 404);
   assert.equal((await h.call('DELETE', `/api/comments/${g1.id}`, b.tok)).status, 204);
+});
+
+test('目標・反省へのコメントに種類を付けられ、書いた本人だけが直せる', { skip }, async () => {
+  const [a, b, org] = setup();
+  await goal(a, '2027-01-09', '目標', org.id);
+  const n = await note(a, '反省', { orgId: org.id, attributes: ['start'] });
+  const g1 = await json(await post(b, { targetType: 'goal', targetId: `${a.user.id}:2027-01-09`, text: '目標へ', attributes: ['start'] }), 201);
+  const c1 = await json(await post(b, { targetType: 'comment', targetId: n.id, text: '反省へ', attributes: ['upwind', 'start'] }), 201);
+  const seen = async (u) => { const v = await board(u, org); return [v.goals[0].comments[0], v.items[0].comments[0]].map((c) => [c.text, c.attributes, c.canEdit]); };
+  assert.deepEqual((await board(a, org)).items[0].attributes, ['start']);
+  assert.deepEqual(await seen(b), [['目標へ', ['start'], true], ['反省へ', ['start', 'upwind'], true]]);
+  assert.deepEqual((await seen(a)).map((x) => x[2]), [false, false]);
+  await json(await h.call('PATCH', `/api/comments/${g1.id}`, b.tok, { text: '直した', attributes: [] }));
+  await json(await h.call('PATCH', `/api/comments/${c1.id}`, b.tok, { text: '反省へ', attributes: ['tactics'] }));
+  assert.equal((await h.call('PATCH', `/api/comments/${c1.id}`, a.tok, { attributes: ['rig'] })).status, 403);
+  assert.deepEqual(await seen(b), [['直した', [], true], ['反省へ', ['tactics'], true]]);
 });
 
 test('練習に付いたコメントは、宛先の人のところに出る。見せた反省は通報もできる', { skip }, async () => {

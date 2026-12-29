@@ -4,8 +4,8 @@
 // 練習に入っている以前の目標・課題・発見(loadEntries + sailviz.progress オーバーレイ)。
 import { memberList, memberLabel } from './members.js';
 import {
-  loadProgress, saveProgress, setGoalDone, setTextOverride,
-  addComment, removeComment, summarize, setCardDeleted, commentName, canRemoveComment, commentKey,
+  loadProgress, saveProgress, setGoalDone, setTextOverride, setKinds,
+  addComment, updateComment, removeComment, summarize, setCardDeleted, commentName, canRemoveComment, commentKey,
 } from './progressstore.js';
 import { KINDS, kindLabel, buildDays, filterDays, noteDates, dayLabel, jstYmd } from './progressboard.js';
 import { icon } from './icons.js';
@@ -55,7 +55,7 @@ export function createProgress({
   let kind = '';
   let current = null;     // 見ている日(day.key)
   let roadmapOpen = false;
-  let open = null;        // 開いている入力 { key, mode: 'comment' | 'edit', text, kinds }
+  let open = null;        // 開いている入力 { key, mode: 'comment' | 'edit' | 'recomment', text, kinds, c(直すコメント) }
   let form = null;        // 書きかけの反省 { date, text, kinds }
   let busy = false;
   let holdUntil = 0;      // 目標を押して動いている間は、スクロールで選択を変えない
@@ -119,11 +119,13 @@ export function createProgress({
   const visible = () => filterDays(days, { member: selected === 'all' ? null : selected, kind });
   const chip = (attr, value, label, on) =>
     `<button type="button" class="pg-chip" ${attr}="${esc(value)}" aria-pressed="${on}">${esc(label)}</button>`;
-  const iconBtn = (act, key, name, label, on) =>
-    `<button type="button" class="pg-ic" data-act="${act}" data-key="${esc(key)}" title="${label}" aria-label="${label}"${on === undefined ? '' : ` aria-expanded="${on}"`}>${icon(name)}</button>`;
-  const isOpen = (key, mode) => open?.key === key && open.mode === mode;
+  const iconBtn = (act, key, name, label, on, c) =>
+    `<button type="button" class="pg-ic" data-act="${act}" data-key="${esc(key)}"${c === undefined ? '' : ` data-c="${esc(c)}"`} title="${label}" aria-label="${label}"${on === undefined ? '' : ` aria-expanded="${on}"`}>${icon(name)}</button>`;
+  const isOpen = (key, mode, c) => open?.key === key && open.mode === mode && open.c === c;
   const kindChips = (attr, kinds) => `<div class="pg-kinds" role="group" aria-label="種類（いくつでも）">${
     KINDS.slice(1).map((k) => chip(attr, k.key, k.label, kinds.includes(k.key))).join('')}</div>`;
+
+  const kindTags = (kinds) => kinds.map((k) => `<span class="pg-tag">${esc(kindLabel(k))}</span>`).join('');
 
   // 項目の右のボタン。以前の分の本文はだれでも直せる(元の文は残る)。消せるのは書いた本人。
   function toolsHtml(e, isGoal) {
@@ -138,7 +140,7 @@ export function createProgress({
   function textHtml(e, tag) {
     if (!isOpen(e.key, 'edit')) return `<${tag} class="pg-text">${esc(e.text)}</${tag}>`;
     return `<div class="pg-form"><textarea class="pg-input" rows="1" aria-label="本文"${e.src === 'app' ? ` maxlength="${TEXT_MAX}"` : ''}>${esc(open.text)}</textarea>`
-      + `${e.src === 'app' ? kindChips('data-editkind', open.kinds) : ''}`
+      + `${e.kinds ? kindChips('data-editkind', open.kinds) : ''}`
       + '<button type="button" class="pg-go" data-act="submit">保存</button><button type="button" class="pg-link" data-act="cancel">やめる</button></div>';
   }
 
@@ -155,15 +157,23 @@ export function createProgress({
     const row = (c) => {
       const can = e.src === 'app' ? c.canDelete : canRemoveComment(c, viewer(), !known.has(commentKey(e.reflId, e.field, c)));
       const name = c.ai ? 'AI' : e.src === 'app' ? c.name : c.author ? memberLabel(c.author) : '';
-      return `<div class="pg-cm"><div class="pg-who">${name ? `<b>${esc(name)}</b>` : ''}<span>${fmtDateTime(c.ts)}</span>${
-        can ? `<span class="pg-tools"><button type="button" class="pg-ic" data-act="uncomment" data-key="${esc(e.key)}" data-c="${esc(e.src === 'app' ? c.id : c.idx)}" title="コメントを削除" aria-label="コメントを削除">${icon('trash-2')}</button></span>` : ''
-      }</div><p class="pg-text">${esc(c.text)}${c.ai ? refsHtml(c) : ''}</p></div>`;
+      // 直せるのは書いた本人だけ(以前の分は消せる人と同じ。共有ログインでは本人が分からないので出さない)。
+      const canEdit = e.src === 'app' ? c.canEdit : can && !c.ai && viewer() !== '-';
+      const id = String(e.src === 'app' ? c.id : c.idx);
+      const editing = isOpen(e.key, 'recomment', id);
+      return `<div class="pg-cm"><div class="pg-who">${name ? `<b>${esc(name)}</b>` : ''}${kindTags(c.kinds)}<span>${fmtDateTime(c.ts)}</span>${
+        can || canEdit ? `<span class="pg-tools">${canEdit ? iconBtn('recomment', e.key, 'edit-2', 'コメントを編集', editing, id) : ''}${
+          can ? iconBtn('uncomment', e.key, 'trash-2', 'コメントを削除', undefined, id) : ''}</span>` : ''
+      }</div>${editing ? commentInputHtml('保存') : `<p class="pg-text">${esc(c.text)}${c.ai ? refsHtml(c) : ''}</p>`}</div>`;
     };
     const ai = e.comments.filter((c) => c.ai);
     return e.comments.filter((c) => !c.ai).map(row).join('')
       + (ai.length ? `<details class="pg-ai"><summary>以前のAIコメント ${ai.length}件</summary>${ai.map(row).join('')}</details>` : '')
       + (isOpen(e.key, 'comment') ? commentFormHtml(e) : '');
   }
+
+  const commentInputHtml = (label, before = '') => `<div class="pg-form">${before}<textarea class="pg-input" rows="1" maxlength="${TEXT_MAX}" aria-label="コメント" placeholder="コメントを書く">${esc(open.text)}</textarea>`
+    + `${kindChips('data-editkind', open.kinds)}<button type="button" class="pg-go" data-act="submit">${label}</button><button type="button" class="pg-link" data-act="cancel">やめる</button></div>`;
 
   // 以前の分へのコメントは名簿の名前で残る。ログインしている人が分からないとき(共有ログイン)だけ名前を選ぶ。
   function commentFormHtml(e) {
@@ -172,8 +182,7 @@ export function createProgress({
     const select = e.src === 'old' && !me()
       ? `<select class="pg-name" aria-label="名前"><option value="">${roster.length ? '名前' : '名簿に名前がありません'}</option>${
         roster.map((m) => `<option value="${esc(m.fullName)}"${m.fullName === name ? ' selected' : ''}>${esc(m.displayName ?? m.fullName)}</option>`).join('')}</select>` : '';
-    return `<div class="pg-form">${select}<textarea class="pg-input" rows="1" maxlength="${TEXT_MAX}" aria-label="コメント" placeholder="コメントを書く">${esc(open.text)}</textarea>`
-      + '<button type="button" class="pg-go" data-act="submit">送る</button><button type="button" class="pg-link" data-act="cancel">やめる</button></div>';
+    return commentInputHtml('送る', select);
   }
 
   function goalHtml(g, day, withName) {
@@ -189,20 +198,20 @@ export function createProgress({
   function itemHtml(i) {
     entries.set(i.key, { entry: i, isGoal: false });
     return `<div class="pg-ref"><div class="pg-who"><b>${esc(i.author)}</b>${i.tag ? `<span class="pg-tag old">${i.tag}</span>` : ''}${
-      i.kinds.map((k) => `<span class="pg-tag">${esc(kindLabel(k))}</span>`).join('')}${
+      kindTags(i.kinds)}${
       Number.isFinite(i.speed) ? `<span>風速 ${i.speed.toFixed(1)}m/s</span>` : ''}${i.shared ? '' : '<span>自分だけに見えます</span>'}${toolsHtml(i, false)}</div>${
       textHtml(i, 'p')}${commentsHtml(i)}</div>`;
   }
 
-  // 種類で絞っている間は、目標へのコメントを出さない(反省だけを見比べるため)。
+  // 種類で絞っている間は、目標へのコメントのうち当てはまるものだけが残っている(filterDays)。1 つも無い目標は、文だけを出す。
   function dayHtml(day, withName) {
     const name = withName ? `${esc(day.member.label)}・` : '';
-    const head = kind || !day.goals.length
+    const head = !day.goals.some((g) => !kind || g.comments.length)
       ? `<div class="pg-band no"><div class="pg-who"><span>${name}${dayLabel(day.date, today())}</span></div>${
         day.goals.map((g) => `<h3 class="pg-text">${esc(g.text)}</h3>`).join('')}</div>`
       : day.goals.map((g) => goalHtml(g, day, withName)).join('');
     return `<article class="pg-day" data-day="${esc(day.key)}">${head}${
-      day.items.map(itemHtml).join('') || '<p class="pg-none">反省はまだありません</p>'}</article>`;
+      day.items.map(itemHtml).join('') || (kind ? '' : '<p class="pg-none">反省はまだありません</p>')}</article>`;
   }
 
   // 自分のタブだけ。点線の真ん中のボタンで開く。
@@ -348,15 +357,21 @@ export function createProgress({
     const close = () => { open = null; };
     if (mode === 'edit') {
       if (e.src === 'app') saveApp(() => boardApi.edit(e.id, { text, attributes: kinds }), close);
-      else saveOld(setTextOverride(progress, e.reflId, e.field, text), close);
+      else {
+        const next = text === e.text ? progress : setTextOverride(progress, e.reflId, e.field, text);
+        saveOld(e.kinds ? setKinds(next, e.reflId, e.field, kinds) : next, close);
+      }
+    } else if (mode === 'recomment') {
+      if (e.src === 'app') saveApp(() => boardApi.edit(open.c, { text, attributes: kinds }), close);
+      else saveOld(updateComment(progress, e.reflId, e.field, Number(open.c), { text, kinds }), close);
     } else if (e.src === 'app') {
-      saveApp(() => boardApi.reply(target.isGoal ? 'goal' : 'comment', e.id, text), close);
+      saveApp(() => boardApi.reply(target.isGoal ? 'goal' : 'comment', e.id, { text, attributes: kinds }), close);
     } else {
       const sel = $('progress-right').querySelector('.pg-name');
       const author = me()?.fullName ?? sel?.value ?? '';
       if (!author) { sel?.classList.add('missing'); sel?.focus(); return; }
       if (sel) try { globalThis.localStorage?.setItem(COMMENT_NAME_KEY, author); } catch { /* noop */ }
-      saveOld(addComment(progress, e.reflId, e.field, text, Date.now(), { author }), close);
+      saveOld(addComment(progress, e.reflId, e.field, text, Date.now(), { author, ...(kinds.length ? { kinds } : {}) }), close);
     }
   }
 
@@ -392,10 +407,18 @@ export function createProgress({
 
   const toggle = (list, k) => (list.includes(k) ? list.filter((x) => x !== k) : [...list, k]);
   const ACTIONS = {
-    comment: (b) => { open = isOpen(b.dataset.key, 'comment') ? null : { key: b.dataset.key, mode: 'comment', text: '' }; draw(); focusInput(); },
+    comment: (b) => { open = isOpen(b.dataset.key, 'comment') ? null : { key: b.dataset.key, mode: 'comment', text: '', kinds: [] }; draw(); focusInput(); },
     edit: (b) => {
       const { entry: e } = entries.get(b.dataset.key);
       open = isOpen(e.key, 'edit') ? null : { key: e.key, mode: 'edit', text: e.text, kinds: e.kinds ?? [] };
+      draw();
+      focusInput();
+    },
+    recomment: (b) => {
+      const { key, c: id } = b.dataset;
+      const { entry: e } = entries.get(key);
+      const c = e.comments.find((x) => String(e.src === 'app' ? x.id : x.idx) === id);
+      open = isOpen(key, 'recomment', id) ? null : { key, mode: 'recomment', c: id, text: c.text, kinds: c.kinds };
       draw();
       focusInput();
     },

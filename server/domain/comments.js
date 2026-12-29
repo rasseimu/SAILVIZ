@@ -19,7 +19,7 @@ import { validateCommentText, validPositionMs } from './videoComments.js';
 import { isYmd } from './goals.js';
 
 export const COMMENT_TARGET_TYPES = ['day', 'session', 'video', 'note', 'goal', 'comment'];
-export const COMMENT_ATTRIBUTES = ['rig', 'upwind', 'reach', 'downwind', 'tactics']; // 保存と応答はこの順
+export const COMMENT_ATTRIBUTES = ['rig', 'start', 'upwind', 'reach', 'downwind', 'tactics']; // 保存と応答はこの順
 export const MENTIONS_MAX = 20;
 export const COMMENT_TAGS = ['good', 'issue'];
 export const REPORT_TARGET_TYPES = ['race', 'video', 'comment'];
@@ -94,7 +94,7 @@ export function validateCommentCreate(body, { userId = null } = {}) {
     if (!mentions) return bad(MENTIONS_MESSAGE);
     if ((note || reply) && mentions.length) return bad(`${targetType} に mentions は付けられません`);
   }
-  if (reply && (tag || attributes.length)) return bad(`${targetType} に tag・attributes は付けられません`);
+  if (reply && tag) return bad(`${targetType} に tag は付けられません`);
   const day = {};
   if (!absent(body.orgId)) {
     if (!note) return bad('orgId は note だけに付けられます');
@@ -136,7 +136,7 @@ export function validateCommentPatch(body, { targetType = null } = {}) {
     if (note && ids.length) return bad('note に mentions は付けられません');
     value.mentions = ids;
   }
-  if (reply && (value.tag || value.attributes?.length || value.mentions?.length)) return bad(`${targetType} で直せるのは text だけです`);
+  if (reply && (value.tag || value.mentions?.length)) return bad(`${targetType} で直せるのは text・attributes だけです`);
   if (!Object.keys(value).length) return bad('更新する項目がありません');
   return { ok: true, value };
 }

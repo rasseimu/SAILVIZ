@@ -23,7 +23,7 @@ export function createStore(api) {
       load: () => api.apiProgressBoard(),
       calendarDays: () => api.apiListCalendarDays(),
       addNote: (note) => api.apiAddNote(note),
-      reply: (type, id, text) => api.apiAddReply(type, id, text),
+      reply: (type, id, comment) => api.apiAddReply(type, id, comment),
       edit: (id, patch) => api.apiEditComment(id, patch),
       remove: (id) => api.apiDeleteComment(id),
     },

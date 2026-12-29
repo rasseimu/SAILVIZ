@@ -3,8 +3,8 @@
 //   old   = progressstore.js の summarize(練習に入っている以前の目標・課題・発見)
 export const KINDS = [
   { key: '', label: 'すべて' },
-  { key: 'rig', label: '艤装' }, { key: 'upwind', label: 'クローズ' }, { key: 'reach', label: 'リーチング' },
-  { key: 'downwind', label: 'ランニング' }, { key: 'tactics', label: 'タクティクス' },
+  { key: 'rig', label: '艤装' }, { key: 'start', label: 'スタート' }, { key: 'upwind', label: 'クローズ' },
+  { key: 'reach', label: 'リーチング' }, { key: 'downwind', label: 'ランニング' }, { key: 'tactics', label: 'タクティクス' },
 ];
 export const kindLabel = (key) => KINDS.find((k) => k.key === key)?.label ?? key;
 
@@ -18,8 +18,10 @@ export function dayLabel(date, today) {
   return `${date.slice(0, 4) === today.slice(0, 4) ? '' : `${y}/`}${m}/${d}（${w}）`;
 }
 
-const oldComments = (list) => list.map((c, idx) => ({ ...c, idx }));
-const reply = (c) => ({ id: c.id, name: c.author.name, text: c.text, ts: c.createdAt, canDelete: c.canDelete });
+// 保存された種類のうち、知っているものを決まった順に。
+const known = (kinds) => KINDS.filter((k) => k.key && Array.isArray(kinds) && kinds.includes(k.key)).map((k) => k.key);
+const oldComments = (list) => list.map((c, idx) => ({ ...c, idx, kinds: known(c.kinds) }));
+const reply = (c) => ({ id: c.id, name: c.author.name, text: c.text, ts: c.createdAt, kinds: known(c.attributes), canEdit: c.canEdit, canDelete: c.canDelete });
 
 // → [{ key, date, member: { key, label }, goals: [項目], items: [項目] }]。日付の新しい順、同じ日は名簿の順。
 //   項目(アプリ): { key, src: 'app', id, text, shared, comments, … }
@@ -50,7 +52,7 @@ export function buildDays({ board, old, roster }) {
       const day = appDay(userId, userId === i.author.userId ? i.author.name : '', i.date);
       add(day.items, day, {
         src: 'app', id: i.id, text: i.text, shared: i.shared || i.kind === 'comment', author: i.author.name,
-        tag: i.kind === 'comment' ? 'コメント' : '', kinds: i.attributes, speed: null,
+        tag: i.kind === 'comment' ? 'コメント' : '', kinds: known(i.attributes), speed: null,
         canEdit: i.author.userId === board.me, canDelete: i.canDelete, comments: i.comments.map(reply),
       });
     }
@@ -63,7 +65,7 @@ export function buildDays({ board, old, roster }) {
         { src: 'old', reflId: e.reflId, field, text: e.text, shared: true, comments: oldComments(e.comments), ...extra });
     };
     for (const g of b.goals) put('goal', g, { done: g.done });
-    const item = (tag, e) => ({ author: label, tag, kinds: [], speed: e.speed ?? null, canEdit: true });
+    const item = (tag, e) => ({ author: label, tag, kinds: known(e.kinds), speed: e.speed ?? null, canEdit: true });
     for (const e of b.issues) put('issue', e, item('課題', e));
     for (const e of Object.values(b.discoveriesByBin).flat()) put('discovery', e, item('発見', e));
   }
@@ -71,11 +73,17 @@ export function buildDays({ board, old, roster }) {
   return [...days.values()].sort((a, b) => (a.date === b.date ? rank(a) - rank(b) : a.date < b.date ? 1 : -1));
 }
 
-// 部員と種類で絞る。種類を選んだときは、当てはまる反省のある日だけ。
+// 部員と種類で絞る。種類を選んだときは、当てはまるもののある日だけ。
+//   反省: 反省か、付いたコメントのどれかが当てはまれば、コメントごと出す。目標: 当てはまるコメントだけを残す。
 export function filterDays(days, { member = null, kind = '' } = {}) {
-  return days.filter((d) => !member || d.member.key === member)
-    .map((d) => (kind ? { ...d, items: d.items.filter((i) => i.kinds.includes(kind)) } : d))
-    .filter((d) => !kind || d.items.length);
+  const own = days.filter((d) => !member || d.member.key === member);
+  if (!kind) return own;
+  const has = (x) => x.kinds.includes(kind);
+  return own.map((d) => ({
+    ...d,
+    goals: d.goals.map((g) => ({ ...g, comments: g.comments.filter(has) })),
+    items: d.items.filter((i) => has(i) || i.comments.some(has)),
+  })).filter((d) => d.items.length || d.goals.some((g) => g.comments.length));
 }
 
 // 反省を書く日の候補(新しい順)と、はじめに選んでおく日。
