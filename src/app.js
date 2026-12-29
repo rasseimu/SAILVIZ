@@ -2513,6 +2513,7 @@ const dashboard = createDashboard({
 // 反省 id で重複排除するため、保存済みと現在練習が同一でも二重計上しない(progress.js 側)。
 // 集計に使うのは反省だけなので、軌跡(点列)を含む練習全体ではなく反省だけの一覧を読む(軽い)。
 const progress = createProgress({
+  board: store.progressBoard,
   viewer: () => store.progressViewer(),
   loadEntries: async () => {
     const entries = (await store.listReflections())
@@ -2525,7 +2526,7 @@ const progress = createProgress({
   // 進捗オーバーレイは API(store) に永続化。
   loadProgressData: async () => store.readProgress(),
   saveProgressData: async (obj) => { await store.writeProgress(obj); },
-  // 目標の変化枠の「ロードマップ」表示(読み取り専用)用。編集は roadmap 画面。
+  // 「ロードマップ」表示(読み取り専用)用。編集は roadmap 画面。
   loadRoadmapData: async () => store.readRoadmap(),
   // ロードマップ表示の下の「変更」リンクから編集画面へ遷移。
   onEditRoadmap: showRoadmap,

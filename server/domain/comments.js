@@ -13,12 +13,12 @@
 //   練習日          見える中身が 1 つでもあるか、組織の部員、または組織なしの器の持ち主。
 //   練習日のコメント  組織の練習日は組織の部員だけ、個人の練習日は持ち主だけ(readableInDay の dayComments)。
 //   動画            その動画の組織の部員(ログインアカウント)だけ。アップロード中・失敗は出さない。
-//   note(反省ページの反省。018) 書いた本人だけ(canReadNote)。
+//   note(反省ページの反省。018) 書いた本人だけ(canReadNote)。部員に見せる印(023)のある反省・目標と、それへの返信は domain/progressBoard.js。
 import { canRead, isMemberOfOrg } from './policy.js';
 import { validateCommentText, validPositionMs } from './videoComments.js';
 import { isYmd } from './goals.js';
 
-export const COMMENT_TARGET_TYPES = ['day', 'session', 'video', 'note'];
+export const COMMENT_TARGET_TYPES = ['day', 'session', 'video', 'note', 'goal', 'comment'];
 export const COMMENT_ATTRIBUTES = ['rig', 'upwind', 'reach', 'downwind', 'tactics']; // 保存と応答はこの順
 export const MENTIONS_MAX = 20;
 export const COMMENT_TAGS = ['good', 'issue'];
@@ -49,12 +49,14 @@ const absent = (v) => v === undefined || v === null;
 // POST /api/comments。positionMs は動画だけ必須(0〜24 時間の整数 ms)。動画以外に付けたら不可(null は付けなかったことにする)。
 // atMs(海上の時刻。0 以上の整数 ms)は day・session だけ。attributes・mentions は任意。
 // practiceDate(どの日の練習の反省か。022)は note だけ。無ければ書いた日の反省として扱う。
+// orgId(この組織の部員に見せる。023)は note だけ。無ければ本人だけ。戻り値では shareOrgId。
 // note(反省ページの反省)は、対象が書いた本人(userId)。targetId は省ける(付けるなら本人の ID だけ)。mentions・positionMs・tag は付けられない。
 export function validateCommentCreate(body, { userId = null } = {}) {
   if (!isObj(body)) return bad('本文は JSON オブジェクトにしてください');
   const { targetType } = body;
   if (!COMMENT_TARGET_TYPES.includes(targetType)) return bad(`targetType は ${COMMENT_TARGET_TYPES.join('・')} のどれかにしてください`);
   const note = targetType === 'note';
+  const reply = targetType === 'goal' || targetType === 'comment'; // 目標へのコメント・反省への返信(023)
   let targetId = body.targetId;
   if (note) {
     if (!absent(targetId) && targetId !== userId) return bad('note の targetId は省くか、自分の ID にしてください');
@@ -76,7 +78,7 @@ export function validateCommentCreate(body, { userId = null } = {}) {
   const t = validateCommentText(body.text);
   if (t) return bad(t);
   let atMs = null;
-  if (!absent(body.atMs)) {
+  if (!absent(body.atMs)) { // 目標・返信にも付けられない
     if (targetType !== 'day' && targetType !== 'session') return bad('atMs は練習日・記録のコメントだけに付けられます');
     if (!Number.isSafeInteger(body.atMs) || body.atMs < 0) return bad('atMs は 0 以上の整数 ms にしてください');
     atMs = body.atMs;
@@ -90,9 +92,15 @@ export function validateCommentCreate(body, { userId = null } = {}) {
   if (!absent(body.mentions)) {
     mentions = mentionIds(body.mentions);
     if (!mentions) return bad(MENTIONS_MESSAGE);
-    if (note && mentions.length) return bad('note に mentions は付けられません');
+    if ((note || reply) && mentions.length) return bad(`${targetType} に mentions は付けられません`);
   }
+  if (reply && (tag || attributes.length)) return bad(`${targetType} に tag・attributes は付けられません`);
   const day = {};
+  if (!absent(body.orgId)) {
+    if (!note) return bad('orgId は note だけに付けられます');
+    if (!validId(body.orgId)) return bad('orgId は組織の ID にしてください');
+    day.shareOrgId = body.orgId;
+  }
   if (!absent(body.practiceDate)) {
     if (!note) return bad('practiceDate は note だけに付けられます');
     if (!isYmd(body.practiceDate)) return bad('practiceDate は YYYY-MM-DD の日付にしてください');
@@ -106,6 +114,7 @@ export function validateCommentCreate(body, { userId = null } = {}) {
 export function validateCommentPatch(body, { targetType = null } = {}) {
   if (!isObj(body)) return bad('本文は JSON オブジェクトにしてください');
   const note = targetType === 'note';
+  const reply = targetType === 'goal' || targetType === 'comment';
   const value = {};
   if (body.text !== undefined) {
     const t = validateCommentText(body.text);
@@ -127,6 +136,7 @@ export function validateCommentPatch(body, { targetType = null } = {}) {
     if (note && ids.length) return bad('note に mentions は付けられません');
     value.mentions = ids;
   }
+  if (reply && (value.tag || value.attributes?.length || value.mentions?.length)) return bad(`${targetType} で直せるのは text だけです`);
   if (!Object.keys(value).length) return bad('更新する項目がありません');
   return { ok: true, value };
 }

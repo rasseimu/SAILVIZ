@@ -134,7 +134,7 @@ export function createCommentsRepo({ db }) {
     // 反省の一覧の候補を新しい順(createdAt → id の降順)で limit 件: userId がメンションされたものと、userId が書いた宛先の無いもの(note を含む)。
     // attribute は保存値で絞る。before = { createdAt, id } より後ろ(古い側)だけ。読めるかの判定は呼び出し側。
     listFeed({ userId, attribute = null, before = null, limit }) {
-      const where = [`(EXISTS (SELECT 1 FROM comment_mentions m WHERE m.comment_id = c.id AND m.user_id = ?)
+      const where = ["c.target_type NOT IN ('goal', 'comment')", `(EXISTS (SELECT 1 FROM comment_mentions m WHERE m.comment_id = c.id AND m.user_id = ?)
         OR (c.author_user_id = ? AND NOT EXISTS (SELECT 1 FROM comment_mentions m WHERE m.comment_id = c.id)))`];
       const args = [userId, userId];
       if (attribute != null) {
@@ -147,6 +147,13 @@ export function createCommentsRepo({ db }) {
       }
       return commentsOf(db.prepare(`SELECT c.* FROM comments c WHERE ${where.join(' AND ')} ORDER BY c.created_at DESC, c.id DESC LIMIT ?`)
         .all(...args, limit));
+    },
+
+    // 練習進捗(023)の材料: 組織のコメント全部(返信・目標へのコメントも)と、userId が自分だけに書いた note。createdAt → id の昇順。
+    listForBoard({ orgId, userId }) {
+      return commentsOf(db.prepare(`SELECT * FROM comments WHERE org_id = ?1
+        UNION ALL SELECT * FROM comments WHERE org_id IS NULL AND target_type = 'note' AND author_user_id = ?2
+        ORDER BY created_at, id`).all(orgId, userId));
     },
 
     // ---- 通報 ----

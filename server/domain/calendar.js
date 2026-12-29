@@ -77,10 +77,12 @@ export function calendarNext(cur, patch) {
   return { ok: true, value: next };
 }
 
-// 目標。空は「消す」。改行は残す。
+// 目標。空は「消す」。改行は残す。orgId はこの組織の部員に見せる印(023。無ければ本人だけ)。
 export function validatePracticeGoal(body) {
   if (!isObj(body) || typeof body.text !== 'string' || body.text.length > PRACTICE_GOAL_MAX * 20 || chars(body.text.trim()) > PRACTICE_GOAL_MAX) {
     return bad(`text は ${PRACTICE_GOAL_MAX} 字までの文字列にしてください`);
   }
-  return { ok: true, value: { text: body.text.trim() } };
+  const { orgId = null } = body;
+  if (orgId !== null && (typeof orgId !== 'string' || !orgId || orgId.length > 200)) return bad('orgId は組織の ID にしてください');
+  return { ok: true, value: { text: body.text.trim(), orgId } };
 }

@@ -18,7 +18,7 @@ import { createRaceReadable } from '../raceAccess.js';
 import { COMMENT_ATTRIBUTES } from '../domain/comments.js';
 import { blockedOf } from '../blocking.js';
 import { isYmd } from '../domain/goals.js';
-import { jstDate } from '../repos/practiceDayFor.js';
+import { memo, createDayFor } from '../commentDay.js';
 
 const PATH = '/api/me/reflection-feed';
 const LIMIT_DEFAULT = 30;
@@ -39,15 +39,6 @@ const parseDayCursor = (s) => {
 const newerFirst = (a, b) => (a < b ? 1 : a > b ? -1 : 0);
 // 日付の新しい順 → 書いた時刻の新しい順 → id の降順。
 const byDay = (a, b) => newerFirst(a.date, b.date) || b.createdAt - a.createdAt || newerFirst(a.id, b.id);
-
-// キーごとに 1 回だけ fn を呼ぶ(リクエストの中の使い捨て)。
-const memo = (fn) => {
-  const cache = new Map();
-  return (key, ...args) => {
-    if (!cache.has(key)) cache.set(key, fn(key, ...args));
-    return cache.get(key);
-  };
-};
 
 export function createReflectionFeedRoute({ comments, access, accounts, races = null }) {
   const jsonFor = accounts ? createCommentJson(accounts) : null;
@@ -82,24 +73,11 @@ export function createReflectionFeedRoute({ comments, access, accounts, races = 
       && !(c.targetType === 'video' && blocked.has(access.video(subject, c.targetId)?.uploaderUserId));
 
     // ---- 移る先 ----
-    const dayOf = memo((id) => access.day(subject, id)?.day ?? null);
-    const dayOfTarget = memo((key, c) => {
-      if (c.targetType === 'day') return dayOf(c.targetId);
-      if (c.targetType === 'session') return access.session(subject, c.targetId)?.day ?? null;
-      if (c.targetType === 'video') {
-        const v = access.video(subject, c.targetId);
-        const days = access.daysOfVideo(subject, v);
-        // 同じ日に練習日が複数あれば、撮影対象の記録がある日。
-        return (days.find((d) => d.sessions.some((s) => s.id === v.targetSessionId)) ?? days[0])?.day ?? null;
-      }
-      return null; // note
-    });
+    const { dayFor, practiceDateOf } = createDayFor(subject, access);
     const raceOf = memo((id) => {
       const race = races?.get(id) ?? null;
       return race && canReadRaceOf(me, race) && !blocked.has(race.createdByUserId) ? { id: race.id, name: race.name } : null;
     });
-    const dayFor = (c) => dayOfTarget(`${c.targetType}:${c.targetId}`, c);
-    const practiceDateOf = (c) => c.practiceDate ?? dayFor(c)?.date ?? jstDate(c.atMs ?? c.createdAt);
 
     // ---- 並べる ----
     let page; let nextCursor;

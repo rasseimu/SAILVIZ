@@ -284,29 +284,22 @@
     <p id="progress-no-org" class="progress-no-org">進捗管理は組織のメンバーだけが見られます。招待リンクを開いて組織に参加してください。</p>
     <header id="progress-bar">
       <strong id="progress-title">練習進捗管理</strong>
-      <label id="progress-hide-comments-label"><input type="checkbox" id="progress-hide-comments" />コメント非表示</label>
-      <button type="button" id="progress-ai-generate" class="writes-json"><svg class="ic" aria-hidden="true" focusable="false"><use href="/src/vendor/feather/sprite.svg#cpu"></use></svg> AIコメント生成</button>
-      <span id="progress-ai-status" class="progress-ai-status"></span>
-      <span id="progress-save-status" class="progress-ai-status" role="status"></span>
-      <button type="button" id="progress-kb-rebuild" class="writes-json"><svg class="ic" aria-hidden="true" focusable="false"><use href="/src/vendor/feather/sprite.svg#wind"></use></svg> 風速帯ノートを再構築</button>
-      <button type="button" id="progress-kb-view">ノートを表示</button>
-      <span id="progress-kb-status" class="progress-ai-status"></span>
+      <span id="progress-save-status" class="progress-status" role="status"></span>
     </header>
-    <nav id="progress-nav"></nav>
-    <div id="progress-content"></div>
+    <nav id="progress-nav" aria-label="部員"></nav>
+    <div id="progress-content">
+      <div id="progress-left">
+        <div class="pg-left-head"><h2>目標</h2><button type="button" id="progress-roadmap" class="pg-link" aria-pressed="false">ロードマップ</button></div>
+        <div id="progress-goals"></div>
+      </div>
+      <div id="progress-main">
+        <div id="progress-kinds" role="group" aria-label="反省の種類"></div>
+        <div id="progress-right" tabindex="0" role="region" aria-label="反省とコメント"></div>
+      </div>
+    </div>
     <div id="progress-trash"></div>
   </section>
 
-  <div id="kb-modal" class="kb-modal" hidden>
-    <div class="kb-modal-inner">
-      <div class="kb-modal-head">
-        <strong>風速帯 相関ノート</strong>
-        <a id="kb-modal-download" download="wind-knowledge.md" href="#">.md をダウンロード</a>
-        <button type="button" id="kb-modal-close">閉じる</button>
-      </div>
-      <pre id="kb-modal-body" class="kb-modal-body"></pre>
-    </div>
-  </div>
   <div id="ds-modal" class="ds-modal" hidden>
     <div id="ds-modal-inner" class="ds-modal-inner" role="dialog" aria-modal="true" aria-label="今日の練習サマリ"></div>
   </div>

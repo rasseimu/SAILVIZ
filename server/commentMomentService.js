@@ -74,7 +74,7 @@ export function createCommentMomentService({ sessions, videos = null, races = nu
 
   // 動画の時刻は 撮影開始 + ずれ補正 + 再生位置。ほかはアプリが送った atMs(無ければ判定しない)。
   function timeOf({ targetType, targetId, positionMs, atMs }) {
-    if (targetType === 'note') return null;
+    if (['note', 'goal', 'comment'].includes(targetType)) return null;
     if (targetType !== 'video') return atMs ?? null;
     const v = videos.get(targetId);
     const t = v ? Math.round(v.recordedAt + v.offsetMs + positionMs) : NaN;

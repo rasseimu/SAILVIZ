@@ -18,6 +18,7 @@ import { createSessionsRoute } from './routes/sessions.js';
 import { createMeRoute } from './routes/me.js';
 import { createGoalsRoute } from './routes/goals.js';
 import { createCalendarRoute } from './routes/calendar.js';
+import { createProgressBoardRoute } from './routes/progressBoard.js';
 import { createReflectionExtrasRoute } from './routes/reflectionExtras.js';
 import { createPracticeDaysRoute } from './routes/practiceDays.js';
 import { createVideosRoute, createVideoStreamer } from './routes/videos.js';
@@ -119,13 +120,15 @@ export function createApi({
     repo: accounts ? videoComments : null, accounts, now: authOptions.now,
   });
   // 練習日・記録・動画を主体が読めるかの窓口(練習日 API・コメント・通報が共有。規則は domain/comments.js の 1 か所)。
-  const practiceAccess = accounts && app && sessions ? createPracticeAccess({ app, sessions, videos }) : null;
+  const practiceAccess = accounts && app && sessions ? createPracticeAccess({ app, sessions, videos, comments, calendar, accounts }) : null;
   // コメントを作るときの、時刻・走り・レースの判定(018。コメントと共有リンクが共用する)。
   const commentMoment = practiceAccess
     ? createCommentMomentService({ sessions, videos, races: accounts ? races : null, access: practiceAccess }) : null;
   // コメント(016。練習日・記録・動画につく)。comments(commentsRepo)は STORAGE=db のときだけ。無ければ 503。
   const commentsRoute = createCommentsRoute({ comments: accounts ? comments : null, access: practiceAccess, accounts, moment: commentMoment, now: authOptions.now });
   // 反省の一覧(018。自分宛てのコメント)。保存値だけを返すので、解析(analyzeDay)も走りの判定(commentMoment)も渡さない。
+  // 練習進捗(Web)の、部員に見せた目標と反省・コメント(023)。
+  const progressBoardRoute = createProgressBoardRoute({ comments: accounts ? comments : null, calendar: accounts ? calendar : null, access: practiceAccess, accounts });
   const reflectionFeedRoute = createReflectionFeedRoute({
     comments: accounts ? comments : null, access: practiceAccess, accounts, races: accounts ? races : null,
   });
@@ -273,6 +276,7 @@ export function createApi({
       if (await studyCommentsRoute(req, res, ctx)) return true;
       if (await commentsRoute(req, res, ctx)) return true;
       if (await reflectionFeedRoute(req, res, ctx)) return true;
+      if (await progressBoardRoute(req, res, ctx)) return true;
       if (await reportsRoute(req, res, ctx)) return true;
       if (await blocksRoute(req, res, ctx)) return true;
       if (await racesRoute(req, res, ctx)) return true;

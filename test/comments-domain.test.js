@@ -33,7 +33,7 @@ test('validateCommentCreate: 本文は 1〜1000 字(空白だけは不可)、tag
   for (const t of ['', ' ', '\n\t', 'a'.repeat(1001), 5, null, undefined, ['a']]) ng(validateCommentCreate({ ...base, text: t }));
   for (const tag of ['bad', 'GOOD', '', 1, true, []]) ng(validateCommentCreate({ ...base, text: 'a', tag }));
   assert.equal(ok(validateCommentCreate({ ...base, text: 'a', tag: null })).tag, null);
-  for (const t of ['race', 'comment', '', 'Day', undefined, 3]) ng(validateCommentCreate({ ...base, targetType: t, text: 'a' }));
+  for (const t of ['race', 'practice', '', 'Day', undefined, 3]) ng(validateCommentCreate({ ...base, targetType: t, text: 'a' }));
   for (const id of ['', undefined, null, 5, ['x'], 'x'.repeat(201)]) ng(validateCommentCreate({ ...base, targetId: id, text: 'a' }));
   for (const b of [null, undefined, [], 'x', 5]) ng(validateCommentCreate(b));
 });
