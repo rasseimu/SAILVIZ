@@ -28,9 +28,9 @@ test('index.html に refl-date と import-date が存在する', () => {
   assert.ok(/id="import-date"/.test(html), 'import-date が無い');
 });
 
-test('index.html に風速帯ノートのUI要素が存在する', () => {
+test('index.html に練習進捗管理の部品(目標・種類・反省・ロードマップ・ゴミ箱)がそろっている', () => {
   const html = readFileSync(join(__dir, '..', 'index.html'), 'utf8');
-  for (const id of ['progress-kb-rebuild', 'progress-kb-status', 'progress-kb-view', 'kb-modal', 'kb-modal-body', 'kb-modal-download', 'kb-modal-close']) {
+  for (const id of ['progress-nav', 'progress-goals', 'progress-kinds', 'progress-right', 'progress-roadmap', 'progress-trash', 'progress-save-status']) {
     assert.ok(new RegExp(`id="${id}"`).test(html), `${id} が無い`);
   }
 });

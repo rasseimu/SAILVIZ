@@ -84,12 +84,25 @@ export function createCalendarRepo({ db }) {
       return db.prepare('SELECT date, text FROM practice_goals WHERE user_id = ? ORDER BY date').all(userId).map((r) => ({ date: r.date, text: r.text }));
     },
 
-    // 空の text は消す。
-    putGoal(userId, date, text, now) {
+    // 1 件 { date, text, orgId }。orgId は見せている組織(023。無ければ null)。目標が無ければ null。
+    getGoal(userId, date) {
+      const r = db.prepare('SELECT date, text, org_id FROM practice_goals WHERE user_id = ? AND date = ?').get(userId, date);
+      return r ? { date: r.date, text: r.text, orgId: r.org_id ?? null } : null;
+    },
+
+    // 練習進捗(023)の材料: 組織に見せた目標と、userId が自分だけに書いた目標。[{ userId, date, text, orgId }]。date の降順。
+    listGoalsForBoard({ orgId, userId }) {
+      return db.prepare('SELECT user_id, date, text, org_id FROM practice_goals WHERE org_id = ? OR (org_id IS NULL AND user_id = ?) ORDER BY date DESC, user_id').all(orgId, userId)
+        .map((r) => ({ userId: r.user_id, date: r.date, text: r.text, orgId: r.org_id ?? null }));
+    },
+
+    // 空の text は消す(付いたコメントは DB のトリガーが消す)。orgId はこの組織の部員に見せる印。
+    // 無ければ本人だけに戻す(「部員に見えます」と出さない古い版のアプリで書いた文を見せない)。
+    putGoal(userId, date, text, now, orgId = null) {
       if (text === '') db.prepare('DELETE FROM practice_goals WHERE user_id = ? AND date = ?').run(userId, date);
       else {
-        db.prepare(`INSERT INTO practice_goals (user_id, date, text, updated_at) VALUES (?, ?, ?, ?)
-          ON CONFLICT (user_id, date) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at`).run(userId, date, text, now);
+        db.prepare(`INSERT INTO practice_goals (user_id, date, text, updated_at, org_id) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT (user_id, date) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at, org_id = excluded.org_id`).run(userId, date, text, now, orgId);
       }
       return { date, text };
     },

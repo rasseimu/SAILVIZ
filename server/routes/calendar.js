@@ -6,8 +6,8 @@
 //   DELETE /api/orgs/:orgId/calendar-days/:id   → 204
 //   /api/me/calendar-days(/:id)                 同じ形の、本人だけのカレンダー(組織に入っていない人が使う)
 //   GET    /api/me/practice-goals               { goals: [{ date, text }] }(date の昇順)
-//   PUT    /api/me/practice-goals/:date         { text }(空は消す) → { date, text }
-// 組織のカレンダーは、部員なら誰でも読み書きできる(2026-12-28 の決定)。部員でなければ 404。目標は本人だけ。
+//   PUT    /api/me/practice-goals/:date         { text, orgId? }(空は消す。orgId の組織の部員に見せる。無ければ本人だけ。023) → { date, text }
+// 組織のカレンダーは、部員なら誰でも読み書きできる(2026-12-28 の決定)。部員でなければ 404。目標の一覧は本人の分だけ(部員に見せた分は routes/progressBoard.js)。
 // 未ログインは 401、本文を待つ間に退会・退部していたら 401・404。エラーは { error: { code, message } }。
 import { send } from './http.js';
 import { err, readJson } from './jsonApi.js';
@@ -92,7 +92,9 @@ export function createCalendarRoute({ calendar, accounts, now = () => Date.now()
     if (accounts.isGone(me.userId)) return unauthorized(res);
     const v = validatePracticeGoal(b);
     if (!v.ok) return invalid(res, v.message);
-    send(res, 200, calendar.putGoal(me.userId, date, v.value.text, now()));
+    const { text, orgId } = v.value;
+    if (orgId !== null && (!accounts.getOrg(orgId) || !accounts.isMember(orgId, me.userId))) { err(res, 404, 'not_found', '組織が見つかりません'); return true; }
+    send(res, 200, calendar.putGoal(me.userId, date, text, now(), orgId));
     return true;
   }
 

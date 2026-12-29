@@ -3,12 +3,14 @@
 // 練習日 API(routes/practiceDays.js)・コメント(routes/comments.js)・通報(routes/reports.js)が共有する窓口で、
 // 読めるかの規則そのものは domain/comments.js の 1 か所(共有リンクで読める人もそこへ足す)。ここは集めるだけ。
 // 練習日の動画は、練習日の組織 × 日付(videos.org_id・practice_date)のもの。個人の練習日には動画は属さない。
+// comments・calendar・accounts は、部員に見せた反省・目標(023)と、それへの返信を判定するときだけ使う。
 // videos が無いサーバ(テスト)では、動画は常に空。
 // partsOfDay(絞り込み前の中身)は、共有リンクで読める人の規則(readableViaShare。routes/shares.js)が使う。
 import { sessionTarget } from './routes/sessions.js';
 import { readableInDay, canReadVideo, canReadNote } from './domain/comments.js';
+import { canReadShared, parseGoalTargetId } from './domain/progressBoard.js';
 
-export function createPracticeAccess({ app, sessions, videos = null }) {
+export function createPracticeAccess({ app, sessions, videos = null, comments = null, calendar = null, accounts = null }) {
   const sessionPart = (row) => ({ row, target: sessionTarget(sessions, row) });
 
   // 練習日 1 つの全部(読めるかは見ない)。無ければ null。
@@ -64,8 +66,26 @@ export function createPracticeAccess({ app, sessions, videos = null }) {
       const v = video(subject, id);
       return v ? { orgId: v.orgId } : null;
     }
+    if (type === 'goal') {
+      const key = parseGoalTargetId(id);
+      const g = key && calendar ? calendar.getGoal(key.userId, key.date) : null;
+      return g?.orgId != null && sharedReadable(subject, key.userId, g.orgId) ? { orgId: g.orgId } : null;
+    }
+    if (type === 'comment') { // 返信できるのは組織のもの(部員に見せた反省・組織の練習のコメント)だけ。返信への返信は無い
+      const c = comments?.get(id) ?? null;
+      return c?.orgId != null && !['goal', 'comment'].includes(c.targetType) && comment(subject, c) ? { orgId: c.orgId } : null;
+    }
     return null;
   };
 
-  return { day, dayIdsOfVideo, daysOfVideo, session, video, target, partsOfDay };
+  const sharedReadable = (subject, ownerUserId, orgId) => canReadShared(subject, { ownerUserId, orgId }, orgId != null && !!accounts?.isMember(orgId, ownerUserId));
+
+  // コメント 1 件(commentsRepo の形)が主体に読めれば { orgId }、読めなければ null。note は、部員に見せたものなら部員にも読める。ほかは対象の規則。
+  const comment = (subject, c) => {
+    if (!c) return null;
+    if (c.targetType === 'note') return sharedReadable(subject, c.authorUserId, c.orgId) ? { orgId: c.orgId } : null;
+    return target(subject, c.targetType, c.targetId);
+  };
+
+  return { day, dayIdsOfVideo, daysOfVideo, session, video, target, comment, sharedReadable, partsOfDay };
 }

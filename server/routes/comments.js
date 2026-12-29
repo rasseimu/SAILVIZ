@@ -1,7 +1,7 @@
 // server/routes/comments.js
 // アプリ向け API のうちコメント(016・018。練習日・記録・動画につく。note は反省ページで書いた反省。旧 /api/video-comments とは別の表 comments)。
 //   GET    /api/comments?dayId=      { comments: [...] }  その練習日(組織の部員・個人の持ち主だけ)と、そこで主体が読める記録・動画への全コメント(createdAt の昇順)
-//   POST   /api/comments             { targetType: day|session|video|note, targetId, positionMs?, tag?: good|issue, text, atMs?, attributes?, mentions?, practiceDate? } → 201 で 1 件
+//   POST   /api/comments             { targetType: day|session|video|note|goal|comment, targetId, positionMs?, tag?: good|issue, text, atMs?, attributes?, mentions?, practiceDate?, orgId? } → 201 で 1 件
 //   PATCH  /api/comments/:id         { text?, tag?, attributes?, mentions? } → 1 件(本人だけ。送ったキーだけ変える)
 //   DELETE /api/comments/:id         → 204(本人か、コメントの組織の管理者)
 //   GET    /api/comments/mention-candidates?targetType=day|session|video&targetId=  → { candidates: [{ userId, name }] }
@@ -13,6 +13,9 @@
 // mentions は userId の配列(20 人まで)。下の候補の規則に無い人が含まれたら 422。PATCH では、すでに宛先の人はそのまま残せる(読めなくなっていても直せる。読む側は別に絞る)。
 // note は本人だけが読める(組織の管理者も不可)。targetId は省く(付けるなら自分の ID)。mentions・positionMs・tag・atMs は付けられない。
 // practiceDate(どの日の練習の反省か。YYYY-MM-DD)は note だけ。応答には入れず、反省の一覧(routes/reflectionFeed.js の group=day)が使う。
+// note に orgId を付けると、その組織の部員に見せる(023。付けなければ本人だけ)。応答には入れない。
+// goal(targetId は「書いた人の ID:日付」)は部員に見せた目標へのコメント、comment(targetId はコメントの ID)は返信。どちらも text だけ(023)。
+//   一覧は routes/progressBoard.js だけが返す(アプリの反省の一覧・練習日の一覧には出ない)。
 // 候補(メンションできる人)は、対象の組織の部員のうち対象を読める人(自分を含み、ブロックした人を除く)。組織の無い対象と、組織の外の人には空(部員の一覧を外へ出さない)。
 // 対象を読めるか(練習日・記録・動画・note)は practiceAccess.js(domain/comments.js の readableInDay・canReadNote)。読めない対象は無い対象と同じ 404。
 // 練習日のコメントは、組織の練習日ならその組織の部員、個人の練習日なら持ち主だけ(公開の記録があって練習日が見えるだけの人には、読み書きも件数も出さない)。
@@ -155,8 +158,13 @@ export function createCommentsRoute({ comments, access, accounts, moment = null,
       const v = validateCommentCreate(b, { userId: me.userId });
       if (!v.ok) { err(res, 422, 'invalid_input', v.message); return true; }
       const { targetType, targetId, positionMs, mentions } = v.value;
-      const t = access.target(subject, targetType, targetId);
+      let t = access.target(subject, targetType, targetId);
       if (!t) return notFound('対象');
+      const { shareOrgId } = v.value;
+      if (shareOrgId != null) { // 部員に見せる反省(023)
+        if (!accounts.getOrg(shareOrgId) || !accounts.isMember(shareOrgId, me.userId)) return notFound('組織');
+        t = { orgId: shareOrgId };
+      }
       if (!mentions.every(mentionable(subject, t, targetType, targetId, blockedOf(ctx)))) return badMention(res);
       // 時刻・走り・レースは、ここで 1 回だけ決めて保存する(例外は投げない)。
       const found = moment?.resolve(subject, { targetType, targetId, positionMs, atMs: v.value.atMs }) ?? { atMs: v.value.atMs, sail: null, raceId: null };

@@ -140,7 +140,7 @@ export function summarize(reflections, progress) {
       if (del.goal) trash.push({ name, field: 'goal', reflId: r.id, text: ov.goal ?? notes.goal, dateMs });
       else bucket.goals.push({ reflId: r.id, text: ov.goal ?? notes.goal, dateMs, done: !!st.goalDone, comments: cm.goal || [] });
     }
-    if (notes.issue && !del.issue) bucket.issues.push({ reflId: r.id, text: ov.issue ?? notes.issue, dateMs, stage: st.issueStage ?? 0, comments: cm.issue || [] });
+    if (notes.issue && !del.issue) bucket.issues.push({ reflId: r.id, text: ov.issue ?? notes.issue, dateMs, stage: st.issueStage ?? 0, speed: r.wind?.speed ?? null, comments: cm.issue || [] });
     else if (notes.issue && del.issue) trash.push({ name, field: 'issue', reflId: r.id, text: ov.issue ?? notes.issue, dateMs });
     if (notes.discovery) {
       const speed = r.wind?.speed ?? null;
