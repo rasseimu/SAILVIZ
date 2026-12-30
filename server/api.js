@@ -61,6 +61,7 @@ export function createApi({
   legacyMembers = [], // 従来の名簿 [{ family, given, kana }](server/config.js の resolveLegacyMembers)
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
   migrationOrgId, sessions, app, goals, calendar, videoComments, videos, photos, comments, races, shares, blocks, reportMailTo, orgBilling, storageConfig, r2, drive, driveBackup, purgeTimeoutMs, purgeBudgetMs,
+  appVersion, // アプリの必須の版(server/appVersionService.js)。無ければ何も必須にしない
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
@@ -263,6 +264,11 @@ export function createApi({
 
     try {
       if (path === '/api/health') { send(res, 200, { ok: true }); return true; }
+      // アプリが開いたときに見る、更新が必須の版(ログイン前にも見るので認証なし)。
+      if (path === '/api/app-version' && method === 'GET') {
+        send(res, 200, appVersion ? await appVersion.get() : { required: null, minOs: null });
+        return true;
+      }
 
       // 夜間アーカイブ(R2→Drive)。GitHub Actions の cron が JOB_TOKEN 付きで呼ぶ。
       if ((path === '/api/jobs/archive' || path === '/api/jobs/drive-backup') && method === 'POST') {
