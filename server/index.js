@@ -24,6 +24,7 @@ import { createSharesRepo } from './repos/sharesRepo.js';
 import { createBlocksRepo } from './repos/blocksRepo.js';
 import { createOrgBillingRepo } from './repos/orgBillingRepo.js';
 import { createMailer, mailProviderWarning } from './mail.js';
+import { createAppVersionService } from './appVersionService.js';
 import { DELETED_DIR_NAME, purgeDeleted } from './deletedData.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -99,12 +100,17 @@ if (legacyWarn) console.warn(legacyWarn);
 // 凍結した Web の入口(名簿・招待の期限と回数・後任の選択など)。既定は隠す。FEATURE_ACCOUNT_EXTRAS=1 で表示(FZ1)。
 const FEATURES = resolveFeatures(process.env);
 
+// アプリの更新の必須化。APP_UPDATE_REQUIRED=off で止める(間違って出たとき用)。
+const appVersion = createAppVersionService({
+  file: join(DATA_DIR, 'app-version.json'), enabled: process.env.APP_UPDATE_REQUIRED !== 'off',
+});
+
 const api = createApi({
   dataDir: DATA_DIR, repo, token: TOKEN, geminiKey: GEMINI_KEY,
   viewUser: VIEW_USER, viewPassword: VIEW_PASSWORD,
   accounts, mailer, baseUrl: PUBLIC_BASE_URL, migrationOrgId: MIGRATION_ORG_ID, sessions, app, goals, calendar, videoComments, videos, photos, comments, races, shares, blocks, orgBilling,
   reportMailTo: process.env.REPORT_MAIL_TO || null, // 通報を運営へメールで知らせる送り先。未設定なら送らない(通報は DB に残る)
-  legacyMembers: legacy.members,
+  legacyMembers: legacy.members, appVersion,
 });
 
 const server = createServer(async (req, res) => {
