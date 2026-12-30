@@ -3,6 +3,8 @@
 const DAY_MS = 86_400_000;
 // 送りかけのまま放置された動画を数える期間。R2 は 7 日たった送りかけを自動で捨てる。
 export const UPLOADING_COUNT_MS = 7 * DAY_MS;
+// 写真の送りかけは 1 日で片付ける(jobs/purgePhotos.js の UPLOAD_STALE_MS)。
+const PHOTO_UPLOADING_COUNT_MS = DAY_MS;
 
 const billingRow = (r) => (r ? {
   orgId: r.org_id, checkoutSessionId: r.checkout_session_id ?? null, customerId: r.customer_id ?? null,
@@ -16,6 +18,10 @@ export function createOrgBillingRepo({ db }) {
       WHERE org_id = ? AND status <> 'failed' AND NOT (status = 'uploading' AND COALESCE(upload_started_at, created_at, 0) <= ?)`),
     counted: db.prepare(`SELECT size_bytes AS n FROM videos
       WHERE id = ? AND status <> 'failed' AND NOT (status = 'uploading' AND COALESCE(upload_started_at, created_at, 0) <= ?)`),
+    usedPhotos: db.prepare(`SELECT COALESCE(SUM(size_bytes + thumb_bytes), 0) AS n FROM photos
+      WHERE org_id = ? AND NOT (status = 'uploading' AND created_at <= ?)`),
+    countedPhoto: db.prepare(`SELECT size_bytes + thumb_bytes AS n FROM photos
+      WHERE id = ? AND NOT (status = 'uploading' AND created_at <= ?)`),
     storage: db.prepare('SELECT * FROM org_storage WHERE org_id = ?'),
     setLevel: db.prepare(`INSERT INTO org_storage (org_id, notified_level) VALUES (?, ?)
       ON CONFLICT(org_id) DO UPDATE SET notified_level = excluded.notified_level`),
@@ -31,9 +37,11 @@ export function createOrgBillingRepo({ db }) {
       WHERE b.subscription_id IS NOT NULL AND (b.status IN ('past_due','unpaid','paused') OR (b.status IN ('active','trialing') AND b.cancel_at_period_end = 0)) AND (u.id IS NULL OR u.deleted_at IS NOT NULL)`),
   };
   return {
-    usedBytes: (orgId, nowMs) => Number(q.used.get(orgId, nowMs - UPLOADING_COUNT_MS).n),
+    // 動画と写真の合計。
+    usedBytes: (orgId, nowMs) => Number(q.used.get(orgId, nowMs - UPLOADING_COUNT_MS).n) + Number(q.usedPhotos.get(orgId, nowMs - PHOTO_UPLOADING_COUNT_MS).n),
     // その動画が、いま使用量に数えられている分(古い送りかけ・失敗は 0)。
     countedBytes: (videoId, nowMs) => Number(q.counted.get(videoId, nowMs - UPLOADING_COUNT_MS)?.n ?? 0),
+    countedPhotoBytes: (photoId, nowMs) => Number(q.countedPhoto.get(photoId, nowMs - PHOTO_UPLOADING_COUNT_MS)?.n ?? 0),
     limitOverride(orgId) { const v = q.storage.get(orgId)?.limit_bytes; return v == null ? null : Number(v); },
     notifiedLevel: (orgId) => Number(q.storage.get(orgId)?.notified_level ?? 0),
     setNotifiedLevel: (orgId, level) => { q.setLevel.run(orgId, level); },
