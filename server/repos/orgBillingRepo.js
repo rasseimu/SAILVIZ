@@ -10,6 +10,11 @@ const billingRow = (r) => (r ? {
   orgId: r.org_id, checkoutSessionId: r.checkout_session_id ?? null, customerId: r.customer_id ?? null,
   subscriptionId: r.subscription_id ?? null, status: r.status ?? null, payerUserId: r.payer_user_id ?? null,
   periodEnd: r.period_end == null ? null : Number(r.period_end), cancelAtPeriodEnd: Number(r.cancel_at_period_end) === 1,
+  paidUntil: r.paid_until == null ? null : Number(r.paid_until),
+} : null);
+const cleanupRow = (r) => (r ? {
+  orgId: r.org_id, subscriptionId: r.subscription_id, endsAt: Number(r.ends_at), deleteAt: Number(r.delete_at), phase: Number(r.phase),
+  operatorMailedAt: r.operator_mailed_at == null ? null : Number(r.operator_mailed_at), decision: r.decision ?? null, doneAt: r.done_at == null ? null : Number(r.done_at),
 } : null);
 
 export function createOrgBillingRepo({ db }) {
@@ -29,14 +34,35 @@ export function createOrgBillingRepo({ db }) {
     byPayer: db.prepare('SELECT * FROM org_billing WHERE payer_user_id = ? AND subscription_id IS NOT NULL ORDER BY org_id'),
     setCheckout: db.prepare(`INSERT INTO org_billing (org_id, checkout_session_id, updated_at) VALUES (?, ?, ?)
       ON CONFLICT(org_id) DO UPDATE SET checkout_session_id = excluded.checkout_session_id, updated_at = excluded.updated_at`),
-    setSub: db.prepare(`INSERT INTO org_billing (org_id, customer_id, subscription_id, status, payer_user_id, period_end, cancel_at_period_end, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    setSub: db.prepare(`INSERT INTO org_billing (org_id, customer_id, subscription_id, status, payer_user_id, period_end, cancel_at_period_end, paid_until, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(org_id) DO UPDATE SET customer_id = excluded.customer_id, subscription_id = excluded.subscription_id, status = excluded.status,
-        payer_user_id = excluded.payer_user_id, period_end = excluded.period_end, cancel_at_period_end = excluded.cancel_at_period_end, updated_at = excluded.updated_at`),
+        payer_user_id = excluded.payer_user_id, period_end = excluded.period_end, cancel_at_period_end = excluded.cancel_at_period_end, paid_until = excluded.paid_until, updated_at = excluded.updated_at`),
     orphans: db.prepare(`SELECT b.* FROM org_billing b LEFT JOIN users u ON u.id = b.payer_user_id
       WHERE b.subscription_id IS NOT NULL AND (b.status IN ('past_due','unpaid','paused') OR (b.status IN ('active','trialing') AND b.cancel_at_period_end = 0)) AND (u.id IS NULL OR u.deleted_at IS NOT NULL)`),
+    billed: db.prepare('SELECT org_id FROM org_billing WHERE subscription_id IS NOT NULL ORDER BY org_id'),
+    // 送り終えた動画と写真(契約の終わりのあとに消す候補)。練習日の古い順。
+    storedVideos: db.prepare(`SELECT id, size_bytes AS n FROM videos WHERE org_id = ? AND status IN ('ready','archiving','archived') ORDER BY practice_date, recorded_at, id`),
+    storedPhotos: db.prepare(`SELECT id, size_bytes + thumb_bytes AS n FROM photos WHERE org_id = ? AND status = 'ready' ORDER BY practice_date, taken_at, id`),
+    cleanup: db.prepare('SELECT * FROM org_cleanups WHERE org_id = ?'),
+    cleanups: db.prepare('SELECT * FROM org_cleanups ORDER BY delete_at, org_id'),
+    cleanupSet: db.prepare(`INSERT OR REPLACE INTO org_cleanups (org_id, subscription_id, ends_at, delete_at, phase, operator_mailed_at, decision, done_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+    cleanupDel: db.prepare('DELETE FROM org_cleanups WHERE org_id = ?'),
   };
+  const listStored = (orgId) => [
+    ...q.storedVideos.all(orgId).map((r) => ({ kind: 'video', id: r.id, bytes: Number(r.n) })),
+    ...q.storedPhotos.all(orgId).map((r) => ({ kind: 'photo', id: r.id, bytes: Number(r.n) })),
+  ];
   return {
+    listStored,
+    storedBytes: (orgId) => listStored(orgId).reduce((n, x) => n + x.bytes, 0),
+    listBilledOrgs: () => q.billed.all().map((r) => r.org_id),
+    // 上限を超えた分を消す予定(026)。
+    getCleanup: (orgId) => cleanupRow(q.cleanup.get(orgId)),
+    listCleanups: () => q.cleanups.all().map(cleanupRow),
+    setCleanup: (c) => { q.cleanupSet.run(c.orgId, c.subscriptionId, c.endsAt, c.deleteAt, c.phase, c.operatorMailedAt, c.decision, c.doneAt); },
+    deleteCleanup: (orgId) => { q.cleanupDel.run(orgId); },
     // 動画と写真の合計。
     usedBytes: (orgId, nowMs) => Number(q.used.get(orgId, nowMs - UPLOADING_COUNT_MS).n) + Number(q.usedPhotos.get(orgId, nowMs - PHOTO_UPLOADING_COUNT_MS).n),
     // その動画が、いま使用量に数えられている分(古い送りかけ・失敗は 0)。
@@ -49,7 +75,7 @@ export function createOrgBillingRepo({ db }) {
     listByPayer: (userId) => q.byPayer.all(userId).map(billingRow),
     setCheckoutSession: (orgId, id, nowMs) => { q.setCheckout.run(orgId, id, nowMs); },
     setSubscription(orgId, s, nowMs) {
-      q.setSub.run(orgId, s.customerId, s.subscriptionId, s.status, s.payerUserId, s.periodEnd, s.cancelAtPeriodEnd ? 1 : 0, nowMs);
+      q.setSub.run(orgId, s.customerId, s.subscriptionId, s.status, s.payerUserId, s.periodEnd, s.cancelAtPeriodEnd ? 1 : 0, s.paidUntil ?? null, nowMs);
     },
     // 支払った人が退会したのに、まだ続く契約。
     listOrphans: () => q.orphans.all().map(billingRow),

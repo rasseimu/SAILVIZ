@@ -5,7 +5,7 @@
 import {
   pageModeForPath, tokenFromSearch, apiErrorMessage, parseRosterText, rosterToText, checkNewPassword, checkRegisterForm, membersView,
   soleAdminOrgs, unloadedAdminOrgs, frozenSuccessionNotices, isOrgAdmin, unloadedNotice, displayName, buildDeleteBody, inviteCodeFromPath, parseInviteForm, inviteLimitLabel, joinFailureView, resendFailureView, accountExtrasFromMeta, SESSION_EXPIRED_MESSAGE,
-  pickOrg, storageView, payingText, orgRoleLabel, buildEmailChangeBody, orgSwitchItems,
+  pickOrg, storageView, cleanupView, payingText, orgRoleLabel, buildEmailChangeBody, orgSwitchItems,
 } from './logic.js';
 import { resolveActiveOrg, setActiveOrgId } from '../activeorg.js';
 import { APP_STORE_URL } from '../appguide.js';
@@ -607,6 +607,31 @@ function addOrgCard() {
   return card;
 }
 
+// 運営者のページ: 契約が終わった組織の、上限を超えた分を消すかどうか(メールのリンクから開く)。運営者以外には中身が出ない。
+async function renderCleanups() {
+  const head = (...kids) => h('section', { class: 'ac-card' }, h('h1', {}, '動画・写真を消す予定'), ...kids);
+  const r = await api('GET', '/api/operator/cleanups');
+  if (r.status === 401) return dropToAccountLogin();
+  if (r.status !== 200) return mount(head(h('p', { id: 'ac-cleanup-denied', class: 'ac-note' }, 'このページは、運営者のアカウントでだけ使えます。')));
+  const list = r.json.cleanups;
+  mount(head(h('p', { class: 'ac-note' }, list.length ? '容量の追加の契約が終わった組織です。消したものは元に戻せません。' : '消す予定はありません。')), ...list.map((c) => {
+    const v = cleanupView(c);
+    const act = (decision, label, cls) => {
+      const btn = h('button', { class: cls, type: 'button', 'data-decision': decision }, label);
+      btn.addEventListener('click', () => submitting(btn, async () => {
+        if (decision === 'delete' && !window.confirm(`「${v.title}」の動画 ${c.remove.videos} 本・写真 ${c.remove.photos} 枚を、期限を過ぎたら消します。元に戻せません。よろしいですか?`)) return;
+        const p = await api('POST', `/api/operator/cleanups/${encodeURIComponent(c.orgId)}`, { decision, endsAt: c.endsAt, deleteAt: c.deleteAt });
+        if (p.status === 401) return dropToAccountLogin();
+        await renderCleanups();
+        if (p.status === 200) setMsg('保存しました。', 'ok'); else setMsg(apiErrorMessage(p.status, p.json), 'error');
+      }));
+      return btn;
+    };
+    return h('section', { class: 'ac-card ac-cleanup' }, h('h2', {}, v.title), ...v.lines.map((l) => h('p', {}, l)),
+      h('div', { class: 'ac-row' }, ...(v.canDelete ? [act('delete', '予定どおり消す', 'ac-btn')] : []), ...(v.canWait ? [act('wait', '待つ', 'ac-btn ac-btn-ghost')] : [])));
+  }));
+}
+
 async function renderOrgAdmin() {
   const org = pickOrg(me.orgs, orgAdminSelected);
   orgAdminSelected = org ? org.id : null;
@@ -871,9 +896,11 @@ async function render() {
   const hash = location.hash.replace('#', '');
   if (me) {
     if (hash === 'org') return renderOrgAdmin();
+    if (hash === 'cleanup') return renderCleanups();
     return hash === 'roster' ? renderRoster() : renderAccount();
   }
   if (hash === 'org') renderOrgLoggedOut();
+  else if (hash === 'cleanup') mount(h('section', { class: 'ac-card' }, h('h1', {}, '動画・写真を消す予定'), h('p', { class: 'ac-note' }, '運営者のアカウントでログインしてください。'), loginForm(render)));
   else renderLoggedOut(['register', 'forgot'].includes(hash) ? hash : 'login');
   if (r.status === 503) setMsg(apiErrorMessage(503, r.json), 'error');
 }

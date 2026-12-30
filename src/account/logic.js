@@ -1,5 +1,6 @@
 // src/account/logic.js
 // アカウント画面(S2.7)の純関数。DOM・fetch を使わない(node:test で検証する)。
+import { KEEP_DAYS_AFTER_PLAN } from '../storageplan.js';
 
 // パスから画面を決める。/verify-email・/reset-password は確認・再設定メールのリンク先(server/mail.js)。
 export function pageModeForPath(pathname) {
@@ -221,14 +222,31 @@ export function rosterToText(rows) {
 
 // ---- 組織管理(/account#org) ----
 
+// 上限を超えた分を消す期限の日付(期限はその日いっぱい)。
+const deadlineDate = (ms) => jpDate(ms - 1);
+
+// 運営者のページ(/account#cleanup)の 1 件(GET /api/operator/cleanups)。
+export function cleanupView(c) {
+  return {
+    title: c.orgName || '組織',
+    lines: [
+      `期限: ${deadlineDate(c.deleteAt)}`,
+      `今の量: ${gbText(c.usedBytes)}(残す量は ${gbText(c.keepBytes)} まで)`,
+      `消すもの: 古い順に、動画 ${c.remove.videos} 本・写真 ${c.remove.photos} 枚(${gbText(c.remove.bytes)})`,
+      c.noticed ? '管理者への最後の知らせ: 送信済み' : '管理者への最後の知らせ: まだ(送るまで「予定どおり消す」は選べません)',
+      c.decision === 'delete' ? '選んだこと: 予定どおり消す(期限を過ぎた夜に消します)' : c.decision === 'wait' ? '選んだこと: 待つ(選び直すまで消しません)' : '選んだこと: まだ(選ぶまで消しません)',
+    ],
+    canDelete: c.noticed && c.decision !== 'delete',
+    canWait: c.decision !== 'wait',
+  };
+}
+
 // 表示する組織。preferredId が所属組織にあればそれ、無ければ先頭(GET /api/me の orgs は紐付いた順)。所属なしは null。
 export function pickOrg(orgs, preferredId) {
   const list = (Array.isArray(orgs) ? orgs : []).filter((o) => o && o.id);
   return list.find((o) => o.id === preferredId) || list[0] || null;
 }
 
-// 契約が終わってから、無料の上限を超えた分を残しておく日数。変えるときは terms.html・commerce.html も直す。
-export const KEEP_DAYS_AFTER_PLAN = 14;
 const gbText = (n) => { const v = Number(n) / 1e9; return `${v >= 100 || Number.isInteger(v) ? Math.round(v) : v.toFixed(1)}GB`; };
 
 // 保存容量のカード(GET /api/orgs/:id/storage と、管理者だけ GET …/billing)を表示用の状態にする。
@@ -248,7 +266,8 @@ export function storageView(storage, billing) {
   const limited = typeof storage.limitBytes === 'number';
   const usage = limited ? `${gbText(storage.usedBytes)} / ${gbText(storage.limitBytes)}` : gbText(storage.usedBytes);
   const percent = limited && storage.limitBytes > 0 ? Math.min(100, Math.round((storage.usedBytes / storage.limitBytes) * 100)) : null;
-  const note = storage.state === 'full' ? '容量がいっぱいです。新しい動画と写真はアップロードできません。今あるものは消えません。要らない動画や写真を消すと、その分空きます。'
+  const note = storage.cleanup ? `${deadlineDate(storage.cleanup.deleteAt)} を過ぎても ${gbText(storage.cleanup.keepBytes)} を超えている分は、古い動画と写真から消えます。必要なものは、それまでにアプリから保存してください。`
+    : storage.state === 'full' ? '容量がいっぱいです。新しい動画と写真はアップロードできません。今あるものは消えません。要らない動画や写真を消すと、その分空きます。'
     : storage.state === 'near' ? '残りが少なくなっています。いっぱいになると、新しい動画と写真をアップロードできません。今あるものは消えません。' : '';
   const sub = billing?.subscription;
   const out = { usage, percent, state: storage.state, note, plan: '', action: null, actionLabel: '' };
