@@ -33,33 +33,56 @@ import { createRaceResultService } from './raceResultService.js';
 import { createPracticeAccess } from './practiceAccess.js';
 import { createStudyCommentsRoute } from './routes/studyComments.js';
 import { createVideoTargetService } from './videoTargetService.js';
-import { resolveVideoConfig } from './config.js';
+import { resolveVideoConfig, resolveStorageConfig } from './config.js';
+import { createOrgBillingRoute } from './routes/orgBilling.js';
+import { createOrgStorageService } from './orgStorageService.js';
+import { createOrgBillingService } from './orgBillingService.js';
+import { createStripeClient } from './stripeClient.js';
 import { createR2Client } from './storage/r2Client.js';
 import { createDriveClient } from './storage/driveClient.js';
 import { createMailer } from './mail.js';
 import { resolveSubject } from './compatPrincipal.js';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { runArchive } from './jobs/archive.js';
+import { createDriveBackupRunner, runDriveBackup } from './jobs/driveBackup.js';
 import { runPurge, purgeById } from './jobs/purgeVideos.js';
 import { join } from 'node:path';
 import { DELETED_DIR_NAME, saveDeleted } from './deletedData.js';
 import { describeError } from './domain/errorLog.js';
+
+// 公開ログに出してよい形(件数だけ)。
+const backupSummary = (o) => `summary copied=${o.copied.length} present=${o.present.length} deferred=${o.deferred.length} skipped=${o.skipped.length} failed=${o.failed.length} status=${o.failed.length ? 'fail' : 'ok'}\n`;
 
 // accounts(accountsRepo)があればアカウント API(§10.2)が有効。無い(STORAGE=file)ときは該当パスが 503。
 // mailer / baseUrl は確認・再設定メール用(MAIL_PROVIDER 未設定なら log)。authOptions はテスト用の差し替え。
 export function createApi({
   legacyMembers = [], // 従来の名簿 [{ family, given, kana }](server/config.js の resolveLegacyMembers)
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, goals, calendar, videoComments, videos, comments, races, shares, blocks, reportMailTo, r2, drive, purgeTimeoutMs, purgeBudgetMs,
+  migrationOrgId, sessions, app, goals, calendar, videoComments, videos, comments, races, shares, blocks, reportMailTo, orgBilling, storageConfig, r2, drive, driveBackup, purgeTimeoutMs, purgeBudgetMs,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
   // メール送信(確認・再設定メールと、通報の運営への通知)。
   const apiMailer = mailer || createMailer({ redactToken: process.env.NODE_ENV === 'production' });
+  // 組織の保存容量の上限と支払い(025)。orgBilling(orgBillingRepo)は STORAGE=db のときだけ。storageConfig はテスト用の差し替え(省略時は環境変数)。
+  const storageCfg = storageConfig ?? resolveStorageConfig(process.env);
+  const appBaseUrl = baseUrl || 'http://localhost:8000';
+  const billing = accounts && orgBilling && storageCfg.stripe
+    ? createOrgBillingService({
+      repo: orgBilling, accounts, priceId: storageCfg.stripe.priceId, baseUrl: appBaseUrl, now: authOptions.now,
+      stripe: createStripeClient({ secretKey: storageCfg.stripe.secretKey, fetch: storageCfg.stripe.fetch }),
+    }) : null;
+  const orgStorage = accounts && orgBilling
+    ? createOrgStorageService({
+      repo: orgBilling, accounts, mailer: apiMailer, baseUrl: appBaseUrl, freeBytes: storageCfg.freeBytes, unlimitedOrgIds: storageCfg.unlimitedOrgIds,
+      canBuy: !!billing, now: authOptions.now,
+    }) : null;
+  const orgBillingRoute = createOrgBillingRoute({ storage: orgStorage, billing, repo: orgBilling, accounts, webhookSecret: storageCfg.stripe?.webhookSecret });
   const authRoute = accounts
     ? createAuthRoute({
       accounts, mailer: apiMailer, baseUrl: baseUrl || 'http://localhost:8000', writeToken: token,
       secureCookie: process.env.NODE_ENV === 'production' ? '; Secure' : '', migrationOrgId,
+      onUserDeleted: () => { billing?.cancelOrphans().catch(() => {}); }, // 支払っている人の退会: 次の更新で契約を止める
       videos, onVideosReleased: () => { runPurge({ ...purgeDeps, log: purgeLog }).catch(() => {}); },
       // 退会で記録が消えた練習日は、動画の撮影対象を残りの記録で判定し直す。
       onSessionsErased: (days) => { for (const d of days) videoTarget?.retargetDay(d.orgId, d.date); }, ...authOptions,
@@ -85,15 +108,29 @@ export function createApi({
   // Drive(アーカイブ済みの動画)。drive 引数は {clientId,clientSecret,refreshToken,fetch?}(テスト用。null で未設定)。省略時は環境変数。
   const driveCfg = drive !== undefined ? drive : videoCfg.drive;
   const driveClient = driveCfg ? createDriveClient({ ...driveCfg, fetch: driveCfg.fetch ?? globalThis.fetch, now: authOptions.now }) : null;
-  // 削除した動画の実体(R2・Drive)の後始末。応答のあとに 1 本ずつ、退会のあとはまとめて試す(失敗は行を残す。夜間ジョブが拾い直す)。
-  const purgeDeps = { videos, r2: r2Client, drive: driveClient, now: authOptions.now || Date.now, archiveStaleMs: videoCfg.archiveStaleMs, timeoutMs: purgeTimeoutMs };
+  // 削除した動画の実体(R2)の後始末。Drive の写しは消さない。応答のあとに 1 本ずつ、退会のあとはまとめて試す(失敗は行を残す。夜間ジョブが拾い直す)。
+  const purgeDeps = { videos, r2: r2Client, timeoutMs: purgeTimeoutMs };
   const purgeLog = (m) => console.error(m);
+  // 部の Drive への自動バックアップ。設定(GDRIVE_BACKUP_*)がそろったときだけ。
+  // 本番はリクエストが無いとマシンが休止するので、自分自身への HTTP リクエスト(下の /api/jobs/drive-backup)として走らせる。
+  const backupTarget = driveBackup !== undefined ? driveBackup : videoCfg.backup;
+  const selfUrl = videoCfg.jobToken && /^https:/.test(baseUrl ?? '') ? new URL('/api/jobs/drive-backup', baseUrl) : null;
+  const backup = accounts && videos && r2Client && driveClient && backupTarget
+    ? createDriveBackupRunner({
+      run: (onProgress) => runDriveBackup({ videos, r2: r2Client, drive: driveClient, target: backupTarget, staleMs: videoCfg.archiveStaleMs, now: authOptions.now || Date.now, onProgress }),
+      wake: selfUrl && (async () => {
+        const res = await fetch(selfUrl, { method: 'POST', headers: { authorization: `Bearer ${videoCfg.jobToken}` } });
+        if (!res.ok) { await res.body?.cancel(); throw new Error(`status ${res.status}`); }
+        for await (const chunk of res.body) void chunk; // 終わるまで読む
+      }),
+    }) : null;
   // 練習動画(Phase 6)。アップロード(R2 へ直接)・撮影対象の手動修正。videos・sessions が無ければ 503。
   // アップロード完了で撮影対象を判定する(失敗しても完了は成功)。
   const videosRoute = createVideosRoute({
     videos: accounts ? videos : null, sessions: accounts ? sessions : null, r2: r2Client, drive: driveClient, getExpiresS: videoCfg.getExpiresS, now: authOptions.now, putExpiresS: videoCfg.putExpiresS,
-    onVideoReady: videoTarget ? (id) => videoTarget.retargetVideo(id) : undefined,
+    onVideoReady: (id) => { backup?.kick(); return videoTarget?.retargetVideo(id); },
     onOffsetChanged: videoTarget ? (id) => videoTarget.retargetVideo(id) : undefined,
+    quota: orgStorage,
     onDeleted: (id) => { purgeById(id, { ...purgeDeps, log: purgeLog }).catch(() => {}); },
   });
   // レースの結果(016)。確定した記録から、フィニッシュ時刻と旋回を計算して保存する(finalize のあと・参加に記録を付けたとき・レースの設定を直したとき)。
@@ -167,7 +204,7 @@ export function createApi({
   // 共有ログイン・unlock の失敗の回数(createApi ごと。モジュールに置くと別のサーバ・テストと混ざる)。
   const sharedLoginLimiter = createRateLimiter(SHARED_LOGIN_LIMIT);
 
-  return async function api(req, res) {
+  async function api(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     if (!path.startsWith('/api/')) return false;
@@ -221,12 +258,22 @@ export function createApi({
       if (path === '/api/health') { send(res, 200, { ok: true }); return true; }
 
       // 夜間アーカイブ(R2→Drive)。GitHub Actions の cron が JOB_TOKEN 付きで呼ぶ。
-      if (path === '/api/jobs/archive' && method === 'POST') {
+      if ((path === '/api/jobs/archive' || path === '/api/jobs/drive-backup') && method === 'POST') {
         const given = extractBearer(req);
         const a = Buffer.from(given ?? ''); const b = Buffer.from(videoCfg.jobToken ?? '');
         if (!videoCfg.jobToken || !given || a.length !== b.length || !timingSafeEqual(a, b)) { send(res, 401, { error: 'unauthorized' }); return true; }
         if (!r2Client || !driveClient || !accounts || !videos) { send(res, 503, { error: 'archive_unavailable' }); return true; }
-        const orgSlug = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, '_');
+        // 自動バックアップだけ。終わるまで応答を開けておく(長い 1 本の間も、中継に切られないように空行を流す)。
+        if (path === '/api/jobs/drive-backup') {
+          if (!backup) { send(res, 503, { error: 'backup_unavailable' }); return true; }
+          res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+          res.write('\n');
+          const beat = setInterval(() => res.write('\n'), 15_000);
+          let line = 'summary status=error\n';
+          try { line = backupSummary(await backup.start()); } catch (e) { console.error(`[drive-backup] run aborted: ${e?.name ?? 'Error'}`); } finally { clearInterval(beat); }
+          res.end(line);
+          return true;
+        }
         // 1 本ずつ 1 行で流す(1 本の長い無言リクエストにしない)。Actions のログは公開なので、
         // 本文は件数と結果だけ(動画 id・理由は書かない。id と理由はサーバのログにだけ出す)。
         // 最後の行が summary。status=ok 以外なら workflow が失敗にする。
@@ -243,9 +290,19 @@ export function createApi({
           console.error(`[purge] run aborted: ${e?.name ?? 'Error'}`);
           purge = { purged: 0, failed: 1 };
         }
+        // 取りこぼしたバックアップを拾ってから、古い動画を R2 から消す。
+        let backupBad = false;
+        if (backup) {
+          const beat = setInterval(() => res.write('\n'), 15_000);
+          try {
+            const b2 = await backup.start();
+            backupBad = b2.failed.length > 0;
+            res.write(backupSummary(b2).replace('summary', 'backup'));
+          } catch (e) { backupBad = true; console.error(`[drive-backup] run aborted: ${e?.name ?? 'Error'}`); } finally { clearInterval(beat); }
+        }
         try {
           out = await runArchive({
-            videos, r2: r2Client, drive: driveClient, cfg: videoCfg, now: ctx.now, orgSlug,
+            videos, r2: r2Client, drive: driveClient, cfg: videoCfg, now: ctx.now,
             onProgress: ({ outcome }) => { n += 1; res.write(`video ${n} ${outcome}\n`); },
           });
         } catch (e) {
@@ -254,7 +311,7 @@ export function createApi({
         if (!out) { res.end(`summary purged=${purge.purged} purgeFailed=${purge.failed} status=error\n`); return true; }
         for (const f of out.failed) console.warn(`[archive] failed ${f.id}: ${f.reason}`);
         for (const id of out.r2DeleteFailed) console.warn(`[archive] r2 delete failed ${id}`);
-        const bad = out.failed.length > 0 || out.r2DeleteFailed.length > 0 || purge.failed > 0;
+        const bad = backupBad || out.failed.length > 0 || out.r2DeleteFailed.length > 0 || purge.failed > 0;
         res.end(`summary archived=${out.archived.length} failed=${out.failed.length} skipped=${out.skipped.length}`
           + ` reclaimed=${out.reclaimed.length} r2DeleteFailed=${out.r2DeleteFailed.length}`
           + ` purged=${purge.purged} purgeFailed=${purge.failed} status=${bad ? 'fail' : 'ok'}\n`);
@@ -265,6 +322,7 @@ export function createApi({
       if (await aiRoute(req, res, ctx)) return true;
       if (await authRoute(req, res, ctx)) return true;
       if (await orgsRoute(req, res, ctx)) return true;
+      if (await orgBillingRoute(req, res, ctx)) return true;
       if (await orgPracticeRoute(req, res, ctx)) return true;
       if (await videosRoute(req, res, ctx)) return true;
       if (await sessionsRoute(req, res, ctx)) return true;
@@ -297,5 +355,10 @@ export function createApi({
       send(res, 500, { error: 'internal_error' });
       return true;
     }
-  };
+  }
+  // 退会した人の契約を止めそこねた分を、起動時と 1 時間ごとに試し直す(index.js)。
+  api.retryBilling = () => { billing?.cancelOrphans().catch(() => {}); };
+  // 起動のあとに呼ぶ: まだ Drive に写していない動画を拾う。
+  api.kickDriveBackup = () => backup?.kick();
+  return api;
 }

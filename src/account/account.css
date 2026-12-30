@@ -65,3 +65,7 @@
 }
 .ac-org-switch { margin-bottom: 12px; }
 .ac-org-switch-btn[aria-pressed="true"] { background: var(--ac-blue); color: #fff; }
+.ac-progress { width: 100%; height: 10px; margin: 0 0 12px; accent-color: var(--ac-blue); }
+.ac-progress[data-state="near"] { accent-color: #b06000; }
+.ac-progress[data-state="full"] { accent-color: var(--ac-danger); }
+.ac-storage-law { margin: 12px 0 0; }

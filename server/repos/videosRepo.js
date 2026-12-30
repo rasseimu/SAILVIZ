@@ -26,6 +26,8 @@ const rowOf = (r) => (r ? {
   archivedAt: r.archived_at == null ? null : Number(r.archived_at),
   r2DeletedAt: r.r2_deleted_at == null ? null : Number(r.r2_deleted_at),
   archivingStartedAt: r.archiving_started_at == null ? null : Number(r.archiving_started_at),
+  driveBackup: r.drive_backup ?? null,
+  driveBackupAt: r.drive_backup_at == null ? null : Number(r.drive_backup_at),
 } : null);
 
 const purgeRow = (r) => (r ? {
@@ -44,7 +46,7 @@ export function createVideosRepo({ db }) {
     get: db.prepare('SELECT * FROM videos WHERE id = ?'),
     dup: db.prepare('SELECT * FROM videos WHERE org_id = ? AND uploader_user_id = ? AND original_name = ? AND recorded_at = ?'),
     byDay: db.prepare('SELECT * FROM videos WHERE org_id = ? AND practice_date = ? ORDER BY recorded_at, id'),
-    archivable: db.prepare(`SELECT * FROM videos WHERE (status = 'ready' AND created_at <= ?)
+    archivable: db.prepare(`SELECT * FROM videos WHERE (status = 'ready' AND drive_backup = 'copied' AND created_at <= ?)
       OR (status = 'archiving' AND archiving_started_at IS NOT NULL AND archiving_started_at <= ?) ORDER BY created_at, id`),
     reclaim: db.prepare("UPDATE videos SET archiving_started_at = ? WHERE id = ? AND status = 'archiving' AND archiving_started_at = ?"),
     insert: db.prepare(`INSERT INTO videos
@@ -54,7 +56,15 @@ export function createVideosRepo({ db }) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     setTarget: db.prepare(`UPDATE videos SET target_session_id = ?, target_confidence = ?, also_in_shot = ?,
       target_source = ?, filmed_from_session_id = ? WHERE id = ?`),
-    restart: db.prepare("UPDATE videos SET r2_upload_id = ?, size_bytes = ?, duration_s = ? WHERE id = ? AND status = 'uploading'"),
+    restart: db.prepare("UPDATE videos SET r2_upload_id = ?, size_bytes = ?, duration_s = ?, upload_started_at = COALESCE(?, upload_started_at) WHERE id = ? AND status = 'uploading'"),
+    backupPending: db.prepare(`SELECT * FROM videos WHERE org_id = ? AND status = 'ready' AND drive_backup IS NULL
+      AND (drive_backup_started_at IS NULL OR drive_backup_started_at <= ?) ORDER BY created_at, id`),
+    backupClaim: db.prepare(`UPDATE videos SET drive_backup_started_at = ?, archive_attempted = 1 WHERE id = ? AND status = 'ready'
+      AND drive_backup IS NULL AND (drive_backup_started_at IS NULL OR drive_backup_started_at <= ?)`),
+    backupFinish: db.prepare(`UPDATE videos SET drive_backup = ?, drive_file_id = ?, drive_backup_at = ?, drive_backup_started_at = NULL
+      WHERE id = ? AND drive_backup_started_at = ?`),
+    backupRelease: db.prepare('UPDATE videos SET drive_backup_started_at = NULL WHERE id = ? AND drive_backup_started_at = ?'),
+    backupClear: db.prepare('UPDATE videos SET drive_backup = NULL, drive_backup_at = NULL, drive_file_id = NULL WHERE id = ?'),
     setOffset: db.prepare('UPDATE videos SET offset_ms = ? WHERE id = ?'),
     purgeInsert: db.prepare(`INSERT INTO video_purges (video_id, r2_key, r2_upload_id, drive_file_id, was_archiving, archive_attempted, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)`),
@@ -140,8 +150,8 @@ export function createVideosRepo({ db }) {
     },
 
     // uploading のまま、アップロードをやり直す(新しい upload id・大きさ・長さを同時に)。uploading でなければ何もせず false。
-    restartUpload(id, { r2UploadId, sizeBytes, durationS }) {
-      return Number(q.restart.run(r2UploadId, sizeBytes, durationS, id).changes) > 0;
+    restartUpload(id, { r2UploadId, sizeBytes, durationS, nowMs = null }) {
+      return Number(q.restart.run(r2UploadId, sizeBytes, durationS, nowMs, id).changes) > 0;
     },
 
     // 行が無ければ null(消された)。
@@ -178,8 +188,18 @@ export function createVideosRepo({ db }) {
     // 録画時刻の昇順。
     listByDay: (orgId, date) => q.byDay.all(orgId, date).map(rowOf),
 
-    // アーカイブ対象: ready で作成から ageMs 以上たった動画、と、archiving のまま staleMs 以上止まった動画(中断の拾い直し)。
+    // アーカイブ対象: Drive に写し終えた ready で作成から ageMs 以上たった動画、と、archiving のまま staleMs 以上止まった動画(中断の拾い直し)。
     listArchivable: (nowMs, ageMs, staleMs) => q.archivable.all(nowMs - ageMs, nowMs - (staleMs ?? Infinity)).map(rowOf),
+
+    // Drive への自動バックアップがまだの動画(古い順)。写している最中のものは、確保が staleBefore 以前なら含む。
+    listBackupPending: (orgId, staleBefore) => q.backupPending.all(orgId, staleBefore).map(rowOf),
+    // 写し始めの確保(compare-and-set)。取れたら true。
+    claimBackup: (id, token, staleBefore) => Number(q.backupClaim.run(token, id, staleBefore).changes) > 0,
+    // 確保(token)を持っているときだけ結果を書く。state は 'copied'(driveFileId は写しの ID)か 'present'(null)。
+    finishBackup: (id, token, { state, driveFileId, at }) => Number(q.backupFinish.run(state, driveFileId, at, id, token).changes) > 0,
+    releaseBackup: (id, token) => { q.backupRelease.run(id, token); },
+    // 写しが Drive から消えていたとき、まだの状態に戻す。
+    clearBackup: (id) => { q.backupClear.run(id); },
 
     // 止まった archiving 行の確保し直し(compare-and-set: 確保時刻が oldStartedAt のときだけ)。取れたら true。
     reclaimArchiving: (id, oldStartedAt, newStartedAt) => Number(q.reclaim.run(newStartedAt, id, oldStartedAt).changes) > 0,
