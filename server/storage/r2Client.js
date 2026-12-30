@@ -79,9 +79,12 @@ export function createR2Client({ accountId, bucket, accessKeyId, secretAccessKey
       await ok(await send('POST', key, `?uploadId=${encodeURIComponent(uploadId)}`, xml), 'complete');
     },
 
-    // 古いオブジェクト(Content-Type なし)でも video/mp4 で返させる。
-    presignGet: (key, expiresS) => presignUrl({
-      method: 'GET', url: urlOf(key, `?response-content-type=${encodeURIComponent(VIDEO_TYPE)}`), ...base, now: new Date(now()), expiresS,
+    // 1 回の PUT で送る小さい実体(写真)用。
+    presignPut: (key, expiresS) => presignUrl({ method: 'PUT', url: urlOf(key), ...base, now: new Date(now()), expiresS }),
+
+    // 古いオブジェクト(Content-Type なし)でも type で返させる。
+    presignGet: (key, expiresS, type = VIDEO_TYPE) => presignUrl({
+      method: 'GET', url: urlOf(key, `?response-content-type=${encodeURIComponent(type)}`), ...base, now: new Date(now()), expiresS,
     }),
 
     async getStream(key) {
