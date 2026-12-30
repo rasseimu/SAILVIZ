@@ -56,7 +56,7 @@ export function createVideosRepo({ db }) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     setTarget: db.prepare(`UPDATE videos SET target_session_id = ?, target_confidence = ?, also_in_shot = ?,
       target_source = ?, filmed_from_session_id = ? WHERE id = ?`),
-    restart: db.prepare("UPDATE videos SET r2_upload_id = ?, size_bytes = ?, duration_s = ? WHERE id = ? AND status = 'uploading'"),
+    restart: db.prepare("UPDATE videos SET r2_upload_id = ?, size_bytes = ?, duration_s = ?, upload_started_at = COALESCE(?, upload_started_at) WHERE id = ? AND status = 'uploading'"),
     backupPending: db.prepare(`SELECT * FROM videos WHERE org_id = ? AND status = 'ready' AND drive_backup IS NULL
       AND (drive_backup_started_at IS NULL OR drive_backup_started_at <= ?) ORDER BY created_at, id`),
     backupClaim: db.prepare(`UPDATE videos SET drive_backup_started_at = ?, archive_attempted = 1 WHERE id = ? AND status = 'ready'
@@ -150,8 +150,8 @@ export function createVideosRepo({ db }) {
     },
 
     // uploading のまま、アップロードをやり直す(新しい upload id・大きさ・長さを同時に)。uploading でなければ何もせず false。
-    restartUpload(id, { r2UploadId, sizeBytes, durationS }) {
-      return Number(q.restart.run(r2UploadId, sizeBytes, durationS, id).changes) > 0;
+    restartUpload(id, { r2UploadId, sizeBytes, durationS, nowMs = null }) {
+      return Number(q.restart.run(r2UploadId, sizeBytes, durationS, nowMs, id).changes) > 0;
     },
 
     // 行が無ければ null(消された)。

@@ -2,8 +2,8 @@
 // メール送信のアダプタ。差し替え可能にしてあり、log(リンクをログに出すだけ)・brevo(S2.8)・テスト用スタブがある。
 // MAIL_PROVIDER=log(既定)| brevo。
 // 本文の組み立てもここ。リンクは Web のページ(2026-10-12 決定): /verify-email?token=… と /reset-password?token=…
-// アダプタの形: { send({ to, kind, url, text }) -> Promise<void> }。kind は 'verify' | 'reset' | 'report'。
-// 'report'(運営への通報の通知。016)はリンクを持たず、本文(text)をそのまま送る。
+// アダプタの形: { send({ to, kind, url, text }) -> Promise<void> }。kind は 'verify' | 'reset' | 'report' | 'storage_near' | 'storage_full'。
+// 'report'(運営への通報の通知。016)と 'storage_*'(容量の知らせ。025)はリンクを持たず、本文(text)をそのまま送る。
 
 export function buildLink(baseUrl, kind, token) {
   const base = String(baseUrl).replace(/\/+$/, '');
@@ -36,7 +36,8 @@ export function createStubMailer() {
   };
 }
 
-const SUBJECTS = { verify: 'SailViz: メールアドレスの確認', reset: 'SailViz: パスワードの再設定', report: 'SailViz: 通報がありました' };
+const SUBJECTS = { verify: 'SailViz: メールアドレスの確認', reset: 'SailViz: パスワードの再設定', report: 'SailViz: 通報がありました',
+  storage_near: 'SailViz: 動画の保存容量が残り少なくなっています', storage_full: 'SailViz: 動画の保存容量がいっぱいです' };
 const INTROS = {
   verify: 'SailViz にご登録ありがとうございます。次のリンクを開いてメールアドレスを確認してください。',
   reset: 'パスワードの再設定を受け付けました。次のリンクを開いて新しいパスワードを設定してください。',

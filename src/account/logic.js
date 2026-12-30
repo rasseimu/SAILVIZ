@@ -227,6 +227,42 @@ export function pickOrg(orgs, preferredId) {
   return list.find((o) => o.id === preferredId) || list[0] || null;
 }
 
+const gbText = (n) => { const v = Number(n) / 1e9; return `${v >= 100 || Number.isInteger(v) ? Math.round(v) : v.toFixed(1)}GB`; };
+
+// 保存容量のカード(GET /api/orgs/:id/storage と、管理者だけ GET …/billing)を表示用の状態にする。
+// action は 'checkout'(申し込む)| 'portal'(支払いの管理)| null。
+const jpDate = (ms) => (ms ? new Date(ms).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long', day: 'numeric' }) : '');
+// アカウントのページの「支払い中の容量の追加」の 1 行(GET /api/billing/mine の 1 件)。
+export function payingText(s) {
+  const d = jpDate(s.periodEnd);
+  const name = `「${s.orgName || '組織'}」`;
+  if (s.status !== 'active' && s.status !== 'trialing') return `${name}: 支払いを確認できませんでした。`;
+  if (s.cancelAtPeriodEnd) return `${name}: ${d ? `${d} に` : ''}終わります。`;
+  return `${name}${d ? `: 次の更新日は ${d}` : ''}`;
+}
+
+export function storageView(storage, billing) {
+  if (!storage || typeof storage.usedBytes !== 'number') return null;
+  const limited = typeof storage.limitBytes === 'number';
+  const usage = limited ? `${gbText(storage.usedBytes)} / ${gbText(storage.limitBytes)}` : gbText(storage.usedBytes);
+  const percent = limited && storage.limitBytes > 0 ? Math.min(100, Math.round((storage.usedBytes / storage.limitBytes) * 100)) : null;
+  const note = storage.state === 'full' ? '容量がいっぱいです。新しい動画はアップロードできません。今ある動画は消えません。要らない動画を消すと、その分空きます。'
+    : storage.state === 'near' ? '残りが少なくなっています。いっぱいになると、新しい動画をアップロードできません。今ある動画は消えません。' : '';
+  const sub = billing?.subscription;
+  const out = { usage, percent, state: storage.state, note, plan: '', action: null, actionLabel: '' };
+  if (sub?.open) {
+    const d = jpDate(sub.periodEnd);
+    out.plan = sub.status === 'past_due' || sub.status === 'unpaid' ? '支払いを確認できませんでした。カードの情報を確かめてください。'
+      : sub.cancelAtPeriodEnd ? `容量の追加は${d ? ` ${d} に` : ''}終わります。終わったあとも、今ある動画は消えません。`
+        : `容量を追加しています${d ? `(次の更新日: ${d})` : ''}。`;
+    if (sub.mine) { out.action = 'portal'; out.actionLabel = '支払いの管理・解約'; } else out.plan += ' 支払いを管理できるのは、申し込んだ人だけです。';
+  } else if (billing?.available) {
+    out.plan = `容量を ${gbText(billing.plan.limitBytes)} に増やせます。月 ${Number(billing.plan.priceYen).toLocaleString('ja-JP')} 円(税込)で、1 か月ごとに自動で更新します。いつでも解約でき、その月の終わりまで使えます。`;
+    out.action = 'checkout'; out.actionLabel = '容量の追加を申し込む';
+  }
+  return out;
+}
+
 export function orgRoleLabel(isAdmin) {
   return isAdmin === true ? '管理者' : 'メンバー';
 }

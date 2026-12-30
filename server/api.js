@@ -33,7 +33,11 @@ import { createRaceResultService } from './raceResultService.js';
 import { createPracticeAccess } from './practiceAccess.js';
 import { createStudyCommentsRoute } from './routes/studyComments.js';
 import { createVideoTargetService } from './videoTargetService.js';
-import { resolveVideoConfig } from './config.js';
+import { resolveVideoConfig, resolveStorageConfig } from './config.js';
+import { createOrgBillingRoute } from './routes/orgBilling.js';
+import { createOrgStorageService } from './orgStorageService.js';
+import { createOrgBillingService } from './orgBillingService.js';
+import { createStripeClient } from './stripeClient.js';
 import { createR2Client } from './storage/r2Client.js';
 import { createDriveClient } from './storage/driveClient.js';
 import { createMailer } from './mail.js';
@@ -54,16 +58,31 @@ const backupSummary = (o) => `summary copied=${o.copied.length} present=${o.pres
 export function createApi({
   legacyMembers = [], // 従来の名簿 [{ family, given, kana }](server/config.js の resolveLegacyMembers)
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, goals, calendar, videoComments, videos, comments, races, shares, blocks, reportMailTo, r2, drive, driveBackup, purgeTimeoutMs, purgeBudgetMs,
+  migrationOrgId, sessions, app, goals, calendar, videoComments, videos, comments, races, shares, blocks, reportMailTo, orgBilling, storageConfig, r2, drive, driveBackup, purgeTimeoutMs, purgeBudgetMs,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
   // メール送信(確認・再設定メールと、通報の運営への通知)。
   const apiMailer = mailer || createMailer({ redactToken: process.env.NODE_ENV === 'production' });
+  // 組織の保存容量の上限と支払い(025)。orgBilling(orgBillingRepo)は STORAGE=db のときだけ。storageConfig はテスト用の差し替え(省略時は環境変数)。
+  const storageCfg = storageConfig ?? resolveStorageConfig(process.env);
+  const appBaseUrl = baseUrl || 'http://localhost:8000';
+  const billing = accounts && orgBilling && storageCfg.stripe
+    ? createOrgBillingService({
+      repo: orgBilling, accounts, priceId: storageCfg.stripe.priceId, baseUrl: appBaseUrl, now: authOptions.now,
+      stripe: createStripeClient({ secretKey: storageCfg.stripe.secretKey, fetch: storageCfg.stripe.fetch }),
+    }) : null;
+  const orgStorage = accounts && orgBilling
+    ? createOrgStorageService({
+      repo: orgBilling, accounts, mailer: apiMailer, baseUrl: appBaseUrl, freeBytes: storageCfg.freeBytes, unlimitedOrgIds: storageCfg.unlimitedOrgIds,
+      canBuy: !!billing, now: authOptions.now,
+    }) : null;
+  const orgBillingRoute = createOrgBillingRoute({ storage: orgStorage, billing, repo: orgBilling, accounts, webhookSecret: storageCfg.stripe?.webhookSecret });
   const authRoute = accounts
     ? createAuthRoute({
       accounts, mailer: apiMailer, baseUrl: baseUrl || 'http://localhost:8000', writeToken: token,
       secureCookie: process.env.NODE_ENV === 'production' ? '; Secure' : '', migrationOrgId,
+      onUserDeleted: () => { billing?.cancelOrphans().catch(() => {}); }, // 支払っている人の退会: 次の更新で契約を止める
       videos, onVideosReleased: () => { runPurge({ ...purgeDeps, log: purgeLog }).catch(() => {}); },
       // 退会で記録が消えた練習日は、動画の撮影対象を残りの記録で判定し直す。
       onSessionsErased: (days) => { for (const d of days) videoTarget?.retargetDay(d.orgId, d.date); }, ...authOptions,
@@ -111,6 +130,7 @@ export function createApi({
     videos: accounts ? videos : null, sessions: accounts ? sessions : null, r2: r2Client, drive: driveClient, getExpiresS: videoCfg.getExpiresS, now: authOptions.now, putExpiresS: videoCfg.putExpiresS,
     onVideoReady: (id) => { backup?.kick(); return videoTarget?.retargetVideo(id); },
     onOffsetChanged: videoTarget ? (id) => videoTarget.retargetVideo(id) : undefined,
+    quota: orgStorage,
     onDeleted: (id) => { purgeById(id, { ...purgeDeps, log: purgeLog }).catch(() => {}); },
   });
   // レースの結果(016)。確定した記録から、フィニッシュ時刻と旋回を計算して保存する(finalize のあと・参加に記録を付けたとき・レースの設定を直したとき)。
@@ -302,6 +322,7 @@ export function createApi({
       if (await aiRoute(req, res, ctx)) return true;
       if (await authRoute(req, res, ctx)) return true;
       if (await orgsRoute(req, res, ctx)) return true;
+      if (await orgBillingRoute(req, res, ctx)) return true;
       if (await orgPracticeRoute(req, res, ctx)) return true;
       if (await videosRoute(req, res, ctx)) return true;
       if (await sessionsRoute(req, res, ctx)) return true;
@@ -335,6 +356,8 @@ export function createApi({
       return true;
     }
   }
+  // 退会した人の契約を止めそこねた分を、起動時と 1 時間ごとに試し直す(index.js)。
+  api.retryBilling = () => { billing?.cancelOrphans().catch(() => {}); };
   // 起動のあとに呼ぶ: まだ Drive に写していない動画を拾う。
   api.kickDriveBackup = () => backup?.kick();
   return api;

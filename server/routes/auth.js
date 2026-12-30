@@ -62,7 +62,7 @@ export const publicUser = (u) => ({
 // 設定を束ねた状態を作る。テストでは now・hashParams・mailer を差し替える。
 export function createAuthRoute({
   accounts, mailer, baseUrl, writeToken, now = () => Date.now(), hashParams = SCRYPT_PARAMS, secureCookie = '', migrationOrgId = '',
-  logger = console.error, videos = null, onVideosReleased = () => {}, onSessionsErased = () => {}, hash = hashPassword, // hash: テストでハッシュ計算中の競合を再現するための差し替え口
+  logger = console.error, videos = null, onVideosReleased = () => {}, onSessionsErased = () => {}, onUserDeleted = () => {}, hash = hashPassword, // hash: テストでハッシュ計算中の競合を再現するための差し替え口
 }) {
   const limiters = Object.fromEntries(Object.entries(LIMITS).map(([k, v]) => [k, createRateLimiter(v)]));
   // 本人に返す自分の情報。公開 ID は、最初に必要になったここで割り当てる。
@@ -393,6 +393,7 @@ export function createAuthRoute({
         videos?.releaseUploader(uid, now());
       });
       try { onVideosReleased(); } catch (e) { logger(`[auth] onVideosReleased failed: ${e?.name ?? 'Error'}`); }
+      try { onUserDeleted(uid); } catch (e) { logger(`[auth] onUserDeleted failed: ${e?.name ?? 'Error'}`); }
       try { onSessionsErased(erasedDays); } catch (e) { logger(`[auth] onSessionsErased failed: ${e?.name ?? 'Error'}`); }
       send(res, 200, { ok: true }, clearCookie());
     },
