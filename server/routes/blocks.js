@@ -1,10 +1,10 @@
 // server/routes/blocks.js
 // アプリ向け API のうちユーザーのブロック(017。user_blocks)。設計書 docs/superpowers/specs/2026-12-22-practice-delete-block-design.md の「ブロック(サーバ)」。
-//   POST   /api/blocks { targetType: race|video|comment, targetId } → 201 { block: { id, displayName, createdAt } }(同じ人を既にブロックしていれば 200 で同じ形・同じ id)
+//   POST   /api/blocks { targetType: race|video|comment|photo, targetId } → 201 { block: { id, displayName, createdAt } }(同じ人を既にブロックしていれば 200 で同じ形・同じ id)
 //   GET    /api/blocks      → { blocks: [{ id, displayName, createdAt }] }(新しい順)
 //   DELETE /api/blocks/:id  → 204(自分のブロックだけ。ほかの人のもの・無い id は 404)
 // ブロックは、見ているコンテンツから作る。サーバがその作成者を割り出す(相手の userId・メールは受け取らず、応答にも出さない。出すのは表示名だけ)。
-//   レース = 作った人(races.created_by_user_id)、動画 = アップロードした人(videos.uploader_user_id)、
+//   レース = 作った人(races.created_by_user_id)、動画・写真 = アップロードした人(uploader_user_id)、
 //   コメント = 書いた人(comments.author_user_id。旧動画コメント video_comments の id も comment で受ける)。
 // 作れる条件: その対象を読めること(通報と同じ規則 server/targetAccess.js。読めない対象は無い対象と同じ 404)、作成者がいること(いない・退会済みは 404)、
 // 作成者が自分でないこと(自分なら 422 invalid_input)。
@@ -23,7 +23,7 @@ import { createTargetReadable } from '../targetAccess.js';
 const dec = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
 const ITEM_RE = /^\/api\/blocks\/([^/]+)$/;
 
-export function createBlocksRoute({ blocks, comments = null, access = null, accounts, races = null, videos = null, videoComments = null, store = null, now = () => Date.now() }) {
+export function createBlocksRoute({ blocks, comments = null, access = null, accounts, races = null, videos = null, photos = null, videoComments = null, store = null, now = () => Date.now() }) {
   const readable = createTargetReadable({ comments, access, races });
 
   // 旧動画コメント(video_comments)を主体が読めるか(routes/videoComments.js の commentRoute と同じ規則)。読めれば行、読めなければ null。
@@ -46,6 +46,7 @@ export function createBlocksRoute({ blocks, comments = null, access = null, acco
         // 組織の部員として読める動画は名前を出してよい。レースの共有でしか読めない動画(ほかの組織・組織の外の人)は出さない。
         return { authorId: videos?.get(targetId)?.uploaderUserId ?? null, label: access.video(subject, targetId) ? null : VIDEO_UPLOADER_LABEL };
       }
+      if (targetType === 'photo') return { authorId: photos?.get(targetId)?.uploaderUserId ?? null, label: null }; // 読めるのは部員だけ
       return { authorId: comments.get(targetId)?.authorUserId ?? null, label: null };
     }
     if (targetType === 'comment') {

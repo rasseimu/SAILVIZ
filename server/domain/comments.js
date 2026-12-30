@@ -22,7 +22,7 @@ export const COMMENT_TARGET_TYPES = ['day', 'session', 'video', 'note', 'goal', 
 export const COMMENT_ATTRIBUTES = ['rig', 'start', 'upwind', 'reach', 'downwind', 'tactics']; // 保存と応答はこの順
 export const MENTIONS_MAX = 20;
 export const COMMENT_TAGS = ['good', 'issue'];
-export const REPORT_TARGET_TYPES = ['race', 'video', 'comment'];
+export const REPORT_TARGET_TYPES = ['race', 'video', 'comment', 'photo'];
 export const REPORT_REASON_MAX = 500;
 export const TARGET_ID_MAX = 200;
 
@@ -177,6 +177,9 @@ export function canReadNote(subject, ownerUserId) {
 export function canReadVideo(subject, video) {
   return !!video && isUser(subject) && video.status !== 'uploading' && video.status !== 'failed' && isMemberOfOrg(subject, video.orgId);
 }
+
+// 写真(photosRepo の形 { orgId, status }): 動画と同じ規則。
+export const canReadPhoto = canReadVideo;
 
 // 記録: policy.canRead に従い、確定した記録だけ。part は { row: rec_sessions の行, target: policy の対象 }。
 export function canReadSession(subject, part) {

@@ -7,10 +7,10 @@
 // videos が無いサーバ(テスト)では、動画は常に空。
 // partsOfDay(絞り込み前の中身)は、共有リンクで読める人の規則(readableViaShare。routes/shares.js)が使う。
 import { sessionTarget } from './routes/sessions.js';
-import { readableInDay, canReadVideo, canReadNote } from './domain/comments.js';
+import { readableInDay, canReadVideo, canReadPhoto, canReadNote } from './domain/comments.js';
 import { canReadShared, parseGoalTargetId } from './domain/progressBoard.js';
 
-export function createPracticeAccess({ app, sessions, videos = null, comments = null, calendar = null, accounts = null }) {
+export function createPracticeAccess({ app, sessions, videos = null, photos = null, comments = null, calendar = null, accounts = null }) {
   const sessionPart = (row) => ({ row, target: sessionTarget(sessions, row) });
 
   // 練習日 1 つの全部(読めるかは見ない)。無ければ null。
@@ -50,6 +50,12 @@ export function createPracticeAccess({ app, sessions, videos = null, comments = 
     return canReadVideo(subject, v) ? v : null;
   };
 
+  // 写真が主体に読めれば行、読めない・無ければ null。
+  const photo = (subject, photoId) => {
+    const p = photos?.get(photoId) ?? null;
+    return canReadPhoto(subject, p) ? p : null;
+  };
+
   // コメントの対象(day・session・video・note)が主体に読めれば { orgId }(day は練習日のコメントを読める人だけ。session・video はその記録・動画が読める人。
   // note は本人だけ)(コメントに付ける組織。個人の練習日と note は null)、読めなければ null。
   const target = (subject, type, id) => {
@@ -87,5 +93,5 @@ export function createPracticeAccess({ app, sessions, videos = null, comments = 
     return target(subject, c.targetType, c.targetId);
   };
 
-  return { day, dayIdsOfVideo, daysOfVideo, session, video, target, comment, sharedReadable, partsOfDay };
+  return { day, dayIdsOfVideo, daysOfVideo, session, video, photo, target, comment, sharedReadable, partsOfDay };
 }

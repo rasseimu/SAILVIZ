@@ -22,6 +22,7 @@ import { createProgressBoardRoute } from './routes/progressBoard.js';
 import { createReflectionExtrasRoute } from './routes/reflectionExtras.js';
 import { createPracticeDaysRoute } from './routes/practiceDays.js';
 import { createVideosRoute, createVideoStreamer } from './routes/videos.js';
+import { createPhotosRoute } from './routes/photos.js';
 import { createVideoCommentsRoute } from './routes/videoComments.js';
 import { createCommentsRoute } from './routes/comments.js';
 import { createReflectionFeedRoute } from './routes/reflectionFeed.js';
@@ -46,6 +47,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { runArchive } from './jobs/archive.js';
 import { createDriveBackupRunner, runDriveBackup } from './jobs/driveBackup.js';
 import { runPurge, purgeById } from './jobs/purgeVideos.js';
+import { runPhotoPurge } from './jobs/purgePhotos.js';
 import { join } from 'node:path';
 import { DELETED_DIR_NAME, saveDeleted } from './deletedData.js';
 import { describeError } from './domain/errorLog.js';
@@ -58,7 +60,7 @@ const backupSummary = (o) => `summary copied=${o.copied.length} present=${o.pres
 export function createApi({
   legacyMembers = [], // 従来の名簿 [{ family, given, kana }](server/config.js の resolveLegacyMembers)
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, goals, calendar, videoComments, videos, comments, races, shares, blocks, reportMailTo, orgBilling, storageConfig, r2, drive, driveBackup, purgeTimeoutMs, purgeBudgetMs,
+  migrationOrgId, sessions, app, goals, calendar, videoComments, videos, photos, comments, races, shares, blocks, reportMailTo, orgBilling, storageConfig, r2, drive, driveBackup, purgeTimeoutMs, purgeBudgetMs,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
@@ -83,7 +85,7 @@ export function createApi({
       accounts, mailer: apiMailer, baseUrl: baseUrl || 'http://localhost:8000', writeToken: token,
       secureCookie: process.env.NODE_ENV === 'production' ? '; Secure' : '', migrationOrgId,
       onUserDeleted: () => { billing?.cancelOrphans().catch(() => {}); }, // 支払っている人の退会: 次の更新で契約を止める
-      videos, onVideosReleased: () => { runPurge({ ...purgeDeps, log: purgeLog }).catch(() => {}); },
+      videos, photos, onVideosReleased: () => { runPurge({ ...purgeDeps, log: purgeLog }).catch(() => {}); purgePhotos(); },
       // 退会で記録が消えた練習日は、動画の撮影対象を残りの記録で判定し直す。
       onSessionsErased: (days) => { for (const d of days) videoTarget?.retargetDay(d.orgId, d.date); }, ...authOptions,
     })
@@ -111,6 +113,11 @@ export function createApi({
   // 削除した動画の実体(R2)の後始末。Drive の写しは消さない。応答のあとに 1 本ずつ、退会のあとはまとめて試す(失敗は行を残す。夜間ジョブが拾い直す)。
   const purgeDeps = { videos, r2: r2Client, timeoutMs: purgeTimeoutMs };
   const purgeLog = (m) => console.error(m);
+  // 写真の後始末。消すたびに、残っている分もまとめて試す(夜間ジョブも拾い直す)。
+  const photoPurgeDeps = { photos, r2: r2Client, now: authOptions.now || Date.now, timeoutMs: purgeTimeoutMs, log: purgeLog };
+  const purgePhotos = () => { runPhotoPurge(photoPurgeDeps).catch(() => {}); };
+  // 練習の写真(024)。photos が無ければ 503。
+  const photosRoute = createPhotosRoute({ photos: accounts ? photos : null, r2: r2Client, getExpiresS: videoCfg.getExpiresS, now: authOptions.now, onDeleted: purgePhotos });
   // 部の Drive への自動バックアップ。設定(GDRIVE_BACKUP_*)がそろったときだけ。
   // 本番はリクエストが無いとマシンが休止するので、自分自身への HTTP リクエスト(下の /api/jobs/drive-backup)として走らせる。
   const backupTarget = driveBackup !== undefined ? driveBackup : videoCfg.backup;
@@ -157,7 +164,7 @@ export function createApi({
     repo: accounts ? videoComments : null, accounts, now: authOptions.now,
   });
   // 練習日・記録・動画を主体が読めるかの窓口(練習日 API・コメント・通報が共有。規則は domain/comments.js の 1 か所)。
-  const practiceAccess = accounts && app && sessions ? createPracticeAccess({ app, sessions, videos, comments, calendar, accounts }) : null;
+  const practiceAccess = accounts && app && sessions ? createPracticeAccess({ app, sessions, videos, photos, comments, calendar, accounts }) : null;
   // コメントを作るときの、時刻・走り・レースの判定(018。コメントと共有リンクが共用する)。
   const commentMoment = practiceAccess
     ? createCommentMomentService({ sessions, videos, races: accounts ? races : null, access: practiceAccess }) : null;
@@ -176,7 +183,7 @@ export function createApi({
   // ユーザーのブロック(017)。blocks(blocksRepo)は STORAGE=db のときだけ。無ければ 503。隠す側は下の ctx.getBlocked を各ルートが使う。
   const blocksRoute = createBlocksRoute({
     blocks: accounts ? blocks : null, comments: accounts ? comments : null, access: practiceAccess, accounts, races: accounts ? races : null,
-    videos: accounts ? videos : null, videoComments: accounts ? videoComments : null, store, now: authOptions.now,
+    videos: accounts ? videos : null, photos: accounts ? photos : null, videoComments: accounts ? videoComments : null, store, now: authOptions.now,
   });
   // 動画の再生(練習動画・レースに共有した動画・共有リンクの練習日の動画が同じ処理)。
   const videoStreamer = createVideoStreamer({ r2: r2Client, drive: driveClient, getExpiresS: videoCfg.getExpiresS, now: authOptions.now });
@@ -286,6 +293,8 @@ export function createApi({
           const queued = videos.listPurges().length;
           if (queued > 0) res.write(`purging ${queued}\n`); // 件数だけ(ids は出さない)
           purge = await runPurge({ ...purgeDeps, budgetMs: purgeBudgetMs, log: purgeLog });
+          const pp = await runPhotoPurge(photoPurgeDeps);
+          purge = { purged: purge.purged + pp.purged, failed: purge.failed + pp.failed };
         } catch (e) {
           console.error(`[purge] run aborted: ${e?.name ?? 'Error'}`);
           purge = { purged: 0, failed: 1 };
@@ -325,6 +334,7 @@ export function createApi({
       if (await orgBillingRoute(req, res, ctx)) return true;
       if (await orgPracticeRoute(req, res, ctx)) return true;
       if (await videosRoute(req, res, ctx)) return true;
+      if (await photosRoute(req, res, ctx)) return true;
       if (await sessionsRoute(req, res, ctx)) return true;
       if (await meRoute(req, res, ctx)) return true;
       if (await goalsRoute(req, res, ctx)) return true;
