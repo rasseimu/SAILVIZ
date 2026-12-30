@@ -511,7 +511,7 @@ function storageCard(org) {
     const s = await api('GET', `/api/orgs/${orgId}/storage`); // 契約を取り込んだあとの上限を読む
     const v = s.status === 200 ? storageView(s.json, b?.status === 200 ? b.json : null) : null;
     if (!card.isConnected || !v) return;
-    const kids = [h('h2', {}, '保存容量'), h('p', { id: 'ac-storage-usage' }, `動画の使用量: ${v.usage}`)];
+    const kids = [h('h2', {}, '保存容量'), h('p', { id: 'ac-storage-usage' }, `動画と写真の使用量: ${v.usage}`)];
     if (v.percent != null) kids.push(h('progress', { id: 'ac-storage-bar', class: 'ac-progress', max: '100', value: String(v.percent), 'data-state': v.state, 'aria-label': '使用量' }));
     if (v.note) kids.push(h('p', { id: 'ac-storage-note', class: 'ac-note' }, v.note));
     if (v.plan) kids.push(h('p', { id: 'ac-storage-plan', class: 'ac-note' }, v.plan));

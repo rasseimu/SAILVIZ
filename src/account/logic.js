@@ -246,14 +246,14 @@ export function storageView(storage, billing) {
   const limited = typeof storage.limitBytes === 'number';
   const usage = limited ? `${gbText(storage.usedBytes)} / ${gbText(storage.limitBytes)}` : gbText(storage.usedBytes);
   const percent = limited && storage.limitBytes > 0 ? Math.min(100, Math.round((storage.usedBytes / storage.limitBytes) * 100)) : null;
-  const note = storage.state === 'full' ? '容量がいっぱいです。新しい動画はアップロードできません。今ある動画は消えません。要らない動画を消すと、その分空きます。'
-    : storage.state === 'near' ? '残りが少なくなっています。いっぱいになると、新しい動画をアップロードできません。今ある動画は消えません。' : '';
+  const note = storage.state === 'full' ? '容量がいっぱいです。新しい動画と写真はアップロードできません。今あるものは消えません。要らない動画や写真を消すと、その分空きます。'
+    : storage.state === 'near' ? '残りが少なくなっています。いっぱいになると、新しい動画と写真をアップロードできません。今あるものは消えません。' : '';
   const sub = billing?.subscription;
   const out = { usage, percent, state: storage.state, note, plan: '', action: null, actionLabel: '' };
   if (sub?.open) {
     const d = jpDate(sub.periodEnd);
     out.plan = sub.status === 'past_due' || sub.status === 'unpaid' ? '支払いを確認できませんでした。カードの情報を確かめてください。'
-      : sub.cancelAtPeriodEnd ? `容量の追加は${d ? ` ${d} に` : ''}終わります。終わったあとも、今ある動画は消えません。`
+      : sub.cancelAtPeriodEnd ? `容量の追加は${d ? ` ${d} に` : ''}終わります。終わったあとも、今ある動画と写真は消えません。`
         : `容量を追加しています${d ? `(次の更新日: ${d})` : ''}。`;
     if (sub.mine) { out.action = 'portal'; out.actionLabel = '支払いの管理・解約'; } else out.plan += ' 支払いを管理できるのは、申し込んだ人だけです。';
   } else if (billing?.available) {

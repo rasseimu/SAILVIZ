@@ -22,11 +22,10 @@ export function createOrgStorageService({ repo, accounts, mailer, baseUrl, freeB
     return s.limitBytes == null || s.usedBytes + addBytes <= s.limitBytes;
   }
 
-  // 送りかけの動画をやり直して sizeBytes にしても収まるか。増えない分は、上限を超えていても受け付ける。
-  function fitsRestart(orgId, videoId, sizeBytes) {
-    const add = sizeBytes - repo.countedBytes(videoId, now());
-    return add <= 0 || fits(orgId, add);
-  }
+  // 送りかけの動画・写真をやり直して sizeBytes にしても収まるか。増えない分は、上限を超えていても受け付ける。
+  const fitsInstead = (orgId, counted, sizeBytes) => sizeBytes <= counted || fits(orgId, sizeBytes - counted);
+  const fitsRestart = (orgId, videoId, sizeBytes) => fitsInstead(orgId, repo.countedBytes(videoId, now()), sizeBytes);
+  const fitsPhoto = (orgId, photoId, bytes) => fitsInstead(orgId, repo.countedPhotoBytes(photoId, now()), bytes);
 
   // 管理者へのメール。80%・いっぱいで 1 回ずつ。80% を下回ったら、また送れるようにする。
   // refused は、上限に収まらず断ったとき(80% 以上なら、いっぱいとして知らせる。空きがあるのに大きすぎた 1 本では送らない)。
@@ -40,11 +39,11 @@ export function createOrgStorageService({ repo, accounts, mailer, baseUrl, freeB
     repo.setNotifiedLevel(orgId, level); // 先に印を付ける(同時の完了で二重に送らない)
     const org = accounts.getOrg(orgId);
     const lines = [
-      level === 100 ? `「${org.name}」の動画の保存容量がいっぱいになりました。` : `「${org.name}」の動画の保存容量が、残り少なくなっています。`,
+      level === 100 ? `「${org.name}」の保存容量がいっぱいになりました。` : `「${org.name}」の保存容量が、残り少なくなっています。`,
       `使用量: ${gb(s.usedBytes)} / ${gb(s.limitBytes)}`,
       '',
-      level === 100 ? '新しい動画は、容量が空くまでアップロードできません。今ある動画は消えず、これまでどおり見られます。' : '上限に達すると、新しい動画をアップロードできなくなります。今ある動画は消えません。',
-      '要らない動画を消すと、その分の容量が空きます。',
+      level === 100 ? '新しい動画と写真は、容量が空くまでアップロードできません。今あるものは消えず、これまでどおり見られます。' : '上限に達すると、新しい動画と写真をアップロードできなくなります。今あるものは消えません。',
+      '要らない動画や写真を消すと、その分の容量が空きます。',
       ...(canBuy ? ['', '容量を増やすには、次のページの「保存容量」から申し込めます。', `${String(baseUrl).replace(/\/+$/, '')}/account#org`] : []),
     ];
     for (const uid of accounts.listOrgAdmins(orgId)) {
@@ -56,5 +55,5 @@ export function createOrgStorageService({ repo, accounts, mailer, baseUrl, freeB
     }
   }
 
-  return { get, fits, fitsRestart, notify: (orgId, o) => notify(orgId, o).catch((e) => log(`[storage] notify failed: ${e?.name ?? 'Error'}`)), isLimited: (orgId) => freeBytes != null && !unlimited.has(orgId) };
+  return { get, fits, fitsRestart, fitsPhoto, notify: (orgId, o) => notify(orgId, o).catch((e) => log(`[storage] notify failed: ${e?.name ?? 'Error'}`)), isLimited: (orgId) => freeBytes != null && !unlimited.has(orgId) };
 }

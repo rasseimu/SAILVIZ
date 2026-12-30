@@ -114,7 +114,7 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
   // 組織の容量に収まらなければ 409 を返して true(管理者へも知らせる)。
   const refuseFull = (res, orgId) => {
     quota.notify(orgId, { refused: true });
-    err(res, 409, 'storage_full', '組織の保存容量が足りません。動画を消すか、組織の管理者に伝えてください');
+    err(res, 409, 'storage_full', '組織の保存容量が足りません。要らない動画や写真を消すか、組織の管理者に伝えてください');
   };
   const overQuota = (res, orgId, sizeBytes) => {
     if (!quota || quota.fits(orgId, sizeBytes)) return false;

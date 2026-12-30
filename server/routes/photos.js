@@ -8,6 +8,7 @@
 //   GET  /api/photos/:id → { photo }(URL の期限が切れたときの取り直し)
 //   DELETE /api/photos/:id → { ok: true }(アップロードした本人、またはその組織の管理者)
 // photo = { id, originalName, takenAt, width, height, sizeBytes, status, url, thumbUrl, expiresAt, canDelete, mine }。uploading の url は null。
+// 組織の保存容量の上限(025)に収まらない登録・やり直し・確定は 409 storage_full。
 // ブロック(017)した人の写真は、無い写真と同じ(一覧に出さず 404)。エラーは { error: { code, message } }。
 import { randomUUID } from 'node:crypto';
 import { send } from './http.js';
@@ -29,7 +30,15 @@ const sizesOk = (b) => intIn(b?.width, 100_000) && intIn(b?.height, 100_000) && 
 const sizesOf = (b) => ({ width: b.width, height: b.height, sizeBytes: b.sizeBytes, thumbBytes: b.thumbBytes });
 const dec = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
 
-export function createPhotosRoute({ photos, r2, getExpiresS = 7200, now = Date.now, onDeleted = () => {} }) {
+export function createPhotosRoute({ photos, r2, getExpiresS = 7200, now = Date.now, onDeleted = () => {}, quota = null }) {
+  // 組織の保存容量(025。動画と写真の合計)に収まらなければ 409 を返して true。photoId は、やり直し・確定する写真(新しい写真は null)。
+  const overQuota = (res, orgId, photoId, s) => {
+    if (!quota || quota.fitsPhoto(orgId, photoId, s.sizeBytes + s.thumbBytes)) return false;
+    quota.notify(orgId, { refused: true });
+    err(res, 409, 'storage_full', '組織の保存容量が足りません。要らない動画や写真を消すか、組織の管理者に伝えてください');
+    return true;
+  };
+
   const photoJson = (ctx, subject, p) => {
     const ready = p.status === 'ready' && !!r2;
     return {
@@ -58,11 +67,13 @@ export function createPhotosRoute({ photos, r2, getExpiresS = 7200, now = Date.n
     const size = sizesOf(b);
     const dup = photos.findDup({ orgId: b.orgId, uploaderUserId: subject.userId, originalName: b.originalName, takenAt: b.takenAt });
     if (dup) {
+      if (dup.status === 'uploading' && overQuota(res, b.orgId, dup.id, size)) return;
       const again = photos.restart(dup.id, { ...size, nowMs: now() });
       const p = photos.get(dup.id);
       send(res, 200, { photo: photoJson(ctx, subject, p), upload: again ? uploadOf(p) : null });
       return;
     }
+    if (overQuota(res, b.orgId, null, size)) return; // ここから行を作るまで await しない
     const id = randomUUID();
     const base = `photos/${b.orgId}/${b.practiceDate}/${id}`;
     const p = photos.create({
@@ -77,6 +88,8 @@ export function createPhotosRoute({ photos, r2, getExpiresS = 7200, now = Date.n
     try { b = await readJson(req); } catch { err(res, 422, 'invalid_input', 'JSON を読めません'); return; }
     if (!r2) { err(res, 503, 'photo_storage_unavailable', '写真の保存先が設定されていません'); return; }
     if (!sizesOk(b)) { err(res, 422, 'invalid_input', '写真の情報が正しくありません'); return; }
+    const cur = photos.get(id);
+    if (cur?.status === 'uploading' && overQuota(res, cur.orgId, id, b)) return;
     const again = photos.restart(id, { ...sizesOf(b), nowMs: now() });
     const p = photos.get(id);
     if (!p) { err(res, 404, 'not_found', '写真が見つかりません'); return; } // 本文を待つ間に消された
@@ -90,7 +103,8 @@ export function createPhotosRoute({ photos, r2, getExpiresS = 7200, now = Date.n
       const [full, thumb] = await Promise.all([r2.head(p.r2Key), r2.head(p.thumbKey)]);
       // 署名付き URL は長さを縛れないので、載った大きさが申告どおりかを確かめる。
       if (full?.size !== p.sizeBytes || thumb?.size !== p.thumbBytes) { err(res, 409, 'upload_incomplete', '送り終わっていません'); return; }
-      photos.markReady(p.id);
+      if (overQuota(res, p.orgId, p.id, p)) return; // 1 日たった送りかけは数えていないので、確定の前に見直す
+      if (photos.markReady(p.id)) quota?.notify(p.orgId);
     }
     const done = photos.get(p.id);
     if (!done) { err(res, 404, 'not_found', '写真が見つかりません'); return; } // 確かめている間に消された
@@ -130,6 +144,7 @@ export function createPhotosRoute({ photos, r2, getExpiresS = 7200, now = Date.n
     }
     photos.deleteWithPurge(p.id, now());
     send(res, 200, { ok: true });
+    quota?.notify(p.orgId);
     onDeleted();
     return true;
   };
