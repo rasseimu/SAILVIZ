@@ -1,5 +1,7 @@
 // server/storage/driveClient.js
 // Google Drive の最小クライアント(Phase 6)。fetch と now は差し替え可能(テストは偽物)。
+// 部の共有フォルダは部員のファイルも見る必要があるので、権限は drive(drive.file では見えない)。
+// 権限は Google 側では削除もできる強さだが、消す・ゴミ箱へ入れる・書き換える処理はここに置かない(部の決まり。test/drive-client.test.js で確かめる)。
 // アクセストークンは期限の 60 秒前まで使い回す。フォルダ作成・再開可能アップロード・Range 付きの取得。
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable';
@@ -41,23 +43,49 @@ export function createDriveClient({ clientId, clientSecret, refreshToken, fetch:
     return (await must(res, 'files.create')).id;
   }
 
+  const listAll = async (q, fields) => {
+    const out = []; let pageToken = null;
+    do {
+      const p = new URLSearchParams({ q, fields: `nextPageToken,files(${fields})`, pageSize: '1000', ...(pageToken ? { pageToken } : {}) });
+      const j = await must(await doFetch(`${API}/files?${p}`, { headers: await authed() }), 'files.list');
+      out.push(...(j.files ?? [])); pageToken = j.nextPageToken ?? null;
+    } while (pageToken);
+    return out;
+  };
+
   return {
     accessToken,
 
-    // 'root' から順に、無い階層だけ作る。最後のフォルダの ID を返す。
-    async ensureFolderPath(names) {
-      let parent = 'root';
-      for (const n of names) parent = (await findFolder(n, parent)) ?? (await createFolder(n, parent));
-      return parent;
+    // parentId の中の name のフォルダ。無ければ作る。
+    ensureFolder: async (name, parentId) => (await findFolder(name, parentId)) ?? createFolder(name, parentId),
+
+    // フォルダの中身。videoId・durationMs は、サーバが写したファイルなら付けた印から、部員のファイルなら Drive が調べた値から。
+    async listChildren(folderId) {
+      const fs = await listAll(`'${folderId}' in parents and trashed=false`, 'id,name,mimeType,size,createdTime,videoMediaMetadata(durationMillis),appProperties');
+      return fs.map((f) => {
+        const ms = f.appProperties?.sailvizDurationMs ?? f.videoMediaMetadata?.durationMillis;
+        return {
+          id: f.id, name: f.name, mimeType: f.mimeType, size: f.size == null ? null : Number(f.size), createdMs: Date.parse(f.createdTime),
+          videoId: f.appProperties?.sailvizVideoId ?? null, durationMs: ms == null ? null : Number(ms),
+        };
+      });
     },
 
-    async startResumable({ name, parentId, size, mimeType = 'video/mp4' }) {
+    // { size, trashed }。無ければ null。
+    async getFile(fileId) {
+      const res = await doFetch(`${API}/files/${encodeURIComponent(fileId)}?fields=size,trashed`, { headers: await authed() });
+      if (res.status === 404) return null;
+      const j = await must(res, 'files.get');
+      return { size: Number(j.size), trashed: j.trashed === true };
+    },
+
+    async startResumable({ name, parentId, size, mimeType = 'video/mp4', videoId, durationMs }) {
       const res = await doFetch(UPLOAD, {
         method: 'POST',
         headers: await authed({
           'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': mimeType, 'x-upload-content-length': String(size),
         }),
-        body: JSON.stringify({ name, parents: [parentId], mimeType }),
+        body: JSON.stringify({ name, parents: [parentId], mimeType, appProperties: { sailvizVideoId: videoId, sailvizDurationMs: String(durationMs) } }),
       });
       if (!res.ok) throw new Error(`Drive startResumable failed: ${res.status}`);
       const loc = res.headers.get('location');
@@ -77,20 +105,6 @@ export function createDriveClient({ clientId, clientSecret, refreshToken, fetch:
     async getSize(fileId) {
       const j = await must(await doFetch(`${API}/files/${encodeURIComponent(fileId)}?fields=size`, { headers: await authed() }), 'files.get');
       return Number(j.size);
-    },
-
-    // ファイルを消す。もう無い(404)のは成功扱い。
-    async del(fileId, { signal } = {}) {
-      const res = await doFetch(`${API}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE', headers: await authed({}, signal), ...(signal ? { signal } : {}) });
-      if (!res.ok && res.status !== 404) throw new Error(`Drive files.delete failed: ${res.status}`);
-    },
-
-    // 名前が一致するゴミ箱外のファイルの ID(アーカイブ中に消された動画の写しを探す)。
-    async findByName(name, { signal } = {}) {
-      const q = `name='${name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' and trashed=false`;
-      const url = `${API}/files?${new URLSearchParams({ q, fields: 'files(id)', pageSize: '100' })}`;
-      const j = await must(await doFetch(url, { headers: await authed({}, signal), ...(signal ? { signal } : {}) }), 'files.list');
-      return (j.files ?? []).map((f) => f.id);
     },
 
     // Range をそのまま Drive へ渡す。応答(206 など)はそのまま返す。

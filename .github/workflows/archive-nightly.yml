@@ -1,4 +1,5 @@
-# 夜間アーカイブ(R2 → Google Drive)。Fly は待機中のマシンを止めるので、HTTP で起こして走らせる。
+# 夜間: Google Drive への自動バックアップの取りこぼしを拾い、写し終えて 14 日たった動画を R2 から消す。
+# Fly は待機中のマシンを止めるので、HTTP で起こして走らせる。
 name: archive-nightly
 on:
   schedule:
@@ -23,7 +24,7 @@ jobs:
           JOB_TOKEN: ${{ secrets.JOB_TOKEN }}
           BASE_URL: ${{ github.event.inputs.base_url || 'https://sailviz-sit.fly.dev' }}
         # 応答は 1 本 1 行(件数と結果だけ。動画 id は含まない)、最後の行が summary。
-        # 失敗・R2 削除失敗・途中切れは job を失敗にする(GitHub が持ち主へメールする。R2 の 7 日ライフサイクル前に気づける)。
+        # 失敗・R2 削除失敗・途中切れは job を失敗にする(GitHub が持ち主へメールする)。
         run: |
           set -o pipefail
           curl -fsSN --max-time 1800 -X POST -H "Authorization: Bearer ${JOB_TOKEN}" "${BASE_URL}/api/jobs/archive" | tee archive.log
