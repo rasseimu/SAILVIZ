@@ -173,7 +173,9 @@ export function createApi({
   const commentsRoute = createCommentsRoute({ comments: accounts ? comments : null, access: practiceAccess, accounts, moment: commentMoment, now: authOptions.now });
   // 反省の一覧(018。自分宛てのコメント)。保存値だけを返すので、解析(analyzeDay)も走りの判定(commentMoment)も渡さない。
   // 練習進捗(Web)の、部員に見せた目標と反省・コメント(023)。
-  const progressBoardRoute = createProgressBoardRoute({ comments: accounts ? comments : null, calendar: accounts ? calendar : null, access: practiceAccess, accounts });
+  const progressBoardRoute = createProgressBoardRoute({
+    comments: accounts ? comments : null, calendar: accounts ? calendar : null, access: practiceAccess, accounts, races: accounts ? races : null, store, legacyMembers,
+  });
   const reflectionFeedRoute = createReflectionFeedRoute({
     comments: accounts ? comments : null, access: practiceAccess, accounts, races: accounts ? races : null,
   });
