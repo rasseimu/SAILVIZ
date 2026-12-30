@@ -100,5 +100,5 @@ export async function startApi(extra = {}) {
     await new Promise((r) => server.close(r));
     db.close();
   };
-  return { base, db, accounts, repo, sessions, app, goals, calendar, videos, photos, videoComments, comments, races, shares, blocks, orgBilling, mkUser, mkOrg, call, recordFull, close };
+  return { api, base, db, accounts, repo, sessions, app, goals, calendar, videos, photos, videoComments, comments, races, shares, blocks, orgBilling, mkUser, mkOrg, call, recordFull, close };
 }

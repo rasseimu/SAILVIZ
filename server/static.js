@@ -39,7 +39,10 @@ export function sharePageFor(pathname) {
   return /^\/s\/[^/]+\/?$/.test(String(pathname)) ? '/share.html' : null;
 }
 
-export async function serveStatic(req, res, rootDir, { features } = {}) {
+// 特定商取引法の表示の販売者の氏名。HTML には {{SELLER_NAME}} とだけ書き、配信のときに本番の設定から入れる。
+const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+export async function serveStatic(req, res, rootDir, { features, sellerName } = {}) {
   const url = new URL(req.url, 'http://localhost');
   // 招待 API が返す url は `/?invite=<code>`(S2.9)。参加ページの正規の形は `/join/<code>` なので、
   // `/` に invite 付きで来たらここへ寄せる(コードは Referer に漏らさない)。
@@ -59,16 +62,19 @@ export async function serveStatic(req, res, rootDir, { features } = {}) {
   const root = normalize(rootDir);
   const full = normalize(join(rootDir, rel));
   if (full !== root && !full.startsWith(root.endsWith(sep) ? root : root + sep)) { res.writeHead(403).end('forbidden'); return; }
+  const commerce = full === join(root, 'commerce.html');
   try {
+    if (commerce && !sellerName) throw new Error('SELLER_NAME is not set'); // 名前の無い表示は出さない(404)
     const s = await stat(full);
     if (s.isDirectory()) { res.writeHead(403).end('forbidden'); return; }
     let buf = await readFile(full);
     // アカウント画面の HTML だけ機能フラグを差し込む(FZ1)。
     if (page && features?.accountExtras) buf = Buffer.from(injectFeatureMeta(buf.toString('utf8'), features), 'utf8');
+    if (commerce) buf = Buffer.from(buf.toString('utf8').replaceAll('{{SELLER_NAME}}', () => escapeHtml(sellerName)), 'utf8');
     const headers = { 'content-type': contentType(full), 'cache-control': 'no-store' };
     // リンクのトークンを Referer で外へ漏らさない
     if (page || share) headers['referrer-policy'] = 'no-referrer';
-    if (share) headers['x-robots-tag'] = 'noindex';
+    if (share || commerce) headers['x-robots-tag'] = 'noindex';
     res.writeHead(200, headers);
     res.end(buf);
   } catch {

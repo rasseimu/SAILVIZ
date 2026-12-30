@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { serveStatic, pagePathFor } from '../server/static.js';
 
 function fakeRes() {
@@ -124,5 +125,21 @@ test('serveStatic: 画面のアドレス(/home・/practices・/practice など)�
     }
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('serveStatic: 特定商取引法の表示は、販売者の名前を設定から入れる。未設定なら 404', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const res = fakeRes();
+  await serveStatic({ url: '/commerce.html' }, res, root, { sellerName: "テスト $& <b>'太郎'" });
+  const body = String(res.body);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers['x-robots-tag'], 'noindex');
+  assert.equal(body.split('テスト $&#38; &#60;b&#62;&#39;太郎&#39;').length, 3);
+  assert.ok(!body.includes('{{') && !body.includes('【'));
+  for (const url of ['/commerce.html', '/%63ommerce.html', '//x/commerce.html', '/./commerce.html']) {
+    const none = fakeRes();
+    await serveStatic({ url }, none, root);
+    assert.equal(none.status, 404, url);
   }
 });

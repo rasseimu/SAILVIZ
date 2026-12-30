@@ -5,7 +5,7 @@ import { limitFor, storageState } from './domain/orgStorage.js';
 
 const gb = (n) => `${(n / 1e9).toFixed(1)}GB`;
 
-export function createOrgStorageService({ repo, accounts, mailer, baseUrl, freeBytes = null, unlimitedOrgIds = [], canBuy = false, now = Date.now, log = console.error }) {
+export function createOrgStorageService({ repo, accounts, mailer, baseUrl, freeBytes = null, unlimitedOrgIds = [], canBuy = false, cleanupPending = () => null, now = Date.now, log = console.error }) {
   const unlimited = new Set(unlimitedOrgIds);
 
   function get(orgId) {
@@ -13,8 +13,12 @@ export function createOrgStorageService({ repo, accounts, mailer, baseUrl, freeB
     const limitBytes = limitFor({
       freeBytes, unlimited: unlimited.has(orgId), override: repo.limitOverride(orgId), status: repo.getBilling(orgId)?.status ?? null,
     });
-    return { usedBytes, limitBytes, state: storageState(usedBytes, limitBytes) };
+    const cleanup = cleanupPending(orgId); // 契約が終わり、上限を超えた分を消す予定
+    return { usedBytes, limitBytes, state: storageState(usedBytes, limitBytes), ...(cleanup ? { cleanup } : {}) };
   }
+
+  // 契約が無いときの上限(上限なしは null)。
+  const baseLimit = (orgId) => limitFor({ freeBytes, unlimited: unlimited.has(orgId), override: repo.limitOverride(orgId) });
 
   // addBytes を足しても上限に収まるか。
   function fits(orgId, addBytes) {
@@ -42,7 +46,7 @@ export function createOrgStorageService({ repo, accounts, mailer, baseUrl, freeB
       level === 100 ? `「${org.name}」の保存容量がいっぱいになりました。` : `「${org.name}」の保存容量が、残り少なくなっています。`,
       `使用量: ${gb(s.usedBytes)} / ${gb(s.limitBytes)}`,
       '',
-      level === 100 ? '新しい動画と写真は、容量が空くまでアップロードできません。今あるものは消えず、これまでどおり見られます。' : '上限に達すると、新しい動画と写真をアップロードできなくなります。今あるものは消えません。',
+      level === 100 ? `新しい動画と写真は、容量が空くまでアップロードできません。${s.cleanup ? '' : '今あるものは消えず、これまでどおり見られます。'}` : `上限に達すると、新しい動画と写真をアップロードできなくなります。${s.cleanup ? '' : '今あるものは消えません。'}`,
       '要らない動画や写真を消すと、その分の容量が空きます。',
       ...(canBuy ? ['', '容量を増やすには、次のページの「保存容量」から申し込めます。', `${String(baseUrl).replace(/\/+$/, '')}/account#org`] : []),
     ];
@@ -55,5 +59,5 @@ export function createOrgStorageService({ repo, accounts, mailer, baseUrl, freeB
     }
   }
 
-  return { get, fits, fitsRestart, fitsPhoto, notify: (orgId, o) => notify(orgId, o).catch((e) => log(`[storage] notify failed: ${e?.name ?? 'Error'}`)), isLimited: (orgId) => freeBytes != null && !unlimited.has(orgId) };
+  return { get, baseLimit, fits, fitsRestart, fitsPhoto, notify: (orgId, o) => notify(orgId, o).catch((e) => log(`[storage] notify failed: ${e?.name ?? 'Error'}`)), isLimited: (orgId) => freeBytes != null && !unlimited.has(orgId) };
 }

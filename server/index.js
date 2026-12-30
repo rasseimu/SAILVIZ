@@ -7,7 +7,7 @@ import { createApi } from './api.js';
 import { serveStatic } from './static.js';
 import { setSecurityHeaders } from './securityHeaders.js';
 import { respondStaticError } from './domain/errorLog.js';
-import { resolveViewGate, resolveLegacyMembers, legacyMembersWarning } from './config.js';
+import { resolveViewGate, resolveLegacyMembers, legacyMembersWarning, resolveSellerName } from './config.js';
 import { resolveFeatures } from './features.js';
 import { openRepo } from './repos/openRepo.js';
 import { createAccountsRepo } from './repos/accountsRepo.js';
@@ -99,6 +99,7 @@ if (legacyWarn) console.warn(legacyWarn);
 
 // 凍結した Web の入口(名簿・招待の期限と回数・後任の選択など)。既定は隠す。FEATURE_ACCOUNT_EXTRAS=1 で表示(FZ1)。
 const FEATURES = resolveFeatures(process.env);
+const SELLER_NAME = resolveSellerName(process.env);
 
 // アプリの更新の必須化。APP_UPDATE_REQUIRED=off で止める(間違って出たとき用)。
 const appVersion = createAppVersionService({
@@ -117,7 +118,7 @@ const server = createServer(async (req, res) => {
   setSecurityHeaders(res); // API・静的配信・エラーのすべての応答に付ける
   try {
     if (await api(req, res)) return;
-    await serveStatic(req, res, ROOT, { features: FEATURES });
+    await serveStatic(req, res, ROOT, { features: FEATURES, sellerName: SELLER_NAME });
   } catch (e) {
     respondStaticError(res, e, `${req.method} ${String(req.url || '').split('?')[0]}`);
   }

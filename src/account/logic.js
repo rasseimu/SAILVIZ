@@ -1,5 +1,6 @@
 // src/account/logic.js
 // アカウント画面(S2.7)の純関数。DOM・fetch を使わない(node:test で検証する)。
+import { KEEP_DAYS_AFTER_PLAN } from '../storageplan.js';
 
 // パスから画面を決める。/verify-email・/reset-password は確認・再設定メールのリンク先(server/mail.js)。
 export function pageModeForPath(pathname) {
@@ -221,6 +222,25 @@ export function rosterToText(rows) {
 
 // ---- 組織管理(/account#org) ----
 
+// 上限を超えた分を消す期限の日付(期限はその日いっぱい)。
+const deadlineDate = (ms) => jpDate(ms - 1);
+
+// 運営者のページ(/account#cleanup)の 1 件(GET /api/operator/cleanups)。
+export function cleanupView(c) {
+  return {
+    title: c.orgName || '組織',
+    lines: [
+      `期限: ${deadlineDate(c.deleteAt)}`,
+      `今の量: ${gbText(c.usedBytes)}(残す量は ${gbText(c.keepBytes)} まで)`,
+      `消すもの: 古い順に、動画 ${c.remove.videos} 本・写真 ${c.remove.photos} 枚(${gbText(c.remove.bytes)})`,
+      c.noticed ? '管理者への最後の知らせ: 送信済み' : '管理者への最後の知らせ: まだ(送るまで「予定どおり消す」は選べません)',
+      c.decision === 'delete' ? '選んだこと: 予定どおり消す(期限を過ぎた夜に消します)' : c.decision === 'wait' ? '選んだこと: 待つ(選び直すまで消しません)' : '選んだこと: まだ(選ぶまで消しません)',
+    ],
+    canDelete: c.noticed && c.decision !== 'delete',
+    canWait: c.decision !== 'wait',
+  };
+}
+
 // 表示する組織。preferredId が所属組織にあればそれ、無ければ先頭(GET /api/me の orgs は紐付いた順)。所属なしは null。
 export function pickOrg(orgs, preferredId) {
   const list = (Array.isArray(orgs) ? orgs : []).filter((o) => o && o.id);
@@ -246,18 +266,19 @@ export function storageView(storage, billing) {
   const limited = typeof storage.limitBytes === 'number';
   const usage = limited ? `${gbText(storage.usedBytes)} / ${gbText(storage.limitBytes)}` : gbText(storage.usedBytes);
   const percent = limited && storage.limitBytes > 0 ? Math.min(100, Math.round((storage.usedBytes / storage.limitBytes) * 100)) : null;
-  const note = storage.state === 'full' ? '容量がいっぱいです。新しい動画と写真はアップロードできません。今あるものは消えません。要らない動画や写真を消すと、その分空きます。'
+  const note = storage.cleanup ? `${deadlineDate(storage.cleanup.deleteAt)} を過ぎても ${gbText(storage.cleanup.keepBytes)} を超えている分は、古い動画と写真から消えます。必要なものは、それまでにアプリから保存してください。`
+    : storage.state === 'full' ? '容量がいっぱいです。新しい動画と写真はアップロードできません。今あるものは消えません。要らない動画や写真を消すと、その分空きます。'
     : storage.state === 'near' ? '残りが少なくなっています。いっぱいになると、新しい動画と写真をアップロードできません。今あるものは消えません。' : '';
   const sub = billing?.subscription;
   const out = { usage, percent, state: storage.state, note, plan: '', action: null, actionLabel: '' };
   if (sub?.open) {
     const d = jpDate(sub.periodEnd);
     out.plan = sub.status === 'past_due' || sub.status === 'unpaid' ? '支払いを確認できませんでした。カードの情報を確かめてください。'
-      : sub.cancelAtPeriodEnd ? `容量の追加は${d ? ` ${d} に` : ''}終わります。終わったあとも、今ある動画と写真は消えません。`
+      : sub.cancelAtPeriodEnd ? `容量の追加は${d ? ` ${d} に` : ''}終わります。そのあと ${KEEP_DAYS_AFTER_PLAN} 日たっても無料の上限を超えている分は、古い動画と写真から消すことがあります。必要なものは、それまでに保存してください。`
         : `容量を追加しています${d ? `(次の更新日: ${d})` : ''}。`;
     if (sub.mine) { out.action = 'portal'; out.actionLabel = '支払いの管理・解約'; } else out.plan += ' 支払いを管理できるのは、申し込んだ人だけです。';
   } else if (billing?.available) {
-    out.plan = `容量を ${gbText(billing.plan.limitBytes)} に増やせます。月 ${Number(billing.plan.priceYen).toLocaleString('ja-JP')} 円(税込)で、1 か月ごとに自動で更新します。いつでも解約でき、その月の終わりまで使えます。`;
+    out.plan = `容量を ${gbText(billing.plan.limitBytes)} に増やせます。月 ${Number(billing.plan.priceYen).toLocaleString('ja-JP')} 円(税込)で、1 か月ごとに自動で更新します。いつでも解約でき、支払い済みの期間の終わりまで使えます。契約中は、日数がたっても動画と写真を消しません。契約が終わって ${KEEP_DAYS_AFTER_PLAN} 日たっても無料の上限を超えている分は、古いものから消すことがあります。`;
     out.action = 'checkout'; out.actionLabel = '容量の追加を申し込む';
   }
   return out;

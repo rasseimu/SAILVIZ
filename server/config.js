@@ -39,7 +39,11 @@ export function legacyMembersWarning({ nodeEnv, storage, members, invalid }) {
   return null;
 }
 
-// 組織の保存容量の上限と支払い(025)。STORAGE_FREE_GB が無ければ上限なし。Stripe は 3 つそろったときだけ有効。
+// 特定商取引法の表示に入れる販売者の氏名。公開リポジトリなので、本番の設定(fly secrets)だけに置く。
+export const resolveSellerName = (env = process.env) => (env.SELLER_NAME || '').trim() || null;
+
+// 組織の保存容量の上限と支払い(025)。STORAGE_FREE_GB が無ければ上限なし。Stripe は 3 つと、販売者の名前・運営者のメールがそろったときだけ有効
+// (名前の無い特定商取引法の表示や、契約が終わったあとの分を消せない状態のまま、申し込みを受け付けない)。
 // 上限をかけない組織: MIGRATION_ORG_ID の組織と、STORAGE_UNLIMITED_ORG_IDS(カンマ区切り)。公開リポジトリなので ID はコードに書かない。
 export function resolveStorageConfig(env = process.env) {
   const free = env.STORAGE_FREE_GB ? Number(env.STORAGE_FREE_GB) : null;
@@ -47,7 +51,7 @@ export function resolveStorageConfig(env = process.env) {
   return {
     freeBytes: free === null ? null : Math.round(free * 1e9),
     unlimitedOrgIds: [env.MIGRATION_ORG_ID, ...(env.STORAGE_UNLIMITED_ORG_IDS || '').split(',')].map((s) => (s || '').trim()).filter(Boolean),
-    stripe: group(env, { secretKey: 'STRIPE_SECRET_KEY', webhookSecret: 'STRIPE_WEBHOOK_SECRET', priceId: 'STRIPE_PRICE_ID' }),
+    stripe: group({ ...env, SELLER_NAME: resolveSellerName(env), OPERATOR_EMAIL: (env.OPERATOR_EMAIL || '').trim() }, { secretKey: 'STRIPE_SECRET_KEY', webhookSecret: 'STRIPE_WEBHOOK_SECRET', priceId: 'STRIPE_PRICE_ID', sellerName: 'SELLER_NAME', operatorEmail: 'OPERATOR_EMAIL' }),
   };
 }
 

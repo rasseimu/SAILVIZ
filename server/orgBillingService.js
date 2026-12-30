@@ -3,10 +3,11 @@
 // Stripe を正とし、知らせ(Webhook)の中身は使わず、毎回いまの契約を取り直して保存する(順番の入れ替わり・再送に強い)。
 // 1 台構成なので、Stripe とのやり取りはこのプロセスの中で 1 つずつ行う(二重の申し込みを防ぐ)。
 import { isOpenStatus } from './domain/orgStorage.js';
+import { paidUntil } from './domain/orgCleanup.js';
 
 const fail = (status, code, message) => Object.assign(new Error(message), { http: { status, code, message } });
 
-export function createOrgBillingService({ repo, accounts, stripe, priceId, baseUrl, now = Date.now, log = console.error }) {
+export function createOrgBillingService({ repo, accounts, stripe, priceId, baseUrl, onSynced = () => {}, now = Date.now, log = console.error }) {
   let tail = Promise.resolve();
   const serial = (fn) => { const p = tail.then(fn); tail = p.catch(() => {}); return p; };
   const base = String(baseUrl).replace(/\/+$/, '');
@@ -28,7 +29,9 @@ export function createOrgBillingService({ repo, accounts, stripe, priceId, baseU
       customerId: typeof s.customer === 'string' ? s.customer : s.customer?.id ?? null, subscriptionId: s.id, status: s.status,
       payerUserId: s.metadata.payer_user_id ?? null, periodEnd: end == null ? null : end * 1000,
       cancelAtPeriodEnd: s.cancel_at_period_end === true || s.cancel_at != null,
+      paidUntil: paidUntil(s, cur),
     }, now());
+    onSynced(orgId);
   }
 
   // 前の申し込みの画面の始末。支払い済みなら契約を取り込む。まだ開いていれば閉じて、二重に払えないようにする。
@@ -97,5 +100,18 @@ export function createOrgBillingService({ repo, accounts, stripe, priceId, baseU
     // 契約の取り直し(支払いの管理から戻ったとき)。
     resync: (orgId) => serial(async () => { const id = repo.getBilling(orgId)?.subscriptionId; if (id) await sync(id); }),
     cancelOrphans: () => serial(cancelOrphans),
+
+    // 契約が終わったことを Stripe で確かめてから fn(同期)を呼ぶ。開いたままの申し込みの画面は閉じ、支払いの済んでいない契約は
+    // 終わらせる(消したあとに引き落とされないように)。契約が続いていれば呼ばずに null。確かめられなければ例外。
+    whenEnded: (orgId, fn) => serial(async () => {
+      await settleCheckout(orgId, { close: true });
+      const id = repo.getBilling(orgId)?.subscriptionId;
+      if (!id) return null;
+      await sync(id);
+      const status = repo.getBilling(orgId).status;
+      if (status === 'active' || status === 'trialing') return null;
+      if (isOpenStatus(status)) { await stripe.cancelNow(id); await sync(id); }
+      return isOpenStatus(repo.getBilling(orgId).status) ? null : fn();
+    }),
   };
 }

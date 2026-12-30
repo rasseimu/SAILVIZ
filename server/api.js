@@ -47,6 +47,8 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { runArchive } from './jobs/archive.js';
 import { createDriveBackupRunner, runDriveBackup } from './jobs/driveBackup.js';
 import { runPurge, purgeById } from './jobs/purgeVideos.js';
+import { createOrgCleanupService } from './orgCleanupService.js';
+import { createOrgCleanupRoute } from './routes/orgCleanup.js';
 import { runPhotoPurge } from './jobs/purgePhotos.js';
 import { join } from 'node:path';
 import { DELETED_DIR_NAME, saveDeleted } from './deletedData.js';
@@ -70,17 +72,27 @@ export function createApi({
   // 組織の保存容量の上限と支払い(025)。orgBilling(orgBillingRepo)は STORAGE=db のときだけ。storageConfig はテスト用の差し替え(省略時は環境変数)。
   const storageCfg = storageConfig ?? resolveStorageConfig(process.env);
   const appBaseUrl = baseUrl || 'http://localhost:8000';
+  let cleanup = null; // 契約が終わった組織の、上限を超えた分を消す予定(下で作る)
   const billing = accounts && orgBilling && storageCfg.stripe
     ? createOrgBillingService({
       repo: orgBilling, accounts, priceId: storageCfg.stripe.priceId, baseUrl: appBaseUrl, now: authOptions.now,
+      onSynced: (orgId) => { cleanup?.tick(orgId); },
       stripe: createStripeClient({ secretKey: storageCfg.stripe.secretKey, fetch: storageCfg.stripe.fetch }),
     }) : null;
   const orgStorage = accounts && orgBilling
     ? createOrgStorageService({
       repo: orgBilling, accounts, mailer: apiMailer, baseUrl: appBaseUrl, freeBytes: storageCfg.freeBytes, unlimitedOrgIds: storageCfg.unlimitedOrgIds,
-      canBuy: !!billing, now: authOptions.now,
+      canBuy: !!billing, cleanupPending: (orgId) => cleanup?.pending(orgId) ?? null, now: authOptions.now,
     }) : null;
   const orgBillingRoute = createOrgBillingRoute({ storage: orgStorage, billing, repo: orgBilling, accounts, webhookSecret: storageCfg.stripe?.webhookSecret });
+  if (billing && orgStorage && videos && photos && storageCfg.stripe.operatorEmail) {
+    cleanup = createOrgCleanupService({
+      repo: orgBilling, billing, storage: orgStorage, accounts, videos, photos, mailer: apiMailer, baseUrl: appBaseUrl,
+      operatorEmail: storageCfg.stripe.operatorEmail, now: authOptions.now,
+      onDeleted: () => { runPurge({ ...purgeDeps, log: purgeLog }).catch(() => {}); purgePhotos(); },
+    });
+  }
+  const orgCleanupRoute = createOrgCleanupRoute({ cleanup, accounts });
   const authRoute = accounts
     ? createAuthRoute({
       accounts, mailer: apiMailer, baseUrl: baseUrl || 'http://localhost:8000', writeToken: token,
@@ -295,6 +307,9 @@ export function createApi({
         res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
         let n = 0;
         let out = null;
+        // 契約が終わった組織の、上限を超えた分(知らせと、運営者が確認した分の削除)。実体は、次の削除待ちの処理で消える。
+        const cleaned = cleanup ? await cleanup.tickAll() : { failed: 0 };
+        if (cleaned.failed) res.write(`cleanup failed=${cleaned.failed}\n`);
         // 先に削除待ちの動画の実体を消す。ここで何が起きてもアーカイブは続ける(失敗は purgeFailed に数える)。
         let purge = { purged: 0, failed: 0 };
         try {
@@ -328,7 +343,7 @@ export function createApi({
         if (!out) { res.end(`summary purged=${purge.purged} purgeFailed=${purge.failed} status=error\n`); return true; }
         for (const f of out.failed) console.warn(`[archive] failed ${f.id}: ${f.reason}`);
         for (const id of out.r2DeleteFailed) console.warn(`[archive] r2 delete failed ${id}`);
-        const bad = backupBad || out.failed.length > 0 || out.r2DeleteFailed.length > 0 || purge.failed > 0;
+        const bad = cleaned.failed > 0 || backupBad || out.failed.length > 0 || out.r2DeleteFailed.length > 0 || purge.failed > 0;
         res.end(`summary archived=${out.archived.length} failed=${out.failed.length} skipped=${out.skipped.length}`
           + ` reclaimed=${out.reclaimed.length} r2DeleteFailed=${out.r2DeleteFailed.length}`
           + ` purged=${purge.purged} purgeFailed=${purge.failed} status=${bad ? 'fail' : 'ok'}\n`);
@@ -340,6 +355,7 @@ export function createApi({
       if (await authRoute(req, res, ctx)) return true;
       if (await orgsRoute(req, res, ctx)) return true;
       if (await orgBillingRoute(req, res, ctx)) return true;
+      if (await orgCleanupRoute(req, res, ctx)) return true;
       if (await orgPracticeRoute(req, res, ctx)) return true;
       if (await videosRoute(req, res, ctx)) return true;
       if (await photosRoute(req, res, ctx)) return true;
@@ -375,7 +391,9 @@ export function createApi({
     }
   }
   // 退会した人の契約を止めそこねた分を、起動時と 1 時間ごとに試し直す(index.js)。
-  api.retryBilling = () => { billing?.cancelOrphans().catch(() => {}); };
+  // 契約が終わった組織の知らせと、確認済みの削除も進める。
+  api.retryBilling = () => { billing?.cancelOrphans().catch(() => {}).then(() => cleanup?.tickAll()); };
+  api.cleanup = cleanup; // テスト用
   // 起動のあとに呼ぶ: まだ Drive に写していない動画を拾う。
   api.kickDriveBackup = () => backup?.kick();
   return api;
