@@ -37,7 +37,7 @@ export function createStubMailer() {
 }
 
 const SUBJECTS = { verify: 'SailViz: メールアドレスの確認', reset: 'SailViz: パスワードの再設定', report: 'SailViz: 通報がありました',
-  storage_near: 'SailViz: 動画の保存容量が残り少なくなっています', storage_full: 'SailViz: 動画の保存容量がいっぱいです' };
+  storage_near: 'SailViz: 組織の保存容量が残り少なくなっています', storage_full: 'SailViz: 組織の保存容量がいっぱいです' };
 const INTROS = {
   verify: 'SailViz にご登録ありがとうございます。次のリンクを開いてメールアドレスを確認してください。',
   reset: 'パスワードの再設定を受け付けました。次のリンクを開いて新しいパスワードを設定してください。',

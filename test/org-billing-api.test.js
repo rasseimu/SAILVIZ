@@ -9,7 +9,8 @@ const MB = 1_000_000; const GB = 1000 * MB;
 const DAY = 86_400_000;
 const r2 = {
   accountId: 'acc', bucket: 'bkt', accessKeyId: 'AK', secretAccessKey: 'SK',
-  fetch: async (_u, init) => (init.method === 'POST' ? new Response('<R><UploadId>UP</UploadId></R>') : new Response(null, { status: 204 })),
+  // HEAD: 大きい絵は 900、小さい絵は 100 バイト(写真の確定で使う)。
+  fetch: async (u, init) => (init.method === 'HEAD' ? new Response(null, { headers: { 'content-length': String(u).includes('_s.jpg') ? '100' : '900' } }) : init.method === 'POST' ? new Response('<R><UploadId>UP</UploadId></R>') : new Response(null, { status: 204 })),
 };
 
 function fakeStripe() {
@@ -274,4 +275,40 @@ run('a failed payment of a deleted payer ends at once, so it is not charged late
   await event('customer.subscription.updated', { id: sub });
   assert.equal(s.st.subs.get(sub).status, 'canceled');
   assert.equal(t.orgBilling.getBilling(org.id).status, 'canceled');
+});
+
+run('photos count together with videos: refused at the limit, resuming works, deleting frees space', { freeBytes: 10_000 }, async ({ t, a, b, org, add, storage }) => {
+  const reg = (n, over = {}) => t.call('POST', '/api/photos', a.tok, { orgId: org.id, practiceDate: '2026-10-26', originalName: `P${n}.JPG`, takenAt: T0 + n, width: 4, height: 3, sizeBytes: 900, thumbBytes: 100, ...over });
+  add(8000);
+  const first = await (await reg(1)).json();
+  assert.equal((await storage()).usedBytes, 9000);
+  assert.equal((await reg(2)).status, 200); // ちょうど上限
+  assert.deepEqual(await storage(b), { usedBytes: 10_000, limitBytes: 10_000, state: 'full' });
+  const refused = await reg(3, { sizeBytes: 1, thumbBytes: 1 });
+  assert.equal(refused.status, 409); assert.equal((await refused.json()).error.code, 'storage_full');
+  assert.equal((await t.call('POST', '/api/videos', a.tok, { orgId: org.id, practiceDate: '2026-10-26', originalName: 'V.MOV', recordedAt: T0, durationS: 1, sizeBytes: 1 })).status, 409);
+  // 送りかけの続き・やり直し・確定は、増えなければ受け付ける。
+  assert.equal((await reg(1)).status, 200);
+  const act = (what, body) => t.call('POST', `/api/photos/${first.photo.id}/${what}`, a.tok, body);
+  const size = { width: 4, height: 3, sizeBytes: 900, thumbBytes: 100 };
+  assert.equal((await act('restart', { ...size, sizeBytes: 901 })).status, 409);
+  assert.equal((await act('restart', size)).status, 200);
+  assert.equal((await act('complete')).status, 200);
+  assert.equal((await act('complete')).status, 200);
+  assert.equal((await storage()).usedBytes, 10_000);
+  assert.equal((await t.call('DELETE', `/api/photos/${first.photo.id}`, a.tok)).status, 200);
+  assert.equal((await storage()).usedBytes, 9000);
+  assert.equal((await reg(4)).status, 200);
+});
+
+run('a photo left unfinished for a day is not counted, and cannot be finished past the limit', { freeBytes: 10_000 }, async ({ t, a, org, add, storage }) => {
+  const p = t.photos.create({ id: 'p1', orgId: org.id, practiceDate: '2026-10-26', uploaderUserId: a.user.id, originalName: 'P.JPG', takenAt: T0, width: 4, height: 3,
+    sizeBytes: 900, thumbBytes: 100, r2Key: 'photos/p1.jpg', thumbKey: 'photos/p1_s.jpg', createdAt: clock - DAY });
+  const v = add(9500);
+  assert.equal((await storage()).usedBytes, 9500);
+  assert.equal((await t.call('POST', `/api/photos/${p.id}/complete`, a.tok)).status, 409);
+  assert.equal(t.photos.get(p.id).status, 'uploading');
+  t.videos.deleteWithPurge(v.id, clock);
+  assert.equal((await t.call('POST', `/api/photos/${p.id}/complete`, a.tok)).status, 200);
+  assert.equal((await storage()).usedBytes, 1000);
 });

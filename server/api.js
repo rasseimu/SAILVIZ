@@ -117,7 +117,7 @@ export function createApi({
   const photoPurgeDeps = { photos, r2: r2Client, now: authOptions.now || Date.now, timeoutMs: purgeTimeoutMs, log: purgeLog };
   const purgePhotos = () => { runPhotoPurge(photoPurgeDeps).catch(() => {}); };
   // 練習の写真(024)。photos が無ければ 503。
-  const photosRoute = createPhotosRoute({ photos: accounts ? photos : null, r2: r2Client, getExpiresS: videoCfg.getExpiresS, now: authOptions.now, onDeleted: purgePhotos });
+  const photosRoute = createPhotosRoute({ photos: accounts ? photos : null, r2: r2Client, getExpiresS: videoCfg.getExpiresS, now: authOptions.now, onDeleted: purgePhotos, quota: orgStorage });
   // 部の Drive への自動バックアップ。設定(GDRIVE_BACKUP_*)がそろったときだけ。
   // 本番はリクエストが無いとマシンが休止するので、自分自身への HTTP リクエスト(下の /api/jobs/drive-backup)として走らせる。
   const backupTarget = driveBackup !== undefined ? driveBackup : videoCfg.backup;
