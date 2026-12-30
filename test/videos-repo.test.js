@@ -85,5 +85,7 @@ test('listArchivable は ready で、作成から ageMs 以上たったものだ
   repo.create(base({ id: 'new', originalName: 'n', status: 'ready', createdAt: 900 }));
   repo.create(base({ id: 'up', originalName: 'u', status: 'uploading', createdAt: 100 }));
   repo.create(base({ id: 'arc', originalName: 'a', status: 'archived', createdAt: 100 }));
+  assert.deepEqual(repo.listArchivable(1000, 500), [], 'Drive に写し終えるまで対象にしない');
+  for (const id of ['old', 'new']) { repo.claimBackup(id, 1, 0); repo.finishBackup(id, 1, { state: 'copied', driveFileId: `F-${id}`, at: 1 }); }
   assert.deepEqual(repo.listArchivable(1000, 500).map((v) => v.id), ['old']);
 });

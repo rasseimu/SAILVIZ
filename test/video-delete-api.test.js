@@ -19,14 +19,13 @@ const fakeR2 = () => {
   };
   return st;
 };
-// 偽 Drive: DELETE と名前検索の記録。
+// 偽 Drive: 呼び出しの記録。
 const fakeDrive = () => {
-  const st = { calls: [], byName: [] };
+  const st = { calls: [] };
   st.fetch = async (url, init = {}) => {
     if (new URL(url).host === 'oauth2.googleapis.com') return Response.json({ access_token: 'T', expires_in: 3600 });
     st.calls.push(`${init.method ?? 'GET'} ${new URL(url).pathname}`);
-    if (init.method === 'DELETE') return new Response(null, { status: 204 });
-    return Response.json({ files: st.byName.map((id) => ({ id })) });
+    return Response.json({ files: [] });
   };
   return st;
 };
@@ -107,14 +106,14 @@ test('uploading video: multipart aborted and key deleted', { skip }, async () =>
   } finally { await h.close(); }
 });
 
-test('archived video: Drive file deleted (R2 already gone is not touched)', { skip }, async () => {
+test('archived video: the Drive copy is never touched (R2 already gone is not touched either)', { skip }, async () => {
   const { h, r2, drive, member, org } = await setup();
   try {
     const v = add(h, org, member, { status: 'archived', storage: 'drive', driveFileId: 'DF1' });
     h.videos.setStatus(v.id, 'archived', 'archived', { r2DeletedAt: 5 });
     assert.equal((await h.call('DELETE', `/api/videos/${v.id}`, member.tok)).status, 200);
     await settle(() => !h.videos.getPurge(v.id));
-    assert.ok(drive.calls.includes('DELETE /drive/v3/files/DF1'), drive.calls.join('|'));
+    assert.deepEqual(drive.calls, []);
     assert.deepEqual(r2.calls, []);
     assert.equal(h.videos.getPurge(v.id), null);
   } finally { await h.close(); }
@@ -145,13 +144,13 @@ test('R2 failure: 200, gone from the list, purge row kept, next nightly run clea
   }
 });
 
-test('Drive unconfigured: archived video delete returns 200 and keeps the purge row', { skip }, async () => {
+test('Drive unconfigured: archived video delete returns 200 and leaves nothing queued', { skip }, async () => {
   const { h, member, org } = await setup({ noDrive: true });
   try {
     const v = add(h, org, member, { status: 'archived', storage: 'drive', driveFileId: 'DF1' });
     assert.equal((await h.call('DELETE', `/api/videos/${v.id}`, member.tok)).status, 200);
-    await new Promise((r) => setTimeout(r, 30));
-    assert.equal(h.videos.getPurge(v.id).driveFileId, 'DF1');
+    await settle(() => !h.videos.getPurge(v.id));
+    assert.equal(h.videos.getPurge(v.id), null);
   } finally { await h.close(); }
 });
 
@@ -337,14 +336,14 @@ test('M5: re-detection keeps the existing filmed_from safety session for an unli
   } finally { await h.close(); }
 });
 
-test('I2: a hanging Drive call in the purge phase does not stop the nightly archive; one progress line precedes it', { skip }, async () => {
+test('I2: a hanging R2 call in the purge phase does not stop the nightly archive; one progress line precedes it', { skip }, async () => {
   const prev = process.env.JOB_TOKEN; process.env.JOB_TOKEN = 'job-secret';
   const hang = (url, init = {}) => new Promise((_, rej) => init.signal?.addEventListener('abort', () => rej(new Error('aborted'))));
-  const h = await startApi({ r2: { ...R2, fetch: async () => new Response(null, { status: 204 }) }, drive: { ...DR, fetch: hang }, purgeTimeoutMs: 30 });
+  const h = await startApi({ r2: { ...R2, fetch: hang }, drive: { ...DR, fetch: fakeDrive().fetch }, purgeTimeoutMs: 30 });
   const admin = h.mkUser(); const org = h.mkOrg(admin);
   const err = console.error; console.error = () => {};
   try {
-    const v = add(h, org, admin, { status: 'archived', storage: 'drive', driveFileId: 'DFX' });
+    const v = add(h, org, admin, {});
     h.videos.deleteWithPurge(v.id, 1);
     const t = await (await h.call('POST', '/api/jobs/archive', 'job-secret')).text();
     const lines = t.trim().split('\n');

@@ -8,15 +8,15 @@ const DRIVE = { GDRIVE_CLIENT_ID: 'c', GDRIVE_CLIENT_SECRET: 'cs', GDRIVE_REFRES
 
 test('未設定なら r2・drive・jobToken は null、しきい値は既定', () => {
   assert.deepEqual(resolveVideoConfig({}), {
-    r2: null, drive: null, jobToken: null,
-    targetRatio: 1.5, targetMarginM: 15, targetMaxM: 300, archiveAfterMs: 10_800_000, archiveStaleMs: 7_200_000, putExpiresS: 43_200, getExpiresS: 7_200,
+    r2: null, drive: null, jobToken: null, backup: null,
+    targetRatio: 1.5, targetMarginM: 15, targetMaxM: 300, archiveAfterMs: 1_209_600_000, archiveStaleMs: 7_200_000, putExpiresS: 43_200, getExpiresS: 7_200,
   });
 });
 
 test('全部そろった群だけ値になる', () => {
   const c = resolveVideoConfig({ ...R2, ...DRIVE, JOB_TOKEN: 'jt' });
   assert.deepEqual(c.r2, { accountId: 'acc', bucket: 'b', accessKeyId: 'k', secretAccessKey: 's' });
-  assert.deepEqual(c.drive, { clientId: 'c', clientSecret: 'cs', refreshToken: 'rt', rootFolderName: 'SailViz' });
+  assert.deepEqual(c.drive, { clientId: 'c', clientSecret: 'cs', refreshToken: 'rt' });
   assert.equal(c.jobToken, 'jt');
 });
 

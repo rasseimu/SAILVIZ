@@ -15,7 +15,7 @@
 //   GET  /api/videos/:id/media    → archived の動画を Drive から Range 付きで中継(206/200)。Drive 未設定は 503
 //   PATCH /api/videos/:id { offsetMs }  → { video }(整数・|offsetMs| ≤ 600000。組織のメンバーなら誰でも。撮影対象を判定し直す)
 //   DELETE /api/videos/:id → { ok: true }(アップロードした本人、またはその組織の管理者。他のメンバーは 403 forbidden、組織外・無い・消え済みは 404)。
-//     削除待ち(video_purges)への登録と行の削除を 1 トランザクションでしてから応答し、R2・Drive の実体は応答のあとで消す(失敗しても 200。夜間ジョブが拾う)。
+//     削除待ち(video_purges)への登録と行の削除を 1 トランザクションでしてから応答し、R2 の実体は応答のあとで消す(失敗しても 200。夜間ジョブが拾う)。Drive の写しは消さない。
 // エラーは { error: { code, message } }。処理したら true、対象外なら false。
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';

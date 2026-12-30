@@ -139,13 +139,21 @@ DB ファイルが無い・未適用のマイグレーションがあるとき�
 `docs/2026-08-14-gps-track-viewer-design.md`、`docs/ヨット練習最適化_ハッカソン提案.md`
 
 ## Phase 6 secrets（練習動画。名前のみ・値は書かない）
-- Fly（`fly secrets set`）：`JOB_TOKEN`、`R2_ACCOUNT_ID`、`R2_BUCKET`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`GDRIVE_CLIENT_ID`、`GDRIVE_CLIENT_SECRET`、`GDRIVE_REFRESH_TOKEN`
+- Fly（`fly secrets set`）：`JOB_TOKEN`、`R2_ACCOUNT_ID`、`R2_BUCKET`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`GDRIVE_CLIENT_ID`、`GDRIVE_CLIENT_SECRET`、`GDRIVE_REFRESH_TOKEN`、`GDRIVE_BACKUP_ORG_ID`（写す組織の ID）、`GDRIVE_BACKUP_FOLDER_ID`（「2026練習」などの年フォルダが入っている共有フォルダの ID。リンクを知っている人が編集できるフォルダなので、このリポジトリに書かない）
 - GitHub（Actions の secret）：`JOB_TOKEN`（Fly と同じ値。`.github/workflows/archive-nightly.yml` が夜間アーカイブを呼ぶ）
+
+## 部の Google Drive への自動バックアップ
+- アップロードが終わるたびに `server/jobs/driveBackup.js` が、共有フォルダの `<年>練習/<月>/<日>(<曜>)` を見て、同じ動画が無ければ写す。日付フォルダは名前の揺れ（`9/19` など）も同じ日として使い、無ければ作る。設定した組織の動画だけ。設定がそろわなければ何もしない。
+- 同じ動画かは名前と長さで決める（アプリの動画は 720p に書き出し直したもので、部員が入れる元の動画とは大きさが違う）。部員が入れたものがあれば写さず（`drive_backup='present'`）、そのファイルは変えない。
+- Drive のファイルを消す処理は、アプリにもサーバにも無い（足すだけ）。アプリで動画を消しても写しは Drive に残り、消すのは人が Drive で行う。Google の権限（`drive`）には削除も含まれ、削除だけを外す権限は Google に無いので、`server/storage/driveClient.js` に消す処理を足さないこと。大きさの違う写しがあるときも、写し直さず失敗として知らせる。
+- R2 の動画は消さない。`/api/jobs/archive`（夜間）が、サーバが写し終えてアップロードから 14 日たった動画だけ、写しを確かめてから R2 を消す。`present` の動画は R2 に残す。R2 のバケットに 14 日以下の自動削除（ライフサイクル）を設定しないこと。
+- Fly のマシンはリクエストが無いと休止するので、サーバは自分の `/api/jobs/drive-backup`（`JOB_TOKEN`・`PUBLIC_BASE_URL` を使う）を呼んで走らせる。取りこぼしは、起動時・間を空けたやり直し・夜間ジョブが拾う。
+- つなぎ方（1 回だけ）: Google Cloud で Drive API を有効にし、OAuth クライアント（デスクトップ アプリ）を作って JSON を保存 → `node scripts/drive-connect.mjs <JSON>`。同意画面が「テスト」のままだと許可が 7 日で切れるので、「内部」か「本番」にする。
 
 ## 動画の削除
 - 削除できるのは、自分のアカウントで作った記録・反省・コメントだけ（`server/domain/policy.js` の `canDelete`。作った人は `created_by_user_id`・コメントの `byUserId`）。以前のデータと共有ログインで作ったものは、だれも画面から消せない。書き換えは従来どおり組織のメンバーならできる。練習動画だけは組織の管理者も消せる。
 - 退会（`DELETE /api/me`）は、本人の記録・反省・ロードマップを同じトランザクションで消し、他人の乗員欄を「（退会済み）」にする（`server/db/eraseUserData.js`）。名前の一致だけを根拠には消さない（他人の名前に変えて退会すると、その人の記録を消せてしまうため）。旧名簿の名前で結び付いた部の旧データは、持ち主なしに戻す。消したものの印は `erased_keys` にハッシュで残し、古い Web 画面の保存で戻るのを防ぐ。
-- 練習動画は、アップロードした本人と組織の管理者が `DELETE /api/videos/:id` で削除できる。削除と同じトランザクションで `video_purges`（削除待ち）に 1 行入れ、R2・Drive の実体は応答のあとに消す。失敗・未設定のときは行が残り、夜間の `/api/jobs/archive` が最初に処理して（summary の `purged=` `purgeFailed=`）から、アーカイブする。退会しても ready/archived の動画は組織に残り、投稿者だけ外す（uploading/failed は消す）。
+- 練習動画は、アップロードした本人と組織の管理者が `DELETE /api/videos/:id` で削除できる。削除と同じトランザクションで `video_purges`（削除待ち）に 1 行入れ、R2 の実体は応答のあとに消す（部の Drive の写しは消さない）。失敗・未設定のときは行が残り、夜間の `/api/jobs/archive` が最初に処理して（summary の `purged=` `purgeFailed=`）から、アーカイブする。退会しても ready/archived の動画は組織に残り、投稿者だけ外す（uploading/failed は消す）。
 
 ## 組織の保存容量の上限と支払い
 組織ごとに、サーバに置く練習動画の合計の上限を決める。**環境変数を入れるまで何も変わらない**（上限なし・申し込みの画面も出ない）。

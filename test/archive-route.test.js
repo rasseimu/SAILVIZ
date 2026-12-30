@@ -50,12 +50,14 @@ test('200 streams a summary line (counts only) when authorized', { skip }, async
 }));
 
 test('a failed video streams one line, summary says status=fail, no video id in the body', { skip }, async () => withToken(async () => {
-  const h = await startApi({ r2, drive, authOptions: { now: () => 10 * 3600_000 } });
+  const h = await startApi({ r2, drive, authOptions: { now: () => 15 * 24 * 3600_000 } });
   try {
     h.videos.create({
       id: 'vid-secret-1', orgId: 'o_x', practiceDate: '2026-10-26', uploaderUserId: 'u1', originalName: 'a.mov', recordedAt: 1000,
       durationS: 10, sizeBytes: 100, storage: 'r2', r2Key: 'videos/o_x/2026-10-26/vid-secret-1.mp4', status: 'ready', createdAt: 0,
     });
+    h.videos.claimBackup('vid-secret-1', 1, 0);
+    h.videos.finishBackup('vid-secret-1', 1, { state: 'copied', driveFileId: 'F1', at: 1 });
     const errs = console.warn; console.warn = () => {};
     let text;
     try {
