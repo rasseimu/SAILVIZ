@@ -6,7 +6,7 @@
 // 作成者の名前を、その対象の API が出さないとき(全体公開のレース、組織の部員でなくレースの共有でしか読めない動画)は、
 // ブロックの応答・一覧にも名前を出さず、上の言葉を出す。
 
-export const BLOCK_TARGET_TYPES = ['race', 'video', 'comment'];
+export const BLOCK_TARGET_TYPES = ['race', 'video', 'comment', 'photo'];
 export const BLOCK_TARGET_ID_MAX = 200;
 
 // 名前を出さない対象から作ったブロックの、名前の代わりの言葉(user_blocks.label。routes/blocks.js が使う)。

@@ -5,7 +5,7 @@ import { validateBlock, BLOCK_TARGET_TYPES, BLOCK_TARGET_ID_MAX } from '../serve
 import { blockedOf } from '../server/blocking.js';
 
 test('validateBlock: targetType は race・video・comment、targetId は 1〜200 字の文字列だけ通る', () => {
-  assert.deepEqual(BLOCK_TARGET_TYPES, ['race', 'video', 'comment']);
+  assert.deepEqual(BLOCK_TARGET_TYPES, ['race', 'video', 'comment', 'photo']);
   for (const t of BLOCK_TARGET_TYPES) {
     assert.deepEqual(validateBlock({ targetType: t, targetId: 'x' }), { ok: true, value: { targetType: t, targetId: 'x' } });
   }

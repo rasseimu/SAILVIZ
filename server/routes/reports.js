@@ -1,8 +1,9 @@
 // server/routes/reports.js
-// アプリ向け API のうち通報(016。レース・動画・コメント)。
-//   POST /api/reports   { targetType: race|video|comment, targetId, reason } → 201 { id }。reason は 1〜500 字。
+// アプリ向け API のうち通報(016。レース・動画・コメント・写真)。
+//   POST /api/reports   { targetType: race|video|comment|photo, targetId, reason } → 201 { id }。reason は 1〜500 字。
 // 通報できるのは、その対象を読める人だけ(読めない対象は無い対象と同じ 404)。
 //   動画: practiceAccess.js の読める規則、または、その動画を共有したレースのうち主体が読めるものがある(レースの動画は、レースを読める人なら誰でも見られる)
+//   写真: その組織の部員
 //   コメント: その対象(practiceAccess.js)を読めること
 //   レース: 全体公開はログインした全員、組織限定はその組織の部員(domain/race.js の canReadRace。レース API と同じ規則)
 //   (この規則はブロック routes/blocks.js と共有する。server/targetAccess.js)
@@ -18,7 +19,7 @@ import { validateReport } from '../domain/comments.js';
 import { createTargetReadable } from '../targetAccess.js';
 import { createRateLimiter } from '../domain/rateLimit.js';
 
-const KIND_LABEL = { race: 'レース', video: '動画', comment: 'コメント' };
+const KIND_LABEL = { race: 'レース', video: '動画', comment: 'コメント', photo: '写真' };
 const LIMIT = { max: 10, windowMs: 60 * 60_000 }; // 通報する人ごと(メールを際限なく送らせない)
 
 export function createReportsRoute({ comments, access, accounts, races = null, mailer = null, reportMailTo = null, now = () => Date.now(), log = console.error }) {
