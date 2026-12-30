@@ -5,7 +5,7 @@
 import {
   pageModeForPath, tokenFromSearch, apiErrorMessage, parseRosterText, rosterToText, checkNewPassword, checkRegisterForm, membersView,
   soleAdminOrgs, unloadedAdminOrgs, frozenSuccessionNotices, isOrgAdmin, unloadedNotice, displayName, buildDeleteBody, inviteCodeFromPath, parseInviteForm, inviteLimitLabel, joinFailureView, resendFailureView, accountExtrasFromMeta, SESSION_EXPIRED_MESSAGE,
-  pickOrg, orgRoleLabel, buildEmailChangeBody, orgSwitchItems,
+  pickOrg, storageView, payingText, orgRoleLabel, buildEmailChangeBody, orgSwitchItems,
 } from './logic.js';
 import { resolveActiveOrg, setActiveOrgId } from '../activeorg.js';
 import { APP_STORE_URL } from '../appguide.js';
@@ -388,7 +388,7 @@ function deleteCard() {
 }
 
 async function renderAccount() {
-  mount(profileCard(), orgCard(), deleteCard());
+  mount(profileCard(), orgCard(), payingCard(), deleteCard());
 }
 
 // ---- 組織(名簿は凍結中。FZ1) ----
@@ -480,7 +480,7 @@ async function orgDetailCards(org) {
   const title = h('h2', {}, `${org.name} のメンバー`);
   const card = h('section', { id: 'ac-org-members-card', class: 'ac-card' }, title, h('p', { class: 'ac-note' }, '読み込み中…'));
   const out = [card];
-  out.push(legacyClaimCard(orgId));
+  out.push(storageCard(org), legacyClaimCard(orgId));
   if (org.isAdmin === true) out.push(invitesCard(orgId));
   else out.push(h('section', { class: 'ac-card' }, h('h2', {}, '招待リンク'), h('p', { class: 'ac-note' }, '招待リンクを発行できるのは、この組織の管理者だけです。')));
   api('GET', `/api/orgs/${orgId}/members`).then((mr) => {
@@ -497,6 +497,60 @@ async function orgDetailCards(org) {
       : h('p', { class: 'ac-note' }, 'まだ紐付け済みのメンバーはいません。'));
   });
   return out;
+}
+
+// 保存容量(部員は使用量だけ。管理者は、容量の追加の申し込みと支払いの管理も)。支払いの画面は Stripe のページ。
+function storageCard(org) {
+  const orgId = encodeURIComponent(org.id);
+  const card = h('section', { id: 'ac-storage-card', class: 'ac-card', hidden: true });
+  const q = new URLSearchParams(location.search);
+  const back = q.get('billing') === 'done'; // 支払いの画面から戻ったところ
+  if (back) history.replaceState(null, '', `${location.pathname}${location.hash}`);
+  (async () => {
+    const b = org.isAdmin === true ? await api('GET', `/api/orgs/${orgId}/billing${back ? '?refresh=1' : ''}`) : null;
+    const s = await api('GET', `/api/orgs/${orgId}/storage`); // 契約を取り込んだあとの上限を読む
+    const v = s.status === 200 ? storageView(s.json, b?.status === 200 ? b.json : null) : null;
+    if (!card.isConnected || !v) return;
+    const kids = [h('h2', {}, '保存容量'), h('p', { id: 'ac-storage-usage' }, `動画の使用量: ${v.usage}`)];
+    if (v.percent != null) kids.push(h('progress', { id: 'ac-storage-bar', class: 'ac-progress', max: '100', value: String(v.percent), 'data-state': v.state, 'aria-label': '使用量' }));
+    if (v.note) kids.push(h('p', { id: 'ac-storage-note', class: 'ac-note' }, v.note));
+    if (v.plan) kids.push(h('p', { id: 'ac-storage-plan', class: 'ac-note' }, v.plan));
+    if (v.action) {
+      const btn = h('button', { id: 'ac-storage-action', class: v.action === 'portal' ? 'ac-btn ac-btn-ghost' : 'ac-btn', type: 'button' }, v.actionLabel);
+      btn.addEventListener('click', () => submitting(btn, async () => {
+        const r = await api('POST', `/api/orgs/${orgId}/billing/${v.action}`, {});
+        if (r.status === 401) return dropToAccountLogin();
+        if (r.status !== 200 || !r.json?.url) return setMsg(apiErrorMessage(r.status, r.json), 'error');
+        location.assign(r.json.url);
+      }));
+      kids.push(btn);
+      if (v.action === 'checkout') kids.push(h('p', { class: 'ac-note ac-storage-law' }, h('a', { href: '/commerce.html' }, '特定商取引法に基づく表記'), ' ・ ', h('a', { href: '/terms.html' }, '利用規約')));
+    }
+    card.replaceChildren(...kids);
+    card.hidden = false;
+  })();
+  return card;
+}
+
+// 自分が支払っている容量の追加(アカウントのページ)。管理者でなくなっても、組織を抜けても、ここから解約できる。無ければ出さない。
+function payingCard() {
+  const card = h('section', { id: 'ac-paying-card', class: 'ac-card', hidden: true });
+  api('GET', '/api/billing/mine').then((r) => {
+    const subs = r.status === 200 && Array.isArray(r.json?.subscriptions) ? r.json.subscriptions : [];
+    if (!card.isConnected || !subs.length) return;
+    card.replaceChildren(h('h2', {}, '支払い中の容量の追加'), ...subs.flatMap((s) => {
+      const btn = h('button', { class: 'ac-btn ac-btn-ghost', type: 'button' }, '支払いの管理・解約');
+      btn.addEventListener('click', () => submitting(btn, async () => {
+        const p = await api('POST', `/api/orgs/${encodeURIComponent(s.orgId)}/billing/portal`, {});
+        if (p.status === 401) return dropToAccountLogin();
+        if (p.status !== 200 || !p.json?.url) return setMsg(apiErrorMessage(p.status, p.json), 'error');
+        location.assign(p.json.url);
+      }));
+      return [h('p', {}, payingText(s)), btn];
+    }));
+    card.hidden = false;
+  });
+  return card;
 }
 
 // 旧名簿の氏名との結び付き(自分の分)。旧データのある組織でだけ出す(サーバーが available: false なら何も出さない)。

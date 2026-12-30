@@ -39,6 +39,18 @@ export function legacyMembersWarning({ nodeEnv, storage, members, invalid }) {
   return null;
 }
 
+// 組織の保存容量の上限と支払い(025)。STORAGE_FREE_GB が無ければ上限なし。Stripe は 3 つそろったときだけ有効。
+// 上限をかけない組織: MIGRATION_ORG_ID の組織と、STORAGE_UNLIMITED_ORG_IDS(カンマ区切り)。公開リポジトリなので ID はコードに書かない。
+export function resolveStorageConfig(env = process.env) {
+  const free = env.STORAGE_FREE_GB ? Number(env.STORAGE_FREE_GB) : null;
+  if (free !== null && !(Number.isFinite(free) && free > 0)) throw new Error('STORAGE_FREE_GB は正の数(GB)にしてください');
+  return {
+    freeBytes: free === null ? null : Math.round(free * 1e9),
+    unlimitedOrgIds: [env.MIGRATION_ORG_ID, ...(env.STORAGE_UNLIMITED_ORG_IDS || '').split(',')].map((s) => (s || '').trim()).filter(Boolean),
+    stripe: group(env, { secretKey: 'STRIPE_SECRET_KEY', webhookSecret: 'STRIPE_WEBHOOK_SECRET', priceId: 'STRIPE_PRICE_ID' }),
+  };
+}
+
 // 練習動画(Phase 6)の設定。R2・Drive は、群のキーがすべてそろったときだけ値になる(欠けたら null = 機能オフ)。
 // 置き場所のしきい値は設計書 §3。
 const group = (env, map) => {
