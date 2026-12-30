@@ -8,6 +8,7 @@
 //   R2 のマルチパートが消えていたら、dup 登録と /parts は 409 upload_lost(アプリは /restart で作り直す)
 //   GET  /api/videos/:id/parts    → { done:[partNumber], parts:[{partNumber,url}] }(不足分のみ。アップロードした本人だけ)
 //   POST /api/videos/:id/complete → { video }(R2 の parts 一覧から確定 → ready → 撮影対象の判定。本人だけ)
+//   組織の保存容量の上限(025)に収まらない新しい動画・作り直しは 409 storage_full(送りかけの続きは受け付ける)。
 //   R2 未設定は 503 video_storage_unavailable。
 //   (stream・media は、ブロック(017)した人がアップロードした動画なら 404。ctx.getBlocked)
 //   GET  /api/videos/:id/stream   → ready/archiving は { url: 署名付き GET, expiresAt }、archived は { url: '/api/videos/:id/media', expiresAt: null }、他は 409
@@ -93,7 +94,7 @@ export function createVideoStreamer({ r2, drive = null, getExpiresS = 7200, now 
   return { stream, media };
 }
 
-export function createVideosRoute({ videos, sessions, r2, drive = null, getExpiresS = 7200, now = Date.now, putExpiresS = 43_200, onVideoReady = () => {}, onOffsetChanged = () => {}, onDeleted = () => {}, log = console.error }) {
+export function createVideosRoute({ videos, sessions, r2, drive = null, getExpiresS = 7200, now = Date.now, putExpiresS = 43_200, onVideoReady = () => {}, onOffsetChanged = () => {}, onDeleted = () => {}, quota = null, log = console.error }) {
   const { stream, media } = createVideoStreamer({ r2, drive, getExpiresS, now, log });
   const urlsFor = (v, uploadId, numbers) => numbers.map((n) => ({ partNumber: n, url: r2.presignPart(keyOf(v), uploadId, n, putExpiresS) }));
   const missingOf = async (v) => {
@@ -108,6 +109,17 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
     if (!a?.getUser) return true;
     const u = a.getUser(subject.userId);
     return !!u && u.deleted_at == null && a.isMember(orgId, subject.userId);
+  };
+
+  // 組織の容量に収まらなければ 409 を返して true(管理者へも知らせる)。
+  const refuseFull = (res, orgId) => {
+    quota.notify(orgId, { refused: true });
+    err(res, 409, 'storage_full', '組織の保存容量が足りません。動画を消すか、組織の管理者に伝えてください');
+  };
+  const overQuota = (res, orgId, sizeBytes) => {
+    if (!quota || quota.fits(orgId, sizeBytes)) return false;
+    refuseFull(res, orgId);
+    return true;
   };
 
   // POST /api/videos
@@ -133,6 +145,7 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
       send(res, 200, { video: videoJson(dup), uploadId: dup.r2UploadId, partSize: PART_SIZE, parts: urlsFor(dup, dup.r2UploadId, missing) });
       return;
     }
+    if (overQuota(res, b.orgId, b.sizeBytes)) return;
     const id = randomUUID();
     const r2Key = `videos/${b.orgId}/${b.practiceDate}/${id}.mp4`; // 拡張子が要る(AVPlayer)
     const uploadId = await r2.createMultipart(r2Key);
@@ -140,6 +153,11 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
     if (!stillMember(ctx, subject, b.orgId)) {
       await r2.abortMultipart(r2Key, uploadId).catch(() => { videos.addPurge({ videoId: id, r2Key, r2UploadId: uploadId, nowMs: ctx.now() }); onDeleted(id); });
       err(res, 404, 'not_found', '組織が見つかりません'); return;
+    }
+    // 待っている間に、ほかの動画で埋まっていないか(ここから行を作るまで await しない)。
+    if (quota && !quota.fits(b.orgId, b.sizeBytes)) {
+      await r2.abortMultipart(r2Key, uploadId).catch(() => { videos.addPurge({ videoId: id, r2Key, r2UploadId: uploadId, nowMs: ctx.now() }); onDeleted(id); });
+      refuseFull(res, b.orgId); return;
     }
     const v = videos.create({
       id, orgId: b.orgId, practiceDate: b.practiceDate, uploaderUserId: subject.userId, originalName: b.originalName,
@@ -156,6 +174,7 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
     try { b = await readJson(req); } catch { err(res, 422, 'invalid_input', 'JSON を読めません'); return; }
     if (!validSize(b.sizeBytes) || !validDuration(b.durationS)) { err(res, 422, 'invalid_input', '動画の情報が正しくありません'); return; }
     if (v.status !== 'uploading') { err(res, 409, 'not_uploading', 'アップロード中の動画ではありません'); return; }
+    if (quota && !quota.fitsRestart(v.orgId, v.id, b.sizeBytes)) { refuseFull(res, v.orgId); return; }
     try {
       if (v.r2UploadId) await r2.abortMultipart(keyOf(v), v.r2UploadId);
     } catch (e) {
@@ -163,7 +182,12 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
       err(res, 502, 'bad_gateway', '動画の保存先に接続できません'); return;
     }
     const uploadId = await r2.createMultipart(keyOf(v));
-    if (!videos.restartUpload(v.id, { r2UploadId: uploadId, sizeBytes: b.sizeBytes, durationS: b.durationS })) {
+    // 待っている間に、ほかの動画で埋まっていないか(ここから行を直すまで await しない)。行は残るので、空いたらやり直せる。
+    if (quota && videos.get(v.id) && !quota.fitsRestart(v.orgId, v.id, b.sizeBytes)) {
+      await r2.abortMultipart(keyOf(v), uploadId).catch((e) => log(`[videos] abortMultipart failed for ${v.id}: ${e?.code ?? e?.name ?? 'Error'}`));
+      refuseFull(res, v.orgId); return;
+    }
+    if (!videos.restartUpload(v.id, { r2UploadId: uploadId, sizeBytes: b.sizeBytes, durationS: b.durationS, nowMs: now() })) {
       // 間に確定された、または消された(まれ)。作ったマルチパートは捨てる。
       const gone = !videos.get(v.id);
       await r2.abortMultipart(keyOf(v), uploadId).catch(() => {
@@ -224,6 +248,7 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
     }
     // 撮影対象の判定。失敗しても完了は成功のまま(あとの再判定で拾える)。
     try { await onVideoReady(v.id); } catch (e) { log(`[videos] onVideoReady failed for ${v.id}: ${e?.name ?? 'Error'}`); }
+    quota?.notify(v.orgId);
     const done = videos.get(v.id);
     if (!done) { err(res, 404, 'not_found', '動画が見つかりません'); return; }
     send(res, 200, { video: videoJson(done) });
@@ -247,6 +272,7 @@ export function createVideosRoute({ videos, sessions, r2, drive = null, getExpir
     if (!canDeleteVideo(subject, v, { isOrgAdmin: admin })) { err(res, 403, 'forbidden', 'この動画を削除する権限がありません'); return; }
     if (!videos.deleteWithPurge(v.id, ctx.now())) { err(res, 404, 'not_found', '動画が見つかりません'); return; }
     send(res, 200, { ok: true });
+    quota?.notify(v.orgId); // 80% を下回ったら、次の知らせを送れるようにする
     try { onDeleted(v.id); } catch (e) { log(`[videos] onDeleted failed for ${v.id}: ${e?.name ?? 'Error'}`); }
   }
 

@@ -21,6 +21,7 @@ import { createCommentsRepo } from './repos/commentsRepo.js';
 import { createRacesRepo } from './repos/racesRepo.js';
 import { createSharesRepo } from './repos/sharesRepo.js';
 import { createBlocksRepo } from './repos/blocksRepo.js';
+import { createOrgBillingRepo } from './repos/orgBillingRepo.js';
 import { createMailer, mailProviderWarning } from './mail.js';
 import { DELETED_DIR_NAME, purgeDeleted } from './deletedData.js';
 
@@ -57,6 +58,8 @@ const shares = db ? createSharesRepo({ db }) : null;
 // ユーザーのブロック(017)も同じ DB。
 const blocks = db ? createBlocksRepo({ db }) : null;
 const videos = db ? createVideosRepo({ db }) : null;
+// 組織の保存容量と支払い(025)も同じ DB。
+const orgBilling = db ? createOrgBillingRepo({ db }) : null;
 // メール送信のアダプタ。MAIL_PROVIDER 未設定は log(確認リンクをログに出すだけ)。brevo は 2026-10-19 に実キーで送受信確認済み。
 const MAIL_PROVIDER = process.env.MAIL_PROVIDER || 'log';
 // 本番で log のままだとメールが届かない。起動は止めず WARN を1行出す(スモークが拾う)。
@@ -96,7 +99,7 @@ const FEATURES = resolveFeatures(process.env);
 const api = createApi({
   dataDir: DATA_DIR, repo, token: TOKEN, geminiKey: GEMINI_KEY,
   viewUser: VIEW_USER, viewPassword: VIEW_PASSWORD,
-  accounts, mailer, baseUrl: PUBLIC_BASE_URL, migrationOrgId: MIGRATION_ORG_ID, sessions, app, goals, calendar, videoComments, videos, comments, races, shares, blocks,
+  accounts, mailer, baseUrl: PUBLIC_BASE_URL, migrationOrgId: MIGRATION_ORG_ID, sessions, app, goals, calendar, videoComments, videos, comments, races, shares, blocks, orgBilling,
   reportMailTo: process.env.REPORT_MAIL_TO || null, // 通報を運営へメールで知らせる送り先。未設定なら送らない(通報は DB に残る)
   legacyMembers: legacy.members,
 });
@@ -126,6 +129,8 @@ async function purgeDeletedData() {
     console.warn(`[warn] 削除した練習の保管の片付けに失敗: ${e?.message}`);
   }
 }
+api.retryBilling();
+setInterval(() => api.retryBilling(), 60 * 60 * 1000).unref();
 purgeDeletedData();
 setInterval(purgeDeletedData, 60 * 60 * 1000).unref();
 
