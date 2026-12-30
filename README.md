@@ -171,11 +171,12 @@ DB ファイルが無い・未適用のマイグレーションがあるとき�
 |---|---|
 | `STORAGE_FREE_GB` | 無料の上限（GB）。未設定なら上限の機能はオフ |
 | `STORAGE_UNLIMITED_ORG_IDS` | 上限なしにする組織の ID（カンマ区切り） |
-| `STRIPE_SECRET_KEY`・`STRIPE_WEBHOOK_SECRET`・`STRIPE_PRICE_ID` | 3つそろうと申し込みを受け付ける |
+| `STRIPE_SECRET_KEY`・`STRIPE_WEBHOOK_SECRET`・`STRIPE_PRICE_ID` | `SELLER_NAME` と合わせて4つそろうと申し込みを受け付ける |
+| `SELLER_NAME` | 特定商取引法の表示（`/commerce.html`）に出す販売者の氏名。リポジトリには書かない。未設定ならこのページは 404 |
 
 始める順番：
 1. R2 のバケットに「7日で自動削除」のライフサイクルが無いことを確かめる（あると、ほかの組織の動画が 7 日で消える）。
 2. `STORAGE_FREE_GB=10` を入れる。ここまでで上限だけ動く。
-3. 特定商取引法の表示（`/commerce.html`）と、規約・プライバシーポリシーの改定を公開する。**これより先に 4 をしない**（申し込みの画面からリンクしている）。
+3. 特定商取引法の表示（`SELLER_NAME` を入れると `/commerce.html` が開く）と、規約・プライバシーポリシーの改定を公開する。**これより先に 4 をしない**（申し込みの画面からリンクしている）。
 4. Stripe で、毎月 500 円（JPY・税込）の定期の Price を作る。カスタマーポータルで解約とカードの変更を有効にする。Webhook の宛先を `https://<ホスト>/api/stripe/webhook`、イベントを `checkout.session.completed` と `customer.subscription.created`・`updated`・`deleted` にする。先にテスト用の鍵で申し込み・解約・支払いの失敗を試してから、本番用の鍵に替える。
 5. 画面の値段は `server/domain/orgStorage.js` の `PAID_PLAN`。Stripe の Price を変えるときは両方を直す。

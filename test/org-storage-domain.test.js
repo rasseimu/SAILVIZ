@@ -32,6 +32,10 @@ test('resolveStorageConfig: off by default, own org unlimited, Stripe needs all 
   const c = resolveStorageConfig({ STORAGE_FREE_GB: '10', MIGRATION_ORG_ID: 'o_a', STORAGE_UNLIMITED_ORG_IDS: 'o_b, o_c', STRIPE_SECRET_KEY: 'x' });
   assert.deepEqual(c, { freeBytes: 10 * GB, unlimitedOrgIds: ['o_a', 'o_b', 'o_c'], stripe: null });
   assert.throws(() => resolveStorageConfig({ STORAGE_FREE_GB: 'ten' }));
+  const keys = { STRIPE_SECRET_KEY: 'x', STRIPE_WEBHOOK_SECRET: 'y', STRIPE_PRICE_ID: 'z' };
+  assert.equal(resolveStorageConfig(keys).stripe, null); // 販売者の名前が無ければ受け付けない
+  assert.equal(resolveStorageConfig({ ...keys, SELLER_NAME: ' ' }).stripe, null);
+  assert.equal(resolveStorageConfig({ ...keys, SELLER_NAME: 'テスト' }).stripe.priceId, 'z');
 });
 
 test('encodeForm', () => {
