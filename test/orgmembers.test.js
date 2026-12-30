@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { orgMemberEntries, rosterForSubject } from '../server/orgMembers.js';
 import { legacyMemberList } from '../src/members.js';
+import { LEGACY_MEMBERS } from './helpers/legacyMembers.js';
 
 // org の名簿行・メンバー・ユーザーを持つ最小のスタブ
 function stubAccounts({ roster = [], members = [], users = [] }) {
@@ -40,14 +41,19 @@ test('orgMemberEntries: 名簿行に結び付いた人はその旧名簿の氏�
 });
 
 test('rosterForSubject: アカウントの主体で表示中の組織があればそのメンバー、組織なしのアカウントは空、それ以外は従来の名簿', () => {
-  const legacy = legacyMemberList().map((m) => m.fullName);
+  const legacy = legacyMemberList(LEGACY_MEMBERS).map((m) => m.fullName);
+  const roster = (acc, subject, orgId) => rosterForSubject(acc, subject, orgId, LEGACY_MEMBERS).map((m) => m.fullName);
+  assert.ok(legacy.length > 0);
   const accounts = stubAccounts({ members: [{ user_id: 'u1', roster_id: null }], users: [{ id: 'u1', name: '山田 太郎' }] });
   const user = { kind: 'user', userId: 'u1', orgIds: ['o1'] };
-  assert.deepEqual(rosterForSubject(accounts, user, 'o1').map((m) => m.fullName), ['山田 太郎']);
-  assert.deepEqual(rosterForSubject(accounts, user, null), []); // 表示中の組織なし: 従来の名簿(実在の部員名)を見せない
-  assert.deepEqual(rosterForSubject(accounts, { kind: 'legacy', shared: true }, 'o1').map((m) => m.fullName), legacy);
-  assert.deepEqual(rosterForSubject(null, user, 'o1').map((m) => m.fullName), legacy); // アカウント機能なし
-  assert.deepEqual(rosterForSubject(null, null, null).map((m) => m.fullName), legacy);
+  assert.deepEqual(roster(accounts, user, 'o1'), ['山田 太郎']);
+  assert.deepEqual(roster(accounts, user, null), []); // 表示中の組織なし: 従来の名簿を見せない
+  assert.deepEqual(roster(accounts, { kind: 'legacy', shared: true }, 'o1'), legacy);
+  assert.deepEqual(roster(null, user, 'o1'), legacy); // アカウント機能なし
+  assert.deepEqual(roster(null, null, null), legacy);
+  // 従来の名簿を渡さなければ(LEGACY_MEMBERS_JSON 未設定)空
+  assert.deepEqual(rosterForSubject(accounts, { kind: 'legacy', shared: true }, 'o1'), []);
+  assert.deepEqual(rosterForSubject(null, null, null), []);
 });
 
 test('orgMemberEntries: 名簿行の無い人(招待で入った人)は、組織管理で付け替えた旧氏名(legacyNameOfMember)', () => {

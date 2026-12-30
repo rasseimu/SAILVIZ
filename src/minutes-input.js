@@ -9,7 +9,8 @@ import { loadMemberRoster } from './memberroster.js';
 import { jstWallToMs, msToJstWall } from './time.js';
 
 const $ = (id) => document.getElementById(id);
-// メンバー候補。ロック解除後にサーバーの名簿(GET /api/members)を読み込んでから画面を出す(読み込み前に整形されない)
+// メンバー候補。最初は空で、ロック解除後にサーバーの名簿(GET /api/members)を読み込んでから画面を出す(読み込み前に整形されない)。
+// 読み込めなければ空のまま(整形した行はすべて未割当になる)。
 let roster = memberList();
 let rows = []; // Row[]（minutes-rows の形状）
 

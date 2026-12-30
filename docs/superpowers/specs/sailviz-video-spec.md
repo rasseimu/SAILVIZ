@@ -142,7 +142,7 @@ iPhone (sailviz-field)
 **V-F5 — Archive browser**
 - List past practice days → the same shared page, streaming archived videos through V-S3.
 
-### HUMAN gates (Rei decides or does these)
+### HUMAN gates (the owner decides or does these)
 
 | ID | What | Why it needs a human |
 |---|---|---|

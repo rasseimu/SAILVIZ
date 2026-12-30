@@ -5,6 +5,7 @@
 // アクセス情報(access)は repo が練習日の器ごとに返す:
 //   { orgId, tracks:[{kind,visibility,ownerId,crewIds}], reflections:[{id,visibility,ownerId}] }
 //   tracks / reflections は assembleProject が組み立てる旧 JSON の配列と同じ順(インデックスが対応する)。
+import { orderedAttributes } from './comments.js';
 import {
   canRead as policyCanRead, canWrite as policyCanWrite, canComment as policyCanComment,
   canUpdateProgress as policyCanUpdateProgress, canDelete as policyCanDelete, isMemberOfOrg as policyIsMemberOfOrg, activeOrgOf,
@@ -151,6 +152,10 @@ export function keepNewApiComments(existingEntry, incomingEntry, readAt) {
 // opts.canCommentOn(id): 主体がコメントを書けない反省の項目は保存で捨てられる(mergeProgressWrite)ので問わない。
 // opts.readAt: Web が読んだ時刻。それより前の ts の名前なしコメントは、別の画面で消された前からのコメントの送り返しなので通す
 //   (全体を断ると、その画面からは何も保存できなくなる)。
+const isEditOf = (d, c) => { // 前からあるコメントの本文を直したもの(名前は前のまま。直せるのが本人だけなのは protectProgress が見る)
+  const by = d.byUserId ?? d.authorUserId;
+  return by != null && by === (c.byUserId ?? c.authorUserId) && d.author === c.author;
+};
 export function commentAuthorError(existing, incoming, roster, { canCommentOn = () => true, readAt } = {}) {
   const names = new Set((roster || []).map((m) => m.fullName));
   for (const [id, entry] of Object.entries(incoming || {})) {
@@ -163,7 +168,7 @@ export function commentAuthorError(existing, incoming, roster, { canCommentOn = 
       const before = Array.isArray(prev) ? prev : [];
       for (const c of list) {
         if (!c || typeof c !== 'object' || c.ai) continue;
-        if (before.some((d) => d && d.ts === c.ts && d.text === c.text)) continue;
+        if (before.some((d) => d && d.ts === c.ts && (d.text === c.text || isEditOf(d, c)))) continue;
         const author = typeof c.author === 'string' ? c.author.trim() : '';
         if (!author && Number.isFinite(readAt) && Number.isFinite(c.ts) && c.ts < readAt) continue;
         if (!author) return 'コメントに名前がありません';
@@ -235,6 +240,14 @@ export function mergeProgressWrite(subject, existing, incoming, reflIndex, { rea
 
 // ---- 進捗の保存で、ほかの人のコメントとカードを消さない(2026-12-16 利用者決定。canDelete)----
 const sameComment = (a, b) => !!a && !!b && a.ts === b.ts && a.text === b.text;
+// 本人が送り返した d で、保存済みの c の本文と種類(kinds)を直す。kinds の無い d(古い画面)では種類を変えない。書いた人の印と時刻は c のまま。
+const cleanKinds = (c) => {
+  if (!('kinds' in c)) return c;
+  const { kinds, ...rest } = c;
+  const list = Array.isArray(kinds) ? orderedAttributes(kinds) : [];
+  return list.length ? { ...rest, kinds: list } : rest;
+};
+const editedComment = (c, d) => cleanKinds({ ...c, text: d.text, ...('kinds' in d ? { kinds: d.kinds } : {}) });
 const commentsOf = (e) => (e?.comments && typeof e.comments === 'object' ? e.comments : {});
 // 自分のコメントか。byUserId は Web で書いた人、authorUserId は API で書いた人(どちらもサーバが付ける)。
 const ownComment = (subject, c) => subject?.kind === 'user' && subject.userId != null
@@ -248,15 +261,22 @@ function keepComments(subject, exEntry, nextEntry) {
     const rest = (Array.isArray(inc[field]) ? inc[field] : []).filter((c) => c && typeof c === 'object');
     const list = [];
     for (const c of before) {
-      const i = rest.findIndex((d) => sameComment(c, d));
-      if (i >= 0) rest.splice(i, 1);
-      // 送り返された既存のコメントは保存済みの内容のまま(書いた人を偽らせない)。無ければ、自分のものだけ消える。
-      if (i >= 0 || !ownComment(subject, c)) list.push(c);
+      const own = ownComment(subject, c);
+      let i = rest.findIndex((d) => sameComment(c, d));
+      // 自分のコメントは、同じ時刻のものが本文を変えて届いたら直したもの(印が無いのは、この画面で足してすぐ直したとき)。
+      if (i < 0 && own) {
+        i = rest.findIndex((d) => d.ts === c.ts && typeof d.text === 'string' && d.text.trim() && !before.some((x) => sameComment(x, d))
+          && (ownComment(subject, d) || (d.byUserId == null && d.authorUserId == null)));
+      }
+      const [sent] = i >= 0 ? rest.splice(i, 1) : [];
+      // ほかの人のコメントは保存済みの内容のまま(書いた人を偽らせない)。無ければ、自分のものだけ消える。
+      if (sent && own) list.push(editedComment(c, sent));
+      else if (sent || !own) list.push(c);
     }
     for (const c of rest) {
       // サーバが付ける印を持つのに保存済みに無い = 書いた本人が消したもの。古い画面から戻さない。
       if (c.byUserId != null || c.authorUserId != null) continue;
-      const { via, ...own } = c;
+      const { via, ...own } = cleanKinds(c);
       list.push(subject?.kind === 'user' ? { ...own, byUserId: subject.userId } : own);
     }
     if (list.length) out[field] = list;

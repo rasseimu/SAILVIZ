@@ -214,6 +214,11 @@ export async function apiAuthStatus() { return (await getJson('/api/auth')).unlo
 export async function apiUnlock(password) {
   const res = await send('/api/unlock', 'POST', { password });
   if (res.status === 401) return false;
+  // 回数制限は「パスワード違い」と分けて画面に出すので、サーバの文面と状態を付けて投げる。
+  if (res.status === 429) {
+    const d = await res.json().catch(() => ({}));
+    throw Object.assign(new Error(d.error || '試行回数が多すぎます。しばらくしてからやり直してください'), { status: 429 });
+  }
   if (!res.ok) throw new Error(`ログインに失敗 (${res.status})`);
   return (await res.json()).unlocked === true;
 }
@@ -229,6 +234,37 @@ export async function apiMe() {
   return res.json();
 }
 
+// ===== 練習進捗(部員に見せた目標・反省とコメント。server/routes/progressBoard.js) =====
+// 戻り値 { me, goals, items }。組織が無い・共有ログイン・このサーバでは使えないときは null。
+export async function apiProgressBoard() {
+  const orgId = locked ? lockedOrgId : getActiveOrgId();
+  if (!orgId) return null;
+  const res = await request(`/api/orgs/${encodeURIComponent(orgId)}/progress-board`);
+  if ([401, 404, 503].includes(res.status)) return null;
+  if (!res.ok) throw new Error(`目標と反省の取得に失敗 (${res.status})`);
+  return res.json();
+}
+// 組織のカレンダーの予定 [{ id, kind, date, … }](反省を書く日の候補)。
+export async function apiListCalendarDays() {
+  const orgId = locked ? lockedOrgId : getActiveOrgId();
+  if (!orgId) return [];
+  return (await getOk(`/api/orgs/${encodeURIComponent(orgId)}/calendar-days`, 'カレンダー')).days;
+}
+async function sendOk(path, method, body, label) {
+  const res = await send(path, method, body);
+  if (!res.ok) {
+    const message = (await res.json().catch(() => null))?.error?.message;
+    throw Object.assign(new Error(message || `${label}に失敗 (${res.status})`), { status: res.status });
+  }
+}
+// 反省を、表示中の組織の部員に見せる形で書く。
+export const apiAddNote = ({ text, attributes, practiceDate }) => sendOk('/api/comments', 'POST',
+  { targetType: 'note', text, attributes, practiceDate, orgId: locked ? lockedOrgId : getActiveOrgId() }, '保存');
+// 目標(goal)・反省やコメント(comment)への返信。
+export const apiAddReply = (targetType, targetId, { text, attributes }) => sendOk('/api/comments', 'POST', { targetType, targetId, text, attributes }, '送信');
+export const apiEditComment = (id, patch) => sendOk(`/api/comments/${encodeURIComponent(id)}`, 'PATCH', patch, '保存');
+export const apiDeleteComment = (id) => sendOk(`/api/comments/${encodeURIComponent(id)}`, 'DELETE', undefined, '削除');
+
 // 進捗を読んだアカウントの ID。共有ログインは '-'(自分のコメントが分からない)、判定をしないサーバ(ファイル版)は null。
 let progressViewer = null;
 export const progressViewerId = () => progressViewer;
@@ -241,7 +277,7 @@ export async function apiSession() {
 }
 export async function apiLogin(user, password) {
   const res = await send('/api/login', 'POST', { user, password });
-  if (res.status === 401) {
+  if (res.status === 401 || res.status === 429) {
     const d = await res.json().catch(() => ({}));
     return { ok: false, error: d.error || 'ログインに失敗しました' };
   }

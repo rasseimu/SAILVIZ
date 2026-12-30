@@ -26,14 +26,16 @@ const PROCESSING_MS = 24 * 3600_000;
 // (名前だけだと、別の人の端末の同じ番号の動画と取り違える)。
 //   { kind: 'copied', fileId } サーバが前に写したもの / { kind: 'present' } 部員が入れたもの
 //   { kind: 'unknown' } 同じ名前だが、Drive の処理中で長さがまだ分からない(次の回に見る) / { kind: 'missing' }
+//   { kind: 'broken', fileId } 前の写しがあるが大きさが違う。サーバは Drive を消さないので、写し直すとファイルが増え続ける。人に任せる
 export function findInFolder(files, video, nowMs) {
-  const own = files.find((f) => f.videoId === video.id && f.size === video.sizeBytes);
+  const mine = files.filter((f) => f.videoId === video.id);
+  const own = mine.find((f) => f.size === video.sizeBytes);
   if (own) return { kind: 'copied', fileId: own.id };
   const want = stem(video.originalName);
   const same = files.filter((f) => f.videoId !== video.id && stem(f.name) === want && (f.mimeType ?? '').startsWith('video/'));
   if (same.some((f) => f.durationMs != null && Math.abs(f.durationMs - video.durationS * 1000) <= DURATION_TOLERANCE_MS)) return { kind: 'present' };
   if (same.some((f) => f.durationMs == null && nowMs - f.createdMs < PROCESSING_MS)) return { kind: 'unknown' };
-  return { kind: 'missing' };
+  return mine.length > 0 ? { kind: 'broken', fileId: mine[0].id } : { kind: 'missing' };
 }
 
 // 写しの名前。中身は mp4。

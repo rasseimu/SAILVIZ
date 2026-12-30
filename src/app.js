@@ -24,7 +24,7 @@ import { applyWindAxisOverrides, pushOverride } from './windaxisoverride.js';
 import { minuteWinnersDetailed } from './vmgminute.js';
 import { assessComparison, formatConfidenceLabel, windAxisReasonRows } from './analysisconfidence.js';
 import { nextRotation, rotatedFitBox } from './videoview.js';
-import { memberList, filterMembers } from './members.js';
+import { memberList, filterMembers, setMemberRoster } from './members.js';
 import { loadMemberRoster } from './memberroster.js';
 import { parseMinutes, matchMember, parseMinutesDate } from './minutes.js';
 import { jstWallToMs, msToJstWall, jstYmd } from './time.js';
@@ -71,6 +71,7 @@ import { isDaySummaryShape } from './daysummaryschema.js';
 import {
   teamGoalOf, setTeamGoal, latestPractice, recentPracticeHtml, memberGoalsHtml, guideHtml, appGuideHtml,
 } from './homeview.js';
+import { trackRowHtml, markRowHtml } from './sidebarrows.js';
 
 // トラック自動割当＆色変更メニューの共通パレット(識別しやすい12色)。
 const PALETTE = [
@@ -1628,11 +1629,7 @@ function renderSidebar() {
   const tl = $('track-list'); tl.innerHTML = '';
   state.tracks.forEach((tr, i) => {
     const row = document.createElement('div'); row.className = 'track-row';
-    row.innerHTML =
-      `<input type="checkbox" ${tr.visible ? 'checked' : ''} data-i="${i}" />` +
-      `<span class="swatch swatch-btn" style="background:${tr.color}" data-color="${i}" title="クリックで色を変更"></span>` +
-      `<span class="track-name" data-i="${i}" title="ダブルクリックで名前を変更">${tr.name}</span>` +
-      `<button data-del="${i}">×</button>`;
+    row.innerHTML = trackRowHtml(tr, i);
     tl.appendChild(row);
   });
   tl.querySelectorAll('.track-name').forEach((s) =>
@@ -1660,11 +1657,7 @@ function renderSidebar() {
   const ml = $('mark-list'); ml.innerHTML = '';
   state.marks.forEach((mk, i) => {
     const row = document.createElement('div'); row.className = 'track-row';
-    const glyph = mk.shape === 'triangle' ? '▲' : '●';
-    row.innerHTML =
-      `<span style="color:${mk.color}">${glyph}</span>` +
-      `<span>${mk.shape === 'triangle' ? '三角' : '丸'}</span>` +
-      `<button data-delmark="${i}">×</button>`;
+    row.innerHTML = markRowHtml(mk, i);
     ml.appendChild(row);
   });
   ml.querySelectorAll('button[data-delmark]').forEach((b) =>
@@ -1785,9 +1778,15 @@ editModeBtn.addEventListener('click', async () => {
 loginForm.addEventListener('submit', async (e) => {
   if (e.submitter && e.submitter.value !== 'ok') return;
   e.preventDefault();
-  const ok = await store.unlock(loginPassword.value);
-  if (ok) { loginDialog.close(); applyEditableState(); }
-  else { loginError.hidden = false; }
+  let message = 'パスワードが違います';
+  try {
+    if (await store.unlock(loginPassword.value)) { loginDialog.close(); applyEditableState(); return; }
+  } catch (err) {
+    if (err.status !== 429) throw err;
+    message = err.message; // 試行回数の上限
+  }
+  loginError.textContent = message;
+  loginError.hidden = false;
 });
 
 // 閲覧者向け周知バナー: 個人データ(氏名・反省・GPS)を表示する旨を初回のみ通知。
@@ -1847,7 +1846,7 @@ function enterApp() { routeToLocation(); }
   // me が取れなかったときも覚えている組織で固定する(ヘッダー無しで送って所属の先頭へ書かない)。
   lockActiveOrg(getActiveOrgId());
   if (noOrgAccount) renderNoOrgAccount();
-  // 反省・議事録・進捗のメンバー候補(サーバーが読み書きの主体と同じ判定で決める。取れなければ従来の名簿のまま)
+  // 反省・議事録・進捗のメンバー候補(サーバーが読み書きの主体と同じ判定で決める。取れなければ空のまま)
   if (sess.loggedIn) await loadMemberRoster();
   if (sess.loggedIn) enterApp(); else showLanding();
 })();
@@ -1886,6 +1885,7 @@ function resetAccountOrg() {
 }
 async function doLogout() {
   try { await store.logout(); } catch { /* 失敗しても画面は戻す */ }
+  setMemberRoster(null); // 前の人の名簿を次のログインに残さない
   showLanding();
   history.replaceState(null, '', '/'); // 次にログインした人を前の人の画面へ連れて行かない
 }
@@ -1973,27 +1973,12 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAccou
 const viewLoginDialog = $('viewLoginDialog');
 const viewLoginForm = $('viewLoginForm');
 const viewLoginUser = $('viewLoginUser');
-const viewLoginUserList = $('viewLoginUserList');
 const viewLoginPassword = $('viewLoginPassword');
 const viewLoginError = $('viewLoginError');
 const contactDialog = $('contactDialog');
-// セッションから候補ユーザー名を取得し datalist に反映(選択＋入力絞り込み用)。
-// 失敗時は候補なし(手入力は従来どおり可能)。DOM API で組み立て、値は自動エスケープ。
-async function populateUserOptions() {
-  try {
-    const s = await store.session();
-    const users = Array.isArray(s.users) ? s.users : [];
-    viewLoginUserList.replaceChildren(...users.map((u) => {
-      const o = document.createElement('option');
-      o.value = u;
-      return o;
-    }));
-  } catch { /* 候補取得失敗は無視 */ }
-}
 function openViewLogin() {
   viewLoginError.hidden = true;
   viewLoginForm.reset();
-  populateUserOptions();
   viewLoginDialog.showModal();
   viewLoginUser.focus();
 }
@@ -2004,8 +1989,13 @@ viewLoginForm.addEventListener('submit', async (e) => {
   const r = await store.loginAny(viewLoginUser.value.trim(), viewLoginPassword.value);
   // アカウントでログインしたら読み込み直す(所属組織・名簿・組織未所属の判定を起動時の手順で決め直す)。
   if (r.ok && r.kind === 'account') { location.reload(); return; }
-  if (r.ok) { if (noOrgAccount) resetAccountOrg(); noOrgAccount = false; viewLoginDialog.close(); enterApp(); } // 共有ログインは組織(芝浦)のメンバー
-  else { viewLoginError.textContent = r.error || 'ログインに失敗しました'; viewLoginError.hidden = false; }
+  if (r.ok) { // 共有ログインは組織(芝浦)のメンバー
+    if (noOrgAccount) resetAccountOrg();
+    noOrgAccount = false;
+    await loadMemberRoster(); // Web は名簿を内蔵しないので、読み込んでから入る
+    viewLoginDialog.close();
+    enterApp();
+  } else { viewLoginError.textContent = r.error || 'ログインに失敗しました'; viewLoginError.hidden = false; }
 });
 $('viewLoginCancel').addEventListener('click', () => viewLoginDialog.close());
 // ランディング上のログイン/登録トリガ(ヘッダー・ヒーロー・CTAをまとめて委譲)。
@@ -2523,6 +2513,7 @@ const dashboard = createDashboard({
 // 反省 id で重複排除するため、保存済みと現在練習が同一でも二重計上しない(progress.js 側)。
 // 集計に使うのは反省だけなので、軌跡(点列)を含む練習全体ではなく反省だけの一覧を読む(軽い)。
 const progress = createProgress({
+  board: store.progressBoard,
   viewer: () => store.progressViewer(),
   loadEntries: async () => {
     const entries = (await store.listReflections())
@@ -2535,7 +2526,7 @@ const progress = createProgress({
   // 進捗オーバーレイは API(store) に永続化。
   loadProgressData: async () => store.readProgress(),
   saveProgressData: async (obj) => { await store.writeProgress(obj); },
-  // 目標の変化枠の「ロードマップ」表示(読み取り専用)用。編集は roadmap 画面。
+  // 「ロードマップ」表示(読み取り専用)用。編集は roadmap 画面。
   loadRoadmapData: async () => store.readRoadmap(),
   // ロードマップ表示の下の「変更」リンクから編集画面へ遷移。
   onEditRoadmap: showRoadmap,

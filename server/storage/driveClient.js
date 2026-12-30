@@ -1,6 +1,7 @@
 // server/storage/driveClient.js
 // Google Drive の最小クライアント(Phase 6)。fetch と now は差し替え可能(テストは偽物)。
 // 部の共有フォルダは部員のファイルも見る必要があるので、権限は drive(drive.file では見えない)。
+// 権限は Google 側では削除もできる強さだが、消す・ゴミ箱へ入れる・書き換える処理はここに置かない(部の決まり。test/drive-client.test.js で確かめる)。
 // アクセストークンは期限の 60 秒前まで使い回す。フォルダ作成・再開可能アップロード・Range 付きの取得。
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable';
@@ -42,11 +43,11 @@ export function createDriveClient({ clientId, clientSecret, refreshToken, fetch:
     return (await must(res, 'files.create')).id;
   }
 
-  const listAll = async (q, fields, opts = {}) => {
+  const listAll = async (q, fields) => {
     const out = []; let pageToken = null;
     do {
       const p = new URLSearchParams({ q, fields: `nextPageToken,files(${fields})`, pageSize: '1000', ...(pageToken ? { pageToken } : {}) });
-      const j = await must(await doFetch(`${API}/files?${p}`, { headers: await authed({}, opts.signal), ...(opts.signal ? { signal: opts.signal } : {}) }), 'files.list');
+      const j = await must(await doFetch(`${API}/files?${p}`, { headers: await authed() }), 'files.list');
       out.push(...(j.files ?? [])); pageToken = j.nextPageToken ?? null;
     } while (pageToken);
     return out;
@@ -69,10 +70,6 @@ export function createDriveClient({ clientId, clientSecret, refreshToken, fetch:
         };
       });
     },
-
-    // サーバが写した動画の写しの ID(動画の印で探す)。
-    findByVideoId: async (videoId, opts) => (await listAll(
-      `appProperties has { key='sailvizVideoId' and value='${videoId.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' } and trashed=false`, 'id', opts)).map((f) => f.id),
 
     // { size, trashed }。無ければ null。
     async getFile(fileId) {
@@ -108,12 +105,6 @@ export function createDriveClient({ clientId, clientSecret, refreshToken, fetch:
     async getSize(fileId) {
       const j = await must(await doFetch(`${API}/files/${encodeURIComponent(fileId)}?fields=size`, { headers: await authed() }), 'files.get');
       return Number(j.size);
-    },
-
-    // ファイルを消す。もう無い(404)のは成功扱い。
-    async del(fileId, { signal } = {}) {
-      const res = await doFetch(`${API}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE', headers: await authed({}, signal), ...(signal ? { signal } : {}) });
-      if (!res.ok && res.status !== 404) throw new Error(`Drive files.delete failed: ${res.status}`);
     },
 
     // Range をそのまま Drive へ渡す。応答(206 など)はそのまま返す。

@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApi } from '../server/api.js';
+import { LEGACY_MEMBERS } from './helpers/legacyMembers.js';
 
 let server, base, dataDir;
 const TOKEN = 's3cret';
@@ -17,7 +18,7 @@ const PD_APPEND = Date.UTC(2026, 8, 9, 15, 0, 0);
 
 before(async () => {
   dataDir = await mkdtemp(join(tmpdir(), 'sv-mi-'));
-  const api = createApi({ dataDir, token: TOKEN });
+  const api = createApi({ dataDir, token: TOKEN, legacyMembers: LEGACY_MEMBERS });
   server = createServer(async (req, res) => { if (await api(req, res)) return; res.writeHead(404).end(); });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -29,7 +30,7 @@ const commit = (body, headers = bearer) => fetch(`${base}/api/minutes-imports/co
 });
 
 test('commit: 未認証は 401', async () => {
-  const r = await commit({ practiceDate: PD_NEW, rows: [{ fullName: '本間 由真' }] }, { 'content-type': 'application/json' });
+  const r = await commit({ practiceDate: PD_NEW, rows: [{ fullName: '丁田 四郎' }] }, { 'content-type': 'application/json' });
   assert.equal(r.status, 401);
 });
 
@@ -41,7 +42,7 @@ test('commit: 名簿外 fullName は 400', async () => {
 test('commit: 新規プロジェクトを作成して反省を保存', async () => {
   const r = await commit({
     practiceDate: PD_NEW,
-    rows: [{ fullName: '本間 由真', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' }],
+    rows: [{ fullName: '丁田 四郎', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' }],
   });
   assert.equal(r.status, 200);
   const j = await r.json();
@@ -51,7 +52,7 @@ test('commit: 新規プロジェクトを作成して反省を保存', async () 
   assert.equal(j.id, j.name, 'ファイル版の id はファイル名');
   const proj = await (await fetch(`${base}/api/projects/${j.id}`)).json();
   assert.equal(proj.reflections.length, 1);
-  assert.deepEqual(proj.reflections[0].people, ['本間 由真']);
+  assert.deepEqual(proj.reflections[0].people, ['丁田 四郎']);
   assert.equal(proj.reflections[0].notes.goal, 'g');
   assert.equal(proj.practiceDate, PD_NEW);
 });
@@ -65,8 +66,8 @@ test('commit: 既存(practiceDate 一致)へ append し同一部員はマージ'
   const r = await commit({
     practiceDate: PD_APPEND,
     rows: [
-      { fullName: '高田 咲', goal: 'a', issue: '', discovery: '', raw: 'r1' },
-      { fullName: '高田 咲', goal: 'b', issue: '', discovery: '', raw: 'r2' },
+      { fullName: '乙川 二', goal: 'a', issue: '', discovery: '', raw: 'r1' },
+      { fullName: '乙川 二', goal: 'b', issue: '', discovery: '', raw: 'r2' },
     ],
   });
   assert.equal(r.status, 200);
@@ -97,7 +98,7 @@ test('commit: デスクトップ作成の時刻付き practiceDate プロジェ�
   // モバイルは JST midnight で commit → 同じ JST 日を指す
   const r = await commit({
     practiceDate: PD_11_MIDNIGHT,
-    rows: [{ fullName: '西本 亜美', goal: 'テスト目標', issue: '', discovery: '', raw: 'rawtext' }],
+    rows: [{ fullName: '庚村 春子', goal: 'テスト目標', issue: '', discovery: '', raw: 'rawtext' }],
   });
   assert.equal(r.status, 200);
   const j = await r.json();

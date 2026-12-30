@@ -77,7 +77,7 @@ progressstore.js（comments構造・summarize）は無改修で流用
 ```js
 {
   poolId: 'p0',                        // プール内一意ID(スクリーニングで参照)
-  member: '村瀬 礼',
+  member: '甲野 一',
   field: 'issue' | 'goal',
   text: '課題/目標テキスト',
   dateMs: 解決アイテムの反省日時,
@@ -105,7 +105,7 @@ progressstore.js（comments構造・summarize）は無改修で流用
 ### (2) 根拠付け `buildPeerGroundPrompt(item, matches)`
 
 - 入力: 対象アイテム(`field, text`)+ 選ばれた解決事例(`member, text, dateMs, evidence[]` を本文込み)。
-- system: 「添付のチーム内の解決事例だけを根拠に、実践的な助言を日本語3〜5文で。誰(実名)が似た目標/課題をどう解決したかを具体的に引用する(例『村瀬さんも同様の課題を〇〇という発見で解決しています』)。事例に無い内容は憶測で書かない。本人自身の過去例なら『自分の△△の時の発見が使えます』と促す。」
+- system: 「添付のチーム内の解決事例だけを根拠に、実践的な助言を日本語3〜5文で。誰(実名)が似た目標/課題をどう解決したかを具体的に引用する(例『甲野さんも同様の課題を〇〇という発見で解決しています』)。事例に無い内容は憶測で書かない。本人自身の過去例なら『自分の△△の時の発見が使えます』と促す。」
 - 出力JSON: `{"comment":"...","usedPoolIds":[...]}`。comment 空なら不採用。
 - 検証 `parsePeerGroundObject(rawText)`: 既存 `parseGroundObject` と同型。
 
@@ -113,7 +113,7 @@ progressstore.js（comments構造・summarize）は無改修で流用
 
 - `buildHistoryPool` → スクリーニング1回 → アイテム毎に事例をまとめ(最大 `maxMatchesPerItem`)→ 根拠付けをアイテム毎に呼ぶ。
 - 戻り値: `{reflId, field, comment, url, refs}`。
-  - `refs` = 使用 `usedPoolIds` から `[{link:null, title:'村瀬 礼・課題(2026-08-15)'}]`。
+  - `refs` = 使用 `usedPoolIds` から `[{link:null, title:'甲野 一・課題(2026-08-15)'}]`。
   - `url` = `peer:${reflId}:${field}:${[...usedPoolIds].sort().join(',')}`。
 - PDF inline 添付は不要(すべてテキスト)→ `filePart` 不使用。
 

@@ -10,6 +10,11 @@ import { detachSessionFromRaces } from './racesRepo.js';
 
 const genId = (prefix) => `${prefix}_${randomBytes(5).toString('hex')}`;
 
+// チャンクの seq の上限と、そこから決まる chunkCount の上限(seq は 0 始まり)。routes/sessions.js と共有する。
+export const MAX_CHUNK_SEQ = 100_000;
+export const MAX_CHUNK_COUNT = MAX_CHUNK_SEQ + 1;
+const MISSING_SHOWN = 20; // 欠番をメッセージに並べる数
+
 // 練習日の器の決め方は practiceDayFor.js(アプリ向け API と共用)。jstDate は既存の import のため再 export する。
 export { jstDate };
 
@@ -139,10 +144,14 @@ export function createSessionsRepo({ db }) {
       const s = q.get.get(id);
       if (s.status === 'finalized') return { ok: true, result: this.finalizedResult(s) };
       const seqs = q.seqs.all(id).map((r) => r.seq);
-      const want = Array.from({ length: chunkCount }, (_, i) => i);
-      if (chunkCount < 1 || seqs.length !== chunkCount || want.some((n, i) => seqs[i] !== n)) {
-        const missing = want.filter((n) => !seqs.includes(n));
-        return { ok: false, code: 'missing_chunks', message: `チャンクがそろっていません(欠番 ${missing.join(',') || 'なし'}・受信 ${seqs.length} 件)` };
+      // 件数を先に比べる(chunkCount は利用者が送る値なので、その数の配列は作らない)。
+      if (chunkCount < 1 || seqs.length !== chunkCount || seqs.some((n, i) => n !== i)) {
+        const have = new Set(seqs);
+        const total = Math.max(0, chunkCount) - seqs.filter((n) => n < chunkCount).length;
+        const shown = [];
+        for (let n = 0; n < chunkCount && shown.length < Math.min(total, MISSING_SHOWN); n++) if (!have.has(n)) shown.push(n);
+        const rest = total > shown.length ? ` ほか ${total - shown.length} 件` : '';
+        return { ok: false, code: 'missing_chunks', message: `チャンクがそろっていません(欠番 ${shown.join(',') || 'なし'}${rest}・受信 ${seqs.length} 件)` };
       }
       let parsed;
       try { parsed = parseSensorCsv(this.joinedCsv(id)); } catch (e) {

@@ -14,6 +14,31 @@ export function resolveViewGate(env = process.env) {
   return { viewUser, viewPassword };
 }
 
+// 従来の名簿(共有ログイン・ファイル版のメンバー候補)。公開リポジトリと静的ファイルに氏名を置かないため、
+// 環境変数 LEGACY_MEMBERS_JSON = [{"family","given","kana"}, …] から読む。並び順がそのまま id(m0, m1, …)になる。
+// 未設定・壊れた JSON は空、形の違う要素は落とす(起動は止めない)。invalid は値が壊れていたか(起動時の WARN 用)。
+export function resolveLegacyMembers(env = process.env) {
+  if (!env.LEGACY_MEMBERS_JSON) return { members: [], invalid: false };
+  let list;
+  try { list = JSON.parse(env.LEGACY_MEMBERS_JSON); } catch { list = null; }
+  if (!Array.isArray(list)) return { members: [], invalid: true };
+  const text = (v) => (typeof v === 'string' ? v.trim() : '');
+  // 3 つのキーだけを取り出す(余分なキーで id・fullName が上書きされないように)。kana は空でもよい。
+  const members = list
+    .filter((m) => text(m?.family) && text(m?.given) && typeof m.kana === 'string')
+    .map((m) => ({ family: text(m.family), given: text(m.given), kana: text(m.kana) }));
+  return { members, invalid: members.length !== list.length };
+}
+
+// 起動時の WARN 1 行。問題が無ければ null。氏名や値は出さない。
+export function legacyMembersWarning({ nodeEnv, storage, members, invalid }) {
+  if (invalid) return '[warn] LEGACY_MEMBERS_JSON の形が正しくありません(JSON の配列 [{family, given, kana}]。正しくない分は使いません)';
+  if (storage === 'db' && nodeEnv === 'production' && !members.length) {
+    return '[warn] LEGACY_MEMBERS_JSON が未設定か空です: 共有ログインの名簿(メンバー候補・進捗の部員一覧)は空になります。fly secrets set で設定してください';
+  }
+  return null;
+}
+
 // 練習動画(Phase 6)の設定。R2・Drive は、群のキーがすべてそろったときだけ値になる(欠けたら null = 機能オフ)。
 // 置き場所のしきい値は設計書 §3。
 const group = (env, map) => {

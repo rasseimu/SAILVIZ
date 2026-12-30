@@ -22,7 +22,7 @@ function add(videos, { backup = 'copied', ...over } = {}) {
 const mk = async ({ file = { size: 100, trashed: false }, delFails = false } = {}) => {
   const { videos } = await openVideos();
   const r2 = { deleted: [], del: async (k) => { if (delFails) throw new Error('r2 down'); r2.deleted.push(k); } };
-  const drive = { deleted: [], getFile: async () => { if (file instanceof Error) throw file; return file; }, del: async (id) => { drive.deleted.push(id); } };
+  const drive = { getFile: async () => { if (file instanceof Error) throw file; return file; } };
   return { videos, r2, drive, run: () => runArchive({ videos, r2, drive, cfg, now: () => NOW }) };
 };
 const NONE = { archived: [], failed: [], skipped: [], reclaimed: [], r2DeleteFailed: [] };

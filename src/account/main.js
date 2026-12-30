@@ -5,7 +5,7 @@
 import {
   pageModeForPath, tokenFromSearch, apiErrorMessage, parseRosterText, rosterToText, checkNewPassword, checkRegisterForm, membersView,
   soleAdminOrgs, unloadedAdminOrgs, frozenSuccessionNotices, isOrgAdmin, unloadedNotice, displayName, buildDeleteBody, inviteCodeFromPath, parseInviteForm, inviteLimitLabel, joinFailureView, resendFailureView, accountExtrasFromMeta, SESSION_EXPIRED_MESSAGE,
-  pickOrg, orgRoleLabel, checkEmailChange, orgSwitchItems,
+  pickOrg, orgRoleLabel, buildEmailChangeBody, orgSwitchItems,
 } from './logic.js';
 import { resolveActiveOrg, setActiveOrgId } from '../activeorg.js';
 import { APP_STORE_URL } from '../appguide.js';
@@ -432,22 +432,24 @@ let orgAdminSelected = null; // 表示中の組織 ID(loadMe が resolveActiveOr
 function emailCard() {
   const verified = me.emailVerified === true;
   const email = h('input', { id: 'ac-email-new', type: 'email', autocomplete: 'email', required: true });
+  const pw = h('input', { id: 'ac-email-password', type: 'password', autocomplete: 'current-password', required: true });
   const btn = h('button', { id: 'ac-email-submit', class: 'ac-btn', type: 'submit' }, '確認メールを送って変更');
   const form = h('form', { class: 'ac-form', novalidate: true },
     field('新しいメールアドレス', email),
+    field('今のパスワード', pw),
     h('p', { class: 'ac-note' }, '新しいアドレスに確認メールを送ります。リンクを開くまでは未確認の状態になり、名簿のメールで紐付いていた組織からは一時的に外れます(作成・招待で参加した組織はそのままです)。'),
     btn);
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     submitting(btn, async () => {
-      const c = checkEmailChange(me.user.email, email.value);
-      if (!c.ok) return setMsg(c.message, 'error');
-      const r = await api('PATCH', '/api/me', { email: c.email });
+      const b = buildEmailChangeBody(me.user.email, email.value, pw.value);
+      if (!b.ok) return setMsg(b.message, 'error');
+      const r = await api('PATCH', '/api/me', b.body);
       if (r.status === 401) return dropToAccountLogin();
       if (r.status !== 200) return setMsg(apiErrorMessage(r.status, r.json), 'error');
       await loadMe();
       await renderOrgAdmin();
-      setMsg(`メールアドレスを ${c.email} に変更しました。届いた確認メールのリンクを開いてください。`, 'ok');
+      setMsg(`メールアドレスを ${b.body.email} に変更しました。届いた確認メールのリンクを開いてください。`, 'ok');
     });
   });
   return h('section', { id: 'ac-email-card', class: 'ac-card' }, h('h2', {}, 'メールアドレス'),

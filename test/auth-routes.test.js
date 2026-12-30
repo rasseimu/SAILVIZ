@@ -152,7 +152,7 @@ test('verify-email: 名簿照合が例外で失敗したら、確認済みもト
 
 test('verify-email(メール変更): 名簿照合が例外なら 500・トークン未使用のまま、直った後に同じリンクで 200', { skip }, async () => {
   const reg = await register();
-  const change = await call('PATCH', '/api/me', { email: 'taro2@example.test' }, { token: reg.json.token });
+  const change = await call('PATCH', '/api/me', { email: 'taro2@example.test', password: REG.password }, { token: reg.json.token });
   assert.equal(change.status, 200);
   const t = tokenFrom(mailer.last('verify').url); // 新アドレス宛ての change リンク
   const orig = accounts.findRosterRowsByEmail;
@@ -328,7 +328,7 @@ test('password-reset/confirm: 申請後にメールを変えたら、前のア�
   await call('POST', '/api/auth/password-reset/request', { email: REG.email });
   await new Promise((r) => setImmediate(r));
   const t = tokenFrom(mailer.last('reset').url);
-  assert.equal((await call('PATCH', '/api/me', { email: 'new@example.test' }, { token: reg.json.token })).status, 200);
+  assert.equal((await call('PATCH', '/api/me', { email: 'new@example.test', password: REG.password }, { token: reg.json.token })).status, 200);
   assert.equal((await call('POST', '/api/auth/password-reset/confirm', { resetToken: t, newPassword: 'new-pass-word-2' })).status, 422);
   assert.equal(accounts.getUser(reg.json.user.id).email_verified_at, null); // 新アドレスを確認済みにもしない
 });
@@ -558,8 +558,8 @@ test('PATCH /api/me: メール変更は再確認が必要で、組織の紐付�
   const rosterId = accounts.listRoster(org.id).find((r) => r.email === 'taro@example.test').id;
   accounts.linkMember({ orgId: org.id, userId: reg.json.user.id, rosterId, now: clock.t });
 
-  assert.equal((await call('PATCH', '/api/me', { email: 'OTHER@example.test' }, { token: reg.json.token })).status, 409);
-  const r = await call('PATCH', '/api/me', { email: 'Taro2@Example.test' }, { token: reg.json.token });
+  assert.equal((await call('PATCH', '/api/me', { email: 'OTHER@example.test', password: REG.password }, { token: reg.json.token })).status, 409);
+  const r = await call('PATCH', '/api/me', { email: 'Taro2@Example.test', password: REG.password }, { token: reg.json.token });
   assert.equal(r.status, 200);
   assert.equal(r.json.user.email, 'taro2@example.test');
   assert.equal(r.json.user.emailVerified, false);
@@ -579,7 +579,7 @@ test('PATCH /api/me: roster_id が NULL のメンバー(組織の作成者)は�
   const reg = await register();
   const org = accounts.createOrg({ name: 'テスト部', adminUserIds: [reg.json.user.id], now: clock.t });
   accounts.linkMember({ orgId: org.id, userId: reg.json.user.id, rosterId: null, now: clock.t });
-  const r = await call('PATCH', '/api/me', { email: 'creator2@example.test' }, { token: reg.json.token });
+  const r = await call('PATCH', '/api/me', { email: 'creator2@example.test', password: REG.password }, { token: reg.json.token });
   assert.equal(r.status, 200);
   assert.equal(r.json.user.emailVerified, false);
   assert.equal(accounts.isMember(org.id, reg.json.user.id), true);
@@ -595,7 +595,7 @@ test('PATCH /api/me: 組織 A の作成者(roster_id NULL)かつ組織 B の名�
   accounts.replaceRoster(orgB.id, [{ email: 'taro@example.test', name: 'テスト太郎' }], clock.t);
   const rosterId = accounts.listRoster(orgB.id)[0].id;
   accounts.linkMember({ orgId: orgB.id, userId: reg.json.user.id, rosterId, now: clock.t });
-  const r = await call('PATCH', '/api/me', { email: 'creator3@example.test' }, { token: reg.json.token });
+  const r = await call('PATCH', '/api/me', { email: 'creator3@example.test', password: REG.password }, { token: reg.json.token });
   assert.equal(r.status, 200);
   assert.equal(accounts.isMember(orgA.id, reg.json.user.id), true);
   assert.equal(accounts.isOrgAdmin(orgA.id, reg.json.user.id), true);
@@ -604,9 +604,9 @@ test('PATCH /api/me: 組織 A の作成者(roster_id NULL)かつ組織 B の名�
 
 test('PATCH /api/me: メールを再変更したら古い確認リンクは無効', { skip }, async () => {
   const reg = await register();
-  await call('PATCH', '/api/me', { email: 'one@example.test' }, { token: reg.json.token });
+  await call('PATCH', '/api/me', { email: 'one@example.test', password: REG.password }, { token: reg.json.token });
   const first = tokenFrom(mailer.last('verify').url);
-  await call('PATCH', '/api/me', { email: 'two@example.test' }, { token: reg.json.token });
+  await call('PATCH', '/api/me', { email: 'two@example.test', password: REG.password }, { token: reg.json.token });
   assert.equal((await call('POST', '/api/auth/verify-email', { verifyToken: first })).status, 422);
   assert.equal((await call('POST', '/api/auth/verify-email', { verifyToken: tokenFrom(mailer.last('verify').url) })).status, 200);
 });
@@ -614,7 +614,7 @@ test('PATCH /api/me: メールを再変更したら古い確認リンクは無�
 test('PATCH /api/me: 登録時の verify リンクは、メール変更後は 422 で、新アドレスは未確認のまま', { skip }, async () => {
   const reg = await register();
   const old = tokenFrom(mailer.last('verify').url);
-  await call('PATCH', '/api/me', { email: 'new@example.test' }, { token: reg.json.token });
+  await call('PATCH', '/api/me', { email: 'new@example.test', password: REG.password }, { token: reg.json.token });
   assert.equal((await call('POST', '/api/auth/verify-email', { verifyToken: old })).status, 422);
   assert.equal((await call('GET', '/api/me', undefined, { token: reg.json.token })).json.emailVerified, false);
   // 新アドレス宛てのリンクなら確認できる
@@ -624,7 +624,7 @@ test('PATCH /api/me: 登録時の verify リンクは、メール変更後は 42
 
 test('PATCH /api/me: メール変更は本人ごとに 1 時間 3 回まで(429・Retry-After)。窓が過ぎれば再開', { skip }, async () => {
   const reg = await register();
-  const patch = (e) => call('PATCH', '/api/me', { email: e }, { token: reg.json.token });
+  const patch = (e) => call('PATCH', '/api/me', { email: e, password: REG.password }, { token: reg.json.token });
   for (let i = 0; i < LIMITS.emailChange.max; i++) assert.equal((await patch(`n${i}@example.test`)).status, 200);
   const r = await patch('over@example.test');
   assert.equal(r.status, 429);
@@ -637,7 +637,7 @@ test('PATCH /api/me: メール変更は本人ごとに 1 時間 3 回まで(429�
 test('PATCH /api/me: 登録済みアドレスへの変更(409)も回数に数える。上限を超えたら 429', { skip }, async () => {
   const reg = await register();
   await register({ email: 'other@example.test' });
-  const patch = (e) => call('PATCH', '/api/me', { email: e }, { token: reg.json.token });
+  const patch = (e) => call('PATCH', '/api/me', { email: e, password: REG.password }, { token: reg.json.token });
   for (let i = 0; i < LIMITS.emailChange.max; i++) {
     const r = await patch('other@example.test');
     assert.equal(r.status, 409); assert.equal(r.json.error.code, 'email_taken');
@@ -883,4 +883,120 @@ test('accounts が無い(STORAGE=file)ときは 503、他の API は従来どお
     assert.equal((await call('GET', '/api/me')).status, 503);
     assert.equal((await call('GET', '/api/health')).status, 200);
   } finally { handler = prev; }
+});
+
+// ---- 回数制限は、パスワードの照合を待つ間の同時の試行も数える ----
+const statuses = (rs) => rs.reduce((m, r) => ({ ...m, [r.status]: (m[r.status] || 0) + 1 }), {});
+
+test('login: 誤ったパスワードを同時に 40 件送っても、401 はメールごとの上限まで(残りは 429)', { skip }, async () => {
+  await register();
+  const rs = await Promise.all(Array.from({ length: 40 }, () => call('POST', '/api/auth/login', { email: REG.email, password: 'wrong-pass-1' })));
+  assert.deepEqual(statuses(rs), { 401: LIMITS.loginEmail.max, 429: 40 - LIMITS.loginEmail.max });
+});
+
+test('login: 違うメールを同時に 40 件送っても、401 は IP ごとの上限まで', { skip }, async () => {
+  const rs = await Promise.all(Array.from({ length: 40 }, (_, i) => call('POST', '/api/auth/login', { email: `nobody${i}@example.test`, password: 'wrong-pass-1' })));
+  assert.deepEqual(statuses(rs), { 401: LIMITS.loginIp.max, 429: 40 - LIMITS.loginIp.max });
+});
+
+test('login: 成功は回数に残らない(25 回続けても 429 にならず、IP のほかの失敗は残る)', { skip }, async () => {
+  await register();
+  const login = (password, email = REG.email) => call('POST', '/api/auth/login', { email, password });
+  for (let i = 0; i < 25; i++) assert.equal((await login(REG.password)).status, 200, `${i}`);
+  for (let i = 0; i < LIMITS.loginIp.max - 1; i++) assert.equal((await login('wrong-pass-1', `nobody${i}@example.test`)).status, 401);
+  assert.equal((await login(REG.password)).status, 200);
+  assert.equal((await login('wrong-pass-1', 'last@example.test')).status, 401); // IP の上限ちょうど
+  assert.equal((await login(REG.password)).status, 429);
+});
+
+test('DELETE /api/me: 誤ったパスワードを同時に送っても、422 は上限まで(残りは 429)', { skip }, async () => {
+  const reg = await register();
+  const rs = await Promise.all(Array.from({ length: 12 }, () => call('DELETE', '/api/me', { password: 'wrong-pass-1' }, { token: reg.json.token })));
+  assert.deepEqual(statuses(rs), { 422: LIMITS.deletePassword.max, 429: 12 - LIMITS.deletePassword.max });
+});
+
+// ---- PATCH /api/me のメール変更は今のパスワードが必要 ----
+const change = (token, email, password) => call('PATCH', '/api/me', password === undefined ? { email } : { email, password }, { token });
+
+test('PATCH /api/me: メールの変更は今のパスワードが無い・違うと 422 invalid_password。何も変わらず、登録済みかも分からない', { skip }, async () => {
+  const reg = await register();
+  await register({ email: 'other@example.test' });
+  const sent = mailer.sent.length;
+  for (const password of [undefined, '', null, 12345678]) {
+    const r = await change(reg.json.token, 'new@example.test', password);
+    assert.equal(r.status, 422, `${password}`);
+    assert.deepEqual(r.json.error, { code: 'invalid_password', message: 'メールアドレスの変更には、今のパスワードが必要です' });
+  }
+  for (const email of ['new@example.test', 'other@example.test']) {
+    const r = await change(reg.json.token, email, 'wrong-pass-1');
+    assert.equal(r.status, 422);
+    assert.deepEqual(r.json.error, { code: 'invalid_password', message: 'パスワードが違います' });
+  }
+  assert.equal(accounts.getUser(reg.json.user.id).email, REG.email);
+  assert.equal(mailer.sent.length, sent);
+  // メールが今と同じ・無いときは、パスワードは要らない
+  assert.equal((await change(reg.json.token, 'TARO@example.test')).status, 200);
+  assert.equal((await call('PATCH', '/api/me', { name: '改名' }, { token: reg.json.token })).status, 200);
+});
+
+test('PATCH /api/me: パスワードは保存も応答もしない', { skip }, async () => {
+  const reg = await register();
+  const hashBefore = accounts.getUser(reg.json.user.id).password_hash;
+  const r = await call('PATCH', '/api/me', { email: 'new@example.test', password: REG.password }, { token: reg.json.token });
+  assert.equal(r.status, 200);
+  assert.ok(!r.text.includes(REG.password));
+  const row = accounts.getUser(reg.json.user.id);
+  assert.equal(row.password_hash, hashBefore);
+  assert.ok(!Object.values(row).includes(REG.password));
+  assert.ok(!JSON.stringify(mailer.sent).includes(REG.password));
+});
+
+test('PATCH /api/me: パスワードの失敗は本人ごとに 15 分 5 回まで。失敗はメール変更の回数を使わない', { skip }, async () => {
+  const reg = await register();
+  const other = await register({ email: 'other@example.test' });
+  for (let i = 0; i < LIMITS.emailPassword.max - 1; i++) assert.equal((await change(reg.json.token, 'new@example.test', 'wrong-pass-1')).status, 422);
+  // 成功は数えないので、メール変更の上限(3 回)まで続けて変えられる
+  for (let i = 0; i < LIMITS.emailChange.max; i++) assert.equal((await change(reg.json.token, `n${i}@example.test`, REG.password)).status, 200, `${i}`);
+  assert.equal((await change(reg.json.token, 'over@example.test', REG.password)).status, 429); // メール変更の上限
+  assert.equal((await change(reg.json.token, 'over@example.test', 'wrong-pass-1')).status, 422); // 判定はパスワードが先。5 回目の失敗
+  const r = await change(reg.json.token, 'over@example.test', 'wrong-pass-1');
+  assert.equal(r.status, 429);
+  assert.ok(Number(r.headers.get('retry-after')) >= 1);
+  clock.t += LIMITS.emailPassword.windowMs + 1000;
+  assert.equal((await change(reg.json.token, 'over@example.test', 'wrong-pass-1')).status, 422);
+  assert.equal((await change(other.json.token, 'other2@example.test', REG.password)).status, 200); // ほかの人は別
+});
+
+test('PATCH /api/me: 誤ったパスワードを同時に送っても、422 は上限まで(残りは 429)', { skip }, async () => {
+  const reg = await register();
+  const rs = await Promise.all(Array.from({ length: 12 }, () => change(reg.json.token, 'new@example.test', 'wrong-pass-1')));
+  assert.deepEqual(statuses(rs), { 422: LIMITS.emailPassword.max, 429: 12 - LIMITS.emailPassword.max });
+});
+
+test('PATCH /api/me: パスワードの照合を待つ間に本人の状態が変わったら、メールを変えない', { skip }, async () => {
+  const cases = [
+    ['トークン失効', (id) => accounts.revokeAllAuthTokens(id, clock.t), 401, 'unauthorized'],
+    ['退会', (id) => accounts.markUserDeleted(id, clock.t), 401, 'unauthorized'],
+    ['メールの変更', (id) => accounts.updateUser(id, { email: 'elsewhere@example.test' }), 409, 'conflict'],
+    ['パスワードの変更', (id) => accounts.updateUser(id, { passwordHash: 'changed' }), 409, 'conflict'],
+  ];
+  const orig = accounts.getAuthTokenByHash;
+  for (const [i, [label, mutate, status, code]] of cases.entries()) {
+    const reg = await register({ email: `race${i}@example.test` });
+    const sent = mailer.sent.length;
+    let armed = true;
+    // 認証の直後(照合の await の間)に変える。
+    accounts.getAuthTokenByHash = (hash) => {
+      const row = orig.call(accounts, hash);
+      if (armed) { armed = false; queueMicrotask(() => mutate(reg.json.user.id)); }
+      return row;
+    };
+    try {
+      const r = await change(reg.json.token, `new${i}@example.test`, REG.password);
+      assert.equal(r.status, status, label);
+      assert.equal(r.json.error.code, code, label);
+    } finally { accounts.getAuthTokenByHash = orig; }
+    assert.equal(accounts.getUserByEmail(`new${i}@example.test`) ?? null, null, label);
+    assert.equal(mailer.sent.length, sent, label);
+  }
 });

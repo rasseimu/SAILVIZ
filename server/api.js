@@ -7,7 +7,8 @@ import { isAuthorized, isViewer, extractBearer } from './auth.js';
 import { createFileRepo } from './repos/fileRepo.js';
 import { basemapRoute } from './routes/basemap.js';
 import { aiRoute } from './routes/ai.js';
-import { compatRoute } from './routes/compat.js';
+import { compatRoute, SHARED_LOGIN_LIMIT } from './routes/compat.js';
+import { createRateLimiter } from './domain/rateLimit.js';
 import { createAuthRoute, unavailableRoute } from './routes/auth.js';
 import { createOrgsRoute } from './routes/orgs.js';
 import { createOrgPracticeRoute } from './routes/orgPractice.js';
@@ -16,6 +17,8 @@ import { createCommentMomentService } from './commentMomentService.js';
 import { createSessionsRoute } from './routes/sessions.js';
 import { createMeRoute } from './routes/me.js';
 import { createGoalsRoute } from './routes/goals.js';
+import { createCalendarRoute } from './routes/calendar.js';
+import { createProgressBoardRoute } from './routes/progressBoard.js';
 import { createReflectionExtrasRoute } from './routes/reflectionExtras.js';
 import { createPracticeDaysRoute } from './routes/practiceDays.js';
 import { createVideosRoute, createVideoStreamer } from './routes/videos.js';
@@ -49,8 +52,9 @@ const backupSummary = (o) => `summary copied=${o.copied.length} present=${o.pres
 // accounts(accountsRepo)があればアカウント API(§10.2)が有効。無い(STORAGE=file)ときは該当パスが 503。
 // mailer / baseUrl は確認・再設定メール用(MAIL_PROVIDER 未設定なら log)。authOptions はテスト用の差し替え。
 export function createApi({
+  legacyMembers = [], // 従来の名簿 [{ family, given, kana }](server/config.js の resolveLegacyMembers)
   dataDir, repo, token, geminiKey, viewUser, viewPassword, accounts, mailer, baseUrl, authOptions = {},
-  migrationOrgId, sessions, app, goals, videoComments, videos, comments, races, shares, blocks, reportMailTo, r2, drive, driveBackup, purgeTimeoutMs, purgeBudgetMs,
+  migrationOrgId, sessions, app, goals, calendar, videoComments, videos, comments, races, shares, blocks, reportMailTo, r2, drive, driveBackup, purgeTimeoutMs, purgeBudgetMs,
 }) {
   // 保存の窓口。明示 repo が無ければ dataDir からファイル実装を組み立てる(既存挙動のまま)。
   const store = repo || createFileRepo(dataDir);
@@ -85,8 +89,8 @@ export function createApi({
   // Drive(アーカイブ済みの動画)。drive 引数は {clientId,clientSecret,refreshToken,fetch?}(テスト用。null で未設定)。省略時は環境変数。
   const driveCfg = drive !== undefined ? drive : videoCfg.drive;
   const driveClient = driveCfg ? createDriveClient({ ...driveCfg, fetch: driveCfg.fetch ?? globalThis.fetch, now: authOptions.now }) : null;
-  // 削除した動画の実体(R2・Drive)の後始末。応答のあとに 1 本ずつ、退会のあとはまとめて試す(失敗は行を残す。夜間ジョブが拾い直す)。
-  const purgeDeps = { videos, r2: r2Client, drive: driveClient, now: authOptions.now || Date.now, archiveStaleMs: videoCfg.archiveStaleMs, timeoutMs: purgeTimeoutMs };
+  // 削除した動画の実体(R2)の後始末。Drive の写しは消さない。応答のあとに 1 本ずつ、退会のあとはまとめて試す(失敗は行を残す。夜間ジョブが拾い直す)。
+  const purgeDeps = { videos, r2: r2Client, timeoutMs: purgeTimeoutMs };
   const purgeLog = (m) => console.error(m);
   // 部の Drive への自動バックアップ。設定(GDRIVE_BACKUP_*)がそろったときだけ。
   // 本番はリクエストが無いとマシンが休止するので、自分自身への HTTP リクエスト(下の /api/jobs/drive-backup)として走らせる。
@@ -120,6 +124,8 @@ export function createApi({
   const meRoute = createMeRoute({ app: accounts ? app : null, accounts, now: authOptions.now });
   // 大会(/api/me/events)と組織の目標(/api/orgs/:orgId/goal)。goals(goalsRepo)は STORAGE=db のときだけ。無ければ 503。
   const goalsRoute = createGoalsRoute({ goals: accounts ? goals : null, accounts, now: authOptions.now });
+  // ホームのカレンダーと練習日ごとの目標(022)。calendar(calendarRepo)は STORAGE=db のときだけ。無ければ 503。
+  const calendarRoute = createCalendarRoute({ calendar: accounts ? calendar : null, accounts, now: authOptions.now });
   // 反省の進捗とコメント(Phase 4。§6)。app が無ければ /api/reflections/* は 503。
   const reflectionExtrasRoute = createReflectionExtrasRoute({ app: accounts ? app : null, accounts, now: authOptions.now });
   // 動画の瞬間コメント(②。③も共用)。videoComments(videoCommentsRepo)は STORAGE=db のときだけ。無ければ 503。
@@ -131,13 +137,15 @@ export function createApi({
     repo: accounts ? videoComments : null, accounts, now: authOptions.now,
   });
   // 練習日・記録・動画を主体が読めるかの窓口(練習日 API・コメント・通報が共有。規則は domain/comments.js の 1 か所)。
-  const practiceAccess = accounts && app && sessions ? createPracticeAccess({ app, sessions, videos }) : null;
+  const practiceAccess = accounts && app && sessions ? createPracticeAccess({ app, sessions, videos, comments, calendar, accounts }) : null;
   // コメントを作るときの、時刻・走り・レースの判定(018。コメントと共有リンクが共用する)。
   const commentMoment = practiceAccess
     ? createCommentMomentService({ sessions, videos, races: accounts ? races : null, access: practiceAccess }) : null;
   // コメント(016。練習日・記録・動画につく)。comments(commentsRepo)は STORAGE=db のときだけ。無ければ 503。
   const commentsRoute = createCommentsRoute({ comments: accounts ? comments : null, access: practiceAccess, accounts, moment: commentMoment, now: authOptions.now });
   // 反省の一覧(018。自分宛てのコメント)。保存値だけを返すので、解析(analyzeDay)も走りの判定(commentMoment)も渡さない。
+  // 練習進捗(Web)の、部員に見せた目標と反省・コメント(023)。
+  const progressBoardRoute = createProgressBoardRoute({ comments: accounts ? comments : null, calendar: accounts ? calendar : null, access: practiceAccess, accounts });
   const reflectionFeedRoute = createReflectionFeedRoute({
     comments: accounts ? comments : null, access: practiceAccess, accounts, races: accounts ? races : null,
   });
@@ -173,6 +181,8 @@ export function createApi({
   const deletedDir = dataDir ? join(dataDir, DELETED_DIR_NAME) : null;
   const trash = deletedDir ? { save: (entry) => saveDeleted(deletedDir, entry, (authOptions.now || Date.now)()) } : null;
   const viewSecret = viewEnabled ? randomBytes(24).toString('hex') : null;
+  // 共有ログイン・unlock の失敗の回数(createApi ごと。モジュールに置くと別のサーバ・テストと混ざる)。
+  const sharedLoginLimiter = createRateLimiter(SHARED_LOGIN_LIMIT);
 
   async function api(req, res) {
     const url = new URL(req.url, 'http://localhost');
@@ -218,9 +228,10 @@ export function createApi({
     };
 
     const ctx = {
+      legacyMembers,
       store, token, geminiKey, viewEnabled, viewSecret, viewUser, viewPassword,
       secureCookie, path, method, requireViewer, requireWrite, getSubject, getBlocked, accounts,
-      now: authOptions.now || Date.now, trash,
+      now: authOptions.now || Date.now, trash, sharedLoginLimiter,
     };
 
     try {
@@ -296,11 +307,13 @@ export function createApi({
       if (await sessionsRoute(req, res, ctx)) return true;
       if (await meRoute(req, res, ctx)) return true;
       if (await goalsRoute(req, res, ctx)) return true;
+      if (await calendarRoute(req, res, ctx)) return true;
       if (await reflectionExtrasRoute(req, res, ctx)) return true;
       if (await videoCommentsRoute(req, res, ctx)) return true;
       if (await studyCommentsRoute(req, res, ctx)) return true;
       if (await commentsRoute(req, res, ctx)) return true;
       if (await reflectionFeedRoute(req, res, ctx)) return true;
+      if (await progressBoardRoute(req, res, ctx)) return true;
       if (await reportsRoute(req, res, ctx)) return true;
       if (await blocksRoute(req, res, ctx)) return true;
       if (await racesRoute(req, res, ctx)) return true;
@@ -312,6 +325,8 @@ export function createApi({
     } catch (e) {
       // 壊れた JSON(readBody)は 400。旧 API の 400 と同じ { error: 文字列 } の形。
       if (e && e.code === 'bad_json') { send(res, 400, { error: 'bad json' }); return true; }
+      // 大きすぎる本文は残りを読み続けず、応答のあとに接続を閉じる。
+      if (e && e.code === 'too_large') { send(res, 413, { error: 'too large' }, { connection: 'close' }); return true; }
       // 内部の例外メッセージは利用者へ返さない。ログにも e.message は出さない
       // (入力の断片=パスワード等が入りうる)。例外名とスタックのフレーム行だけ出す。
       const { name, frames } = describeError(e);

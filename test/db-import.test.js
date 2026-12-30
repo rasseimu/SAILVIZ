@@ -28,7 +28,7 @@ async function fixture() {
   const proj = (refls, tracks = []) => JSON.stringify({ version: 3, mode: 'absolute', accuracyFilter: true,
     crop: { start: 0, end: 0 }, tracks, events: [], marks: [], pins: [], videos: [], reflections: refls });
   await writeFile(join(dataDir, 'projects', 'sailviz-20260901-0900.sailviz.json'),
-    proj([{ id: 'reflA', createdAt: 1, text: 'a', people: ['村瀬 礼'], notes: {} }],
+    proj([{ id: 'reflA', createdAt: 1, text: 'a', people: ['甲野 一'], notes: {} }],
       [{ id: 't1', name: '1', color: '#e6194B', visible: true, points: [{ t: 1, lat: 35, lon: 139, speed: 1 }], bounds: { minLat: 35, maxLat: 35, minLon: 139, maxLon: 139 } }]));
   await writeFile(join(dataDir, 'projects', 'sailviz-20260902-0900.sailviz.json'),
     proj([{ id: 'reflB', createdAt: 2, text: 'b', people: [], notes: {} }]));
@@ -37,7 +37,7 @@ async function fixture() {
     reflA: { issueStage: 1, goalDone: false, text: { goal: 'g' }, comments: { goal: [{ text: 'c', ts: 5 }] } },
     ghost: { issueStage: 0, goalDone: false },
   }));
-  await writeFile(join(dataDir, 'roadmap.json'), JSON.stringify({ '村瀬 礼': { goal: 'x', milestones: [] } }));
+  await writeFile(join(dataDir, 'roadmap.json'), JSON.stringify({ '甲野 一': { goal: 'x', milestones: [] } }));
   const db = openDb(':memory:');
   migrate(db, loadMigrations(MIG_DIR), 1000);
   return { dataDir, db };
@@ -84,10 +84,10 @@ test('orgId 指定の取込: practice_days・roadmaps に組織 ID が入り、�
     .map((r) => ({ ...r })), [{ o: org.id, p: org.id }]);
   const u = accounts.createUser({ email: 'a@example.test', name: 'A', passwordHash: 'x', now: 1 });
   accounts.markEmailVerified(u.id, 1);
-  const r = applyRoster(accounts, org.id, [{ name: 'A', email: 'a@example.test', legacyName: '村瀬 礼' }], 10);
+  const r = applyRoster(accounts, org.id, [{ name: 'A', email: 'a@example.test', legacyName: '甲野 一' }], 10);
   assert.equal(r.reattached.reflections, 1);
   assert.equal(r.reattached.roadmaps, 1);
-  assert.equal(db.prepare("SELECT user_id AS u FROM roadmaps WHERE legacy_name = '村瀬 礼'").get().u, u.id);
+  assert.equal(db.prepare("SELECT user_id AS u FROM roadmaps WHERE legacy_name = '甲野 一'").get().u, u.id);
   db.close();
   await rm(dataDir, { recursive: true, force: true });
 });

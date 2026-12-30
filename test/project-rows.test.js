@@ -51,7 +51,7 @@ test('reflections と未知キー(daySummary/practiceDate)が往復一致', () =
     version: 3, mode: 'absolute', accuracyFilter: true, crop: { start: 0, end: 0 },
     practiceDate: 1788361200000, daySummary: { v: 1, note: 'x' }, basemap: null,
     tracks: [], events: [], marks: [], pins: [], videos: [],
-    reflections: [{ id: 'refl1_0', createdAt: 100, text: 'a', people: ['村瀬 礼'], videos: [],
+    reflections: [{ id: 'refl1_0', createdAt: 100, text: 'a', people: ['甲野 一'], videos: [],
       wind: null, practice: null, notes: { goal: 'g', issue: '', discovery: '' } },
       { id: 'refl1_1', createdAt: 200, text: 'b', people: [], videos: [], wind: null, practice: null, notes: {} }],
   };

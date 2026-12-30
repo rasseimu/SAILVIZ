@@ -6,7 +6,7 @@ import { legacySharedPrincipal, user, anonymous } from '../server/domain/policy.
 import {
   isCompatWriter, canSeeProject, filterProject, canPutDay, canDeleteDay, managedReflectionPredicate,
   buildReflectionIndex, filterProgressRead, mergeProgressWrite, filterRoadmapRead, mergeRoadmapWrite,
-  keepNewApiComments, commentAuthorError,
+  keepNewApiComments, commentAuthorError, protectProgress,
 } from '../server/domain/compatAccess.js';
 
 const ORG = 'o_main';
@@ -416,4 +416,43 @@ test('commentAuthorError: 書けない反省の項目と、読んだ時刻より
   assert.match(commentAuthorError({}, { r1: { comments: { goal: [{ text: '新', ts: 10 }] } } }, roster, { readAt: 10 }), /名前/);
   // 名簿外の名前は readAt によらず断る(名前付きは新しい入力)
   assert.match(commentAuthorError({}, { r1: { comments: { goal: [{ text: '旧', ts: 5, author: '部外者' }] } } }, roster, { readAt: 10 }), /部外者/);
+});
+
+// ---- 自分のコメントの編集と種類 ----
+const IDX = buildReflectionIndex([{ ...rfl('r1', 'org'), orgId: ORG }]);
+const TS = 1000;
+const saved = () => ({ r1: { issueStage: 0, comments: { issue: [
+  { text: '人の', ts: TS, author: '部員B', byUserId: 'u_b' }, { text: '自分の', ts: TS + 1, author: '部員A', byUserId: 'u_member' },
+] } } });
+const put = (edit, cur = saved()) => {
+  const incoming = structuredClone(cur);
+  incoming.r1.comments.issue = edit(incoming.r1.comments.issue);
+  return protectProgress(MEMBER, cur, mergeProgressWrite(MEMBER, cur, incoming, IDX), IDX).r1.comments.issue;
+};
+
+test('自分の以前のコメントは本文と種類を直せる。書いた人と順番は変わらない', () => {
+  const edit = (over) => put(([b, a]) => [b, { ...a, ...over }]);
+  assert.deepEqual(edit({ text: '直した', kinds: ['upwind', 'start', 'foiling'] })[1], { text: '直した', ts: TS + 1, author: '部員A', byUserId: 'u_member', kinds: ['start', 'upwind'] });
+  assert.deepEqual(edit({ kinds: ['rig'], author: '部員B' })[1], { ...saved().r1.comments.issue[1], kinds: ['rig'] });
+  // この画面で足してすぐ直したとき(印がまだ無い)
+  assert.equal(put(([b, { byUserId, ...a }]) => [b, { ...a, text: '直した' }])[1].text, '直した');
+  assert.equal(put(([b, { byUserId, ...a }]) => [b, { ...a, text: '直した' }]).length, 2);
+});
+
+test('種類: 空で送ると外れ、送らない古い画面では残る', () => {
+  const cur = saved(); cur.r1.comments.issue[1].kinds = ['start'];
+  assert.equal('kinds' in put(([b, a]) => [b, { ...a, kinds: [] }], cur)[1], false);
+  assert.deepEqual(put(([b, { kinds, ...a }]) => [b, a], cur)[1].kinds, ['start']);
+});
+
+test('ほかの人の以前のコメントは、本文も種類も直せない', () => {
+  assert.deepEqual(put(([b, a]) => [{ ...b, text: '書き換え', kinds: ['rig'] }, a]), saved().r1.comments.issue);
+  assert.deepEqual(put(([b, a]) => [{ ...b, kinds: ['rig'] }, a]), saved().r1.comments.issue);
+});
+
+test('名簿から消えた名前のコメントも、本人が本文を直して保存できる', () => {
+  const cur = saved(); const next = saved(); next.r1.comments.issue[1].text = '直した';
+  assert.equal(commentAuthorError(cur, next, [{ fullName: '部員B' }]), null);
+  delete next.r1.comments.issue[1].byUserId;
+  assert.match(commentAuthorError(cur, next, [{ fullName: '部員B' }]), /名簿外/);
 });

@@ -400,6 +400,13 @@ export function createAccountsRepo({ db }) {
       return Number(db.prepare('UPDATE org_invites SET revoked_at = ? WHERE id = ? AND org_id = ? AND revoked_at IS NULL')
         .run(now, inviteId, orgId).changes) > 0;
     },
+    // その組織の有効な招待(listActiveInvites と同じ条件)をすべて失効させ、件数を返す(除籍で使う)。
+    revokeActiveInvites(orgId, now = Date.now()) {
+      return Number(db.prepare(
+        `UPDATE org_invites SET revoked_at = ? WHERE org_id = ? AND revoked_at IS NULL
+           AND (expires_at IS NULL OR expires_at > ?) AND (max_uses IS NULL OR use_count < max_uses)`,
+      ).run(now, orgId, now).changes);
+    },
     // 招待コードで参加する。use_count の加算と参加は1トランザクション。
     // 上限は条件付き UPDATE で守る(同時利用でも max_uses を超えない)。
     // 戻り値: { status:'joined'|'already', orgId } | { status:'revoked'|'expired'|'exhausted', orgId } | { status:'not_found' }

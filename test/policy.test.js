@@ -29,7 +29,7 @@ const TABLE = [
   ['反省 private', mk('reflection', { visibility: 'private' }), [true, null, false, false, false]],
   ['反省 org', mk('reflection', { visibility: 'org' }), [true, null, true, false, false]],
   ['反省 public', mk('reflection', { visibility: 'public' }), [true, null, true, true, true]],
-  ['レースのセッション・記録', mk('race'), [true, true, true, true, true]],
+  ['レースのセッション・記録', mk('race'), [true, true, true, true, false]],
   ['声の反省', mk('voice'), [true, null, false, false, false]],
   ['練習日の議事録', mk('minutes'), [true, null, true, false, false]],
 ];

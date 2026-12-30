@@ -1,7 +1,7 @@
 // server/jobs/driveBackup.js
 // 練習動画の自動バックアップ(R2 → 部の Drive の共有フォルダ)。アップロードが終わるたびに走る。
 // フォルダに同じ動画が無いときだけ写す。R2 は消さない(消すのは jobs/archive.js。しばらくたってから)。
-// 部員のファイルは読むだけで、変えたり消したりしない。
+// Drive のファイルは、部員のものも自分の写しも、変えたり消したりしない(足すだけ)。
 import { backupFileName, backupFolderNames, findInFolder, isDayFolder } from '../domain/driveBackup.js';
 
 export const CHUNK = 8 * 1024 * 1024;
@@ -24,7 +24,6 @@ async function* chunksOf(body) {
 }
 
 // R2 の動画を Drive の parentId へ写し、大きさを確かめてファイル ID を返す。
-// できあがった後の失敗には driveFileId を載せる(呼び出し側が写しを消せるように)。
 async function copyToDrive({ video, r2, drive, parentId }) {
   const total = video.sizeBytes;
   const sessionUrl = await drive.startResumable({
@@ -45,10 +44,8 @@ async function copyToDrive({ video, r2, drive, parentId }) {
     throw e;
   }
   if (!fileId) throw new Error(`Drive upload did not complete (${sent}/${total})`);
-  try {
-    const size = await drive.getSize(fileId);
-    if (size !== total) throw new Error(`Drive size ${size} != ${total}`);
-  } catch (e) { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { driveFileId: fileId }); }
+  const size = await drive.getSize(fileId);
+  if (size !== total) throw new Error(`Drive size ${size} != ${total}`);
   return fileId;
 }
 
@@ -85,15 +82,13 @@ export async function runDriveBackup({ videos, r2, drive, target, staleMs, now, 
       const day = await lookUpDay({ drive, rootFolderId: target.folderId, practiceDate: video.practiceDate });
       const found = findInFolder(day.files, video, now());
       if (found.kind === 'unknown') { videos.releaseBackup(video.id, token); done('deferred', video.id); continue; }
+      if (found.kind === 'broken') throw new Error(`Drive has a copy with a different size (${found.fileId}); remove it by hand to copy again`);
       const fileId = found.kind === 'missing' ? await copyToDrive({ video, r2, drive, parentId: await day.folderId() }) : found.fileId ?? null;
       const state = found.kind === 'present' ? 'present' : 'copied';
       if (videos.finishBackup(video.id, token, { state, driveFileId: fileId, at: now() })) { done(state, video.id); continue; }
-      // 写している間に利用者が動画を消した、または確保を取られた。いま作った写しは残さない
-      // (消せなくても、削除待ちの行が動画の印で探して消す)。
-      if (found.kind === 'missing') await drive.del(fileId).catch(() => {});
+      // 写している間に利用者が動画を消した、または確保を取られた。作った写しは Drive に残る。
       done('skipped', video.id);
     } catch (e) {
-      if (e?.driveFileId) await drive.del(e.driveFileId).catch(() => {});
       const gone = !videos.get(video.id);
       videos.releaseBackup(video.id, token);
       if (gone) done('skipped', video.id);

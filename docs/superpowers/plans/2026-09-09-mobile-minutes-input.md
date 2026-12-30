@@ -47,11 +47,11 @@ AI(Gemini)応答 JSON を検証済み行に変換する純関数と、Gemini へ
 
 test('parseAiMinutes は名簿内 fullName の行を検証して返す', () => {
   const json = JSON.stringify([
-    { fullName: '本間 由真', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' },
+    { fullName: '丁田 四郎', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' },
   ]);
   const rows = parseAiMinutes(json);
   assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0], { fullName: '本間 由真', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' });
+  assert.deepEqual(rows[0], { fullName: '丁田 四郎', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' });
 });
 
 test('parseAiMinutes は名簿外 fullName を null にする', () => {
@@ -67,7 +67,7 @@ test('parseAiMinutes は壊れた JSON で [] を返す(throw しない)', () =>
 });
 
 test('parseAiMinutes は非オブジェクト要素をスキップし文字列強制する', () => {
-  const rows = parseAiMinutes(JSON.stringify([null, 5, { fullName: '本間 由真', goal: 42 }]));
+  const rows = parseAiMinutes(JSON.stringify([null, 5, { fullName: '丁田 四郎', goal: 42 }]));
   assert.equal(rows.length, 1);
   assert.equal(rows[0].goal, ''); // 数値は文字列でないため空
 });
@@ -169,19 +169,19 @@ import { parseMinutes } from '../src/minutes.js';
 
 test('aiToRows は fullName 有りを取込オン、null を取込オフにする', () => {
   const rows = aiToRows([
-    { fullName: '本間 由真', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' },
+    { fullName: '丁田 四郎', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' },
     { fullName: null, goal: 'g2', issue: '', discovery: '', raw: 'r2' },
   ]);
   assert.equal(rows[0].include, true);
-  assert.equal(rows[0].fullName, '本間 由真');
+  assert.equal(rows[0].fullName, '丁田 四郎');
   assert.equal(rows[1].include, false);
   assert.equal(rows[1].fullName, null);
 });
 
 test('blocksToRows は matchMember で名簿照合し fullName を埋める', () => {
-  const blocks = parseMinutes('## ゆま（本間ゆま）\n- **目標**：g\n- **課題**：i');
+  const blocks = parseMinutes('## しろう（丁田しろう）\n- **目標**：g\n- **課題**：i');
   const rows = blocksToRows(blocks);
-  assert.equal(rows[0].fullName, '本間 由真');
+  assert.equal(rows[0].fullName, '丁田 四郎');
   assert.equal(rows[0].include, true);
   assert.equal(rows[0].goal, 'g');
 });
@@ -195,13 +195,13 @@ test('blocksToRows は照合不能を null・取込オフにする', () => {
 
 test('toCommitRows は取込オフと未割当を除外して整形する', () => {
   const rows = [
-    { fullName: '本間 由真', include: true, goal: 'g', issue: 'i', discovery: 'd', raw: 'r' },
-    { fullName: '高田 咲', include: false, goal: 'x', issue: '', discovery: '', raw: '' },
+    { fullName: '丁田 四郎', include: true, goal: 'g', issue: 'i', discovery: 'd', raw: 'r' },
+    { fullName: '乙川 二', include: false, goal: 'x', issue: '', discovery: '', raw: '' },
     { fullName: null, include: true, goal: 'y', issue: '', discovery: '', raw: '' },
   ];
   const out = toCommitRows(rows);
   assert.equal(out.length, 1);
-  assert.deepEqual(out[0], { fullName: '本間 由真', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' });
+  assert.deepEqual(out[0], { fullName: '丁田 四郎', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' });
 });
 ```
 
@@ -292,39 +292,39 @@ import {
 import { deserializeProject } from '../src/project.js';
 
 test('validateCommitRows は正常な行で null を返す', () => {
-  const rows = [{ fullName: '本間 由真', goal: 'g', issue: '', discovery: '', raw: '' }];
+  const rows = [{ fullName: '丁田 四郎', goal: 'g', issue: '', discovery: '', raw: '' }];
   assert.equal(validateCommitRows(rows, 1_700_000_000_000), null);
 });
 
 test('validateCommitRows は非数 practiceDate / 空 rows / 名簿外を検出する', () => {
-  assert.match(validateCommitRows([{ fullName: '本間 由真' }], NaN), /practiceDate/);
+  assert.match(validateCommitRows([{ fullName: '丁田 四郎' }], NaN), /practiceDate/);
   assert.match(validateCommitRows([], 1), /rows/);
   assert.match(validateCommitRows([{ fullName: '存在 しない' }], 1), /名簿外/);
 });
 
 test('mergeRowsByMember は同一 fullName を初出順で連結する', () => {
   const merged = mergeRowsByMember([
-    { fullName: '本間 由真', goal: 'g1', issue: 'i1', discovery: '', raw: 'r1' },
-    { fullName: '高田 咲', goal: 'x', issue: '', discovery: '', raw: '' },
-    { fullName: '本間 由真', goal: 'g2', issue: '', discovery: 'd2', raw: 'r2' },
+    { fullName: '丁田 四郎', goal: 'g1', issue: 'i1', discovery: '', raw: 'r1' },
+    { fullName: '乙川 二', goal: 'x', issue: '', discovery: '', raw: '' },
+    { fullName: '丁田 四郎', goal: 'g2', issue: '', discovery: 'd2', raw: 'r2' },
   ]);
   assert.equal(merged.length, 2);
-  assert.equal(merged[0].fullName, '本間 由真');
+  assert.equal(merged[0].fullName, '丁田 四郎');
   assert.equal(merged[0].goal, 'g1\ng2');
   assert.equal(merged[0].issue, 'i1');
   assert.equal(merged[0].discovery, 'd2');
   assert.equal(merged[0].raw, 'r1\nr2');
-  assert.equal(merged[1].fullName, '高田 咲');
+  assert.equal(merged[1].fullName, '乙川 二');
 });
 
 test('reflectionsFromRows は決定的 id とフィールドマッピングを作る', () => {
   const refls = reflectionsFromRows({
-    rows: [{ fullName: '本間 由真', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' }],
+    rows: [{ fullName: '丁田 四郎', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' }],
     now: 1720000000000,
   });
   assert.equal(refls[0].id, 'refl1720000000000_0');
   assert.equal(refls[0].createdAt, 1720000000000);
-  assert.deepEqual(refls[0].people, ['本間 由真']);
+  assert.deepEqual(refls[0].people, ['丁田 四郎']);
   assert.equal(refls[0].text, 'r');
   assert.equal(refls[0].notes.goal, 'g');
   assert.equal(refls[0].notes.issue, 'i');
@@ -559,7 +559,7 @@ const commit = (body, headers = bearer) => fetch(`${base}/api/minutes-imports/co
 });
 
 test('commit: 未認証は 401', async () => {
-  const r = await commit({ practiceDate: PD_NEW, rows: [{ fullName: '本間 由真' }] }, { 'content-type': 'application/json' });
+  const r = await commit({ practiceDate: PD_NEW, rows: [{ fullName: '丁田 四郎' }] }, { 'content-type': 'application/json' });
   assert.equal(r.status, 401);
 });
 
@@ -571,7 +571,7 @@ test('commit: 名簿外 fullName は 400', async () => {
 test('commit: 新規プロジェクトを作成して反省を保存', async () => {
   const r = await commit({
     practiceDate: PD_NEW,
-    rows: [{ fullName: '本間 由真', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' }],
+    rows: [{ fullName: '丁田 四郎', goal: 'g', issue: 'i', discovery: 'd', raw: 'r' }],
   });
   assert.equal(r.status, 200);
   const j = await r.json();
@@ -580,7 +580,7 @@ test('commit: 新規プロジェクトを作成して反省を保存', async () 
   assert.match(j.name, /^sailviz-20260909-0000\.sailviz\.json$/);
   const proj = await (await fetch(`${base}/api/projects/${j.name}`)).json();
   assert.equal(proj.reflections.length, 1);
-  assert.deepEqual(proj.reflections[0].people, ['本間 由真']);
+  assert.deepEqual(proj.reflections[0].people, ['丁田 四郎']);
   assert.equal(proj.reflections[0].notes.goal, 'g');
   assert.equal(proj.practiceDate, PD_NEW);
 });
@@ -594,8 +594,8 @@ test('commit: 既存(practiceDate 一致)へ append し同一部員はマージ'
   const r = await commit({
     practiceDate: PD_APPEND,
     rows: [
-      { fullName: '高田 咲', goal: 'a', issue: '', discovery: '', raw: 'r1' },
-      { fullName: '高田 咲', goal: 'b', issue: '', discovery: '', raw: 'r2' },
+      { fullName: '乙川 二', goal: 'a', issue: '', discovery: '', raw: 'r1' },
+      { fullName: '乙川 二', goal: 'b', issue: '', discovery: '', raw: 'r2' },
     ],
   });
   assert.equal(r.status, 200);

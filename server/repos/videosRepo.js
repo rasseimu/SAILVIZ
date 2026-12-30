@@ -85,7 +85,7 @@ export function createVideosRepo({ db }) {
     db.prepare('DELETE FROM race_videos WHERE video_id = ?').run(r.id);
     q.purgeInsert.run(
       r.id, r.r2_deleted_at == null ? (r.r2_key ?? null) : null, r.status === 'uploading' ? (r.r2_upload_id ?? null) : null,
-      r.drive_file_id ?? null, r.status === 'archiving' || r.drive_backup_started_at != null ? 1 : 0, // Drive へ写している最中も
+      r.drive_file_id ?? null, r.status === 'archiving' ? 1 : 0,
       Number(r.archive_attempted) === 1 || r.status === 'archiving' || r.status === 'archived' ? 1 : 0, nowMs,
     );
     q.del.run(r.id);

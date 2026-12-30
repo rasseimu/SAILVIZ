@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import { send } from './http.js';
 import { canRead } from '../domain/policy.js';
 import { describeError } from '../domain/errorLog.js';
+import { MAX_CHUNK_SEQ, MAX_CHUNK_COUNT } from '../repos/sessionsRepo.js';
 
 const MAX_JSON = 64 * 1024;
 const MAX_CHUNK = 4 * 1024 * 1024; // 300 点で約 20KB(§7.3)。余裕を見て 4MB
@@ -202,7 +203,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         if (!needUser()) return true;
         const s = ownSession(decodeURIComponent(chunkM[1])); if (!s) return true;
         const seq = Number(chunkM[2]);
-        if (!Number.isSafeInteger(seq) || seq > 100_000) { err(res, 422, 'invalid_input', 'seq が正しくありません'); return true; }
+        if (!Number.isSafeInteger(seq) || seq > MAX_CHUNK_SEQ) { err(res, 422, 'invalid_input', 'seq が正しくありません'); return true; }
         let buf;
         try { buf = await readRaw(req, MAX_CHUNK); } catch { err(res, 413, 'too_large', 'チャンクが大きすぎます'); return true; }
         if (goneNow()) return true;
@@ -232,6 +233,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         if (!Number.isSafeInteger(b.chunkCount) || !Number.isFinite(b.endedMs)) {
           err(res, 422, 'invalid_input', 'endedMs と chunkCount が必要です'); return true;
         }
+        if (b.chunkCount > MAX_CHUNK_COUNT) { err(res, 422, 'invalid_input', 'chunkCount が大きすぎます'); return true; }
         const r = sessions.finalize({ id: s.id, endedMs: b.endedMs, chunkCount: b.chunkCount, now: now() });
         if (!r.ok) { err(res, 422, r.code, r.message); return true; }
         retarget(s, [sessions.practiceDateOf(s.id)]);
@@ -291,7 +293,7 @@ export function createSessionsRoute({ sessions, accounts, now = () => Date.now()
         }
         if (b.visibility !== undefined) {
           if (!VIS.includes(b.visibility)) { err(res, 422, 'invalid_input', 'visibility が正しくありません'); return true; }
-          // レースは常に全体公開(§5.4)。
+          // レースの公開範囲は常に public(§5.4)。読めるのはログインした人だけ(policy の 'race')。
           if ((patch.kind ?? s.kind) !== 'race') patch.visibility = b.visibility;
         }
         const dateBefore = sessions.practiceDateOf(s.id);

@@ -121,7 +121,7 @@ export const GUIDE_STEPS = [
   { icon: 'edit-3', title: '反省を書く', nav: 'home',
     text: '「反省を追加」で目標・課題・発見を書き、「保存」で部内に共有します。議事録からまとめて取り込むこともできます。' },
   { icon: 'trending-up', title: '進捗と目標を見る', nav: 'progress',
-    text: '部員ごとの課題の変化とコメントを確認し、目標ロードマップで段階ごとの達成を管理します。' },
+    text: '左の目標を押すと、その日の反省とコメントに移動します。反省はクローズやランニングなどの種類で絞れます。段階ごとの達成は、目標ロードマップで管理します。' },
   { icon: 'film', title: 'プロ動画で勉強する', nav: 'study',
     text: '一覧から動画を選んで再生します。「今の位置にコメント」で、その瞬間にコメントを残せます。',
     more: ['動画フォルダ(練習動画)の中の「プロ動画」「コーチング(beta)」フォルダの動画が並びます。', 'コメントは、組織のメンバーが同じ瞬間に見られます。動画はサーバーに送りません。'] },
@@ -144,7 +144,8 @@ export function appGuideHtml(groups = APP_GUIDE, storeUrl = APP_STORE_URL) {
   return groups.map((g) => {
     const tag = g.flow ? 'ol' : 'ul';
     return `<section class="hs-app-group"><h3>${escapeHtml(g.title)}${g.beta ? ' <span class="hs-beta">beta</span>' : ''}</h3>`
-      + `<${tag} class="hs-app-steps${g.flow ? ' hs-app-flow' : ''}">${g.steps.map((st) => appStepHtml(st, storeUrl)).join('')}</${tag}></section>`;
+      + `<${tag} class="hs-app-steps${g.flow ? ' hs-app-flow' : ''}">${g.steps.map((st) => appStepHtml(st, storeUrl)).join('')}</${tag}>`
+      + (g.tips ? `<dl class="hs-app-tips">${g.tips.map((t) => `<div><dt>${escapeHtml(t.title)}</dt><dd>${escapeHtml(t.text)}</dd></div>`).join('')}</dl>` : '') + '</section>';
   }).join('');
 }
 

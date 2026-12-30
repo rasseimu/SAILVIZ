@@ -339,6 +339,13 @@ body.view-top #color-menu { display: none !important; }
 /* 次の手順への矢印(画像の高さの中ほど、列の間) */
 .hs-app-flow .hs-app-step:not(:last-child)::after { content: ""; position: absolute; top: 200px; right: -22px; width: 10px; height: 10px;
   border: solid var(--gd-text2); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+/* 4 列の右端では、次の手順が下の段になるので矢印を出さない */
+@media (min-width: 861px) { .hs-app-flow .hs-app-step:nth-child(4n)::after { display: none; } }
+/* 流れの下の補足 */
+.hs-app-tips { margin: 32px 0 0; padding-top: 16px; border-top: 1px solid var(--gd-border); display: grid; gap: 12px 40px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.hs-app-tips dt { font-size: 14px; font-weight: 600; }
+.hs-app-tips dd { margin: 2px 0 0; font-size: 13px; line-height: 1.6; color: var(--gd-text2); }
 .hs-beta { margin-left: 4px; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 500; color: var(--gd-text2); background: var(--gd-border); }
 .hs-store { display: inline-block; margin-top: 12px; text-decoration: none; }
 @media (max-width: 860px) {
@@ -941,28 +948,83 @@ body.view-roadmap #transport { display: none; }
 #progress-no-org { display: none; margin: 24px 16px; color: #555; }
 body.no-org #progress-no-org { display: block; }
 body.no-org #progress-bar, body.no-org #progress-nav, body.no-org #progress-content, body.no-org #progress-trash { display: none; }
-#progress-nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px; border-bottom: 1px solid #eee; overflow-x: auto; }
-/* 十字4分割: 左上=目標 右上=課題 左下=発見 右下=推移。各象限は独立スクロール。 */
-#progress-content { flex: 1; overflow: hidden; padding: 16px; display: grid; position: relative;
-  grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 16px; }
-.progress-section { min-width: 0; min-height: 0; display: flex; flex-direction: column;
-  border: 1px solid #e5e5e5; border-radius: 8px; padding: 10px 12px; overflow: hidden; }
-.progress-section > h3 { margin: 0 0 8px; font-size: 15px; flex: 0 0 auto; }
-/* 目標の変化枠: 見出し行に「目標の変化 / ロードマップ」トグル */
-.pq-goals-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex: 0 0 auto; }
-.pq-goals-head h3 { margin: 0; }
-.pq-goal-toggle { display: inline-flex; margin-left: auto; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; }
-.pq-gv-btn { border: none; background: #fafafa; padding: 3px 10px; cursor: pointer; font-size: 12px; color: #555; }
-.pq-gv-btn + .pq-gv-btn { border-left: 1px solid #ccc; }
-.pq-gv-btn.active { background: #1c72b8; color: #fff; }
-/* ロードマップ表示(読み取り専用・縦スクロール) */
-.pq-roadmap { flex: 1; overflow: auto; }
+/* 練習進捗管理: 左に目標、右に練習日ごとの反省とコメント。それぞれ別にスクロールする */
+#progress-screen button { font: inherit; cursor: pointer; }
+#progress-screen :focus-visible { outline: 2px solid var(--gd-blue); outline-offset: 2px; }
+.progress-status { font-size: 13px; color: var(--gd-danger); }
+#progress-nav, #progress-kinds { display: flex; gap: 8px; overflow-x: auto; padding: 8px 20px 12px; flex: none; }
+#progress-nav { border-bottom: 1px solid var(--gd-border); }
+#progress-kinds { padding: 12px 20px; flex-wrap: wrap; }
+#progress-kinds[hidden] { display: none; }
+.pg-chip { flex: none; border: 0; background: #e9eef4; color: var(--gd-text); border-radius: 18px; padding: 6px 14px;
+  font-size: 14px; min-height: 36px; }
+.pg-chip[aria-pressed="true"] { background: var(--gd-text); color: #fff; }
+#progress-nav .pg-chip { background: #f0f3f7; }
+#progress-nav .pg-chip[aria-pressed="true"] { background: var(--gd-blue); color: #fff; }
+#progress-content { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); }
+#progress-left { overflow-y: auto; border-right: 1px solid var(--gd-border); padding: 16px 12px; }
+#progress-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--gd-page); }
+#progress-right { flex: 1; min-height: 0; overflow-y: auto; position: relative; padding: 4px 20px 55vh; } /* 下の余白: 最後の日も上端まで動かせるように */
+.pg-left-head { display: flex; justify-content: space-between; align-items: center; padding: 0 4px 8px 12px; }
+.pg-left-head h2 { margin: 0; font-size: 16px; }
+#progress-screen .pg-link { border: 0; background: none; color: var(--gd-blue); font-size: 13px; padding: 6px 8px; min-height: 36px; border-radius: 8px; }
+#progress-screen .pg-link:hover, #progress-screen .pg-link[aria-pressed="true"] { background: var(--gd-blue-soft); }
+.pg-goal { display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--gd-text);
+  border-radius: 10px; padding: 10px 12px; margin-bottom: 4px; }
+.pg-goal:hover { background: var(--gd-hover); }
+.pg-goal[aria-current="true"] { background: #cdebfd; }
+.pg-goal small { display: flex; flex-wrap: wrap; gap: 0 8px; font-size: 13px; color: var(--gd-text2); }
+.pg-goal[aria-current="true"] small { color: #0a5f93; }
+.pg-goal strong { display: block; font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.pg-day, .pg-new { background: #fff; border: 1px solid var(--gd-border); border-radius: 14px; overflow: hidden; margin-bottom: 16px; }
+.pg-band { background: #cdebfd; padding: 12px 16px; }
+.pg-band.no { background: #eef2f6; }
+.pg-band .pg-who { color: #0a5f93; font-weight: 600; }
+.pg-band.no .pg-who { color: var(--gd-text2); }
+.pg-bandc { background: #eef8fe; padding: 4px 16px 14px; }
+.pg-ref { padding: 14px 16px; border-top: 1px solid var(--gd-border); }
+.pg-band + .pg-ref { border-top: 0; }
+.pg-who { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 13px; color: var(--gd-text2); }
+.pg-who b { color: var(--gd-text); }
+.pg-text { margin: 4px 0 0; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+h3.pg-text { font-size: 17px; line-height: 1.5; font-weight: 600; margin: 0; }
+.pg-tag { background: #cdebfd; color: #0a5f93; border-radius: 12px; padding: 1px 10px; }
+.pg-tag.old { background: #eef2f6; color: var(--gd-text2); }
+.pg-done { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; font-weight: 400; cursor: pointer; }
+.pg-tools { display: inline-flex; margin: -8px -8px -8px auto; }
+#progress-screen .pg-ic { border: 0; background: none; color: var(--gd-text2); width: 40px; height: 40px; display: grid;
+  place-items: center; border-radius: 8px; font-size: 17px; }
+.pg-band .pg-ic { color: #0a5f93; }
+#progress-screen .pg-ic:hover, #progress-screen .pg-ic[aria-expanded="true"] { color: var(--gd-blue); background: var(--gd-blue-soft); }
+.pg-cm { margin-top: 10px; padding-left: 14px; border-left: 3px solid #bfe0f5; }
+.pg-ai { margin-top: 10px; font-size: 14px; color: var(--gd-text2); }
+.pg-ai summary { cursor: pointer; }
+.pg-ai a { color: var(--gd-blue); }
+.pg-form { margin-top: 8px; }
+.pg-input { display: block; width: 100%; box-sizing: border-box; border: 1px solid #b9c5d3; border-radius: 8px; padding: 8px 10px;
+  font: inherit; font-size: 14px; line-height: 1.7; color: var(--gd-text); background: #fff; resize: none; overflow: hidden; }
+#progress-screen .pg-go { border: 0; background: var(--gd-blue); color: #fff; font-size: 14px; border-radius: 8px; padding: 8px 16px; min-height: 36px; margin: 8px 8px 0 0; }
+#progress-screen .pg-go:disabled { background: #c4ccd7; cursor: default; }
+.pg-form .pg-kinds { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.pg-form select { font: inherit; font-size: 14px; padding: 8px 10px; margin-bottom: 8px; border: 1px solid #b9c5d3; border-radius: 8px; background: #fff; color: var(--gd-text); }
+.pg-name.missing { border-color: var(--gd-danger); outline: 1px solid var(--gd-danger); }
+.pg-new { padding: 16px; margin-top: 0; }
+.pg-new label, .pg-label { display: block; font-size: 13px; font-weight: 600; color: var(--gd-text2); margin: 8px 0 4px; }
+.pg-new small { font-size: 13px; color: var(--gd-text2); }
+.pg-line { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.pg-line::before, .pg-line::after { content: ""; flex: 1; border-top: 2px dashed #b9c5d3; }
+#progress-screen .pg-line button { border: 1px solid #b9c5d3; background: #fff; color: var(--gd-blue); border-radius: 18px;
+  padding: 6px 18px; min-height: 36px; font-size: 14px; font-weight: 600; }
+.pg-none { color: var(--gd-text2); font-size: 14px; padding: 14px 16px; margin: 0; }
+.pq-spinner { display: inline-block; vertical-align: -2px; width: 14px; height: 14px; border: 2px solid #ddd; border-top-color: var(--gd-blue);
+  border-radius: 50%; animation: pq-spin 0.8s linear infinite; }
+@keyframes pq-spin { to { transform: rotate(360deg); } }
+/* ロードマップ(読み取り専用) */
+.pq-roadmap { padding: 12px 16px 16px; }
 .pq-rm-member { margin-bottom: 12px; }
 .pq-rm-name { font-weight: 600; font-size: 13px; color: #333; margin-bottom: 2px; }
 .pq-rm-goal { font-weight: 400; color: #777; margin-left: 6px; }
-.pq-roadmap .rm-stepper { padding: 22px 4px 4px; }
 /* ロードマップ表示の下の「変更」導線 */
-.pq-roadmap-edit { margin-top: 10px; }
 .pq-roadmap-edit-btn { font: inherit; font-size: 13px; color: var(--gd-blue); background: none;
   border: 1px solid var(--gd-border); padding: 6px 14px; border-radius: 8px; cursor: pointer; }
 .pq-roadmap-edit-btn:hover { background: rgba(26,115,232,0.06); }
@@ -973,131 +1035,28 @@ body.no-org #progress-bar, body.no-org #progress-nav, body.no-org #progress-cont
 .pq-rm-childlist { list-style: none; margin: 2px 0 0; padding: 0 0 0 12px; }
 .pq-rm-child { font-size: 12px; color: #666; padding: 1px 0; }
 .pq-rm-child-done { color: #3aa657; text-decoration: line-through; }
-/* 練習集計中バナー(ロードマップ枠を先に描画する間) */
-/* グリッドの行を奪わないよう絶対配置で上部パディングに重ねる */
-.pq-loading { position: absolute; top: 0; left: 16px; font-size: 12px; color: #888;
-  display: flex; align-items: center; gap: 6px; }
-.pq-loading-full { inset: 0; justify-content: center; font-size: 14px; }
-.pq-spinner { width: 14px; height: 14px; border: 2px solid #ddd; border-top-color: #4a90d9;
-  border-radius: 50%; animation: pq-spin 0.8s linear infinite; flex: none; }
-.pq-loading-full .pq-spinner { width: 22px; height: 22px; border-width: 3px; }
-@keyframes pq-spin { to { transform: rotate(360deg); } }
-/* 目標(左上): カードを横スクロール */
-.pq-goals .goal-cards { flex: 1; display: flex; gap: 10px; overflow-x: auto; overflow-y: hidden;
-  align-items: stretch; padding-bottom: 4px; }
-.goal-card { flex: 0 0 200px; display: flex; flex-direction: column; gap: 6px;
-  border: 1px solid #e5e5e5; border-radius: 8px; padding: 8px 10px; background: #fafbff; overflow-y: auto; }
-.goal-card .gc-head { display: flex; align-items: center; justify-content: space-between; }
-.goal-card .gr-date { color: #888; font-size: 12px; }
-.goal-card .gc-body { flex: 1; font-size: 14px; }
-/* 課題/発見(下段): 縦スクロール */
-.pq-issues, .pq-disc { overflow-y: auto; }
-.pq-issues .issue-card + .issue-card { margin-top: 6px; }
-.issue-card { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
-  border: 1px solid #eee; border-radius: 6px; }
-.issue-card .ic-top { display: flex; align-items: baseline; gap: 8px; }
-.issue-card .ic-text { flex: 1; }
-.issue-card .ic-date { color: #888; font-size: 12px; flex: 0 0 auto; }
-.stage-toggle { display: inline-flex; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; align-self: flex-start; }
-.stage-toggle button { border: none; background: #fff; padding: 4px 8px; cursor: pointer; font-size: 12px; }
-.stage-toggle button.active { background: #1558d6; color: #fff; }
-.wind-bin { margin-bottom: 10px; }
-.wind-bin > strong { display: block; margin-bottom: 4px; color: #555; }
-.wind-bin ul { margin: 0; padding-left: 18px; }
-.wind-bin li { margin: 2px 0; }
-/* AIコメント対象に選んだカード(余白クリックで選択・一時的な色付き) */
-.goal-card, .issue-card, .wind-bin li { cursor: pointer; }
-.goal-card.card-selected, .issue-card.card-selected, .wind-bin li.card-selected {
-  background: #e8f0fe; box-shadow: 0 0 0 2px #1558d6 inset; border-radius: 6px; }
-/* カード削除(角の赤バツ)。カードを相対配置にして右上角へ重ねる */
-.goal-card, .issue-card, .wind-bin li.disc-card { position: relative; }
-.goal-card, .issue-card { padding-right: 22px; }
-.wind-bin li.disc-card { padding-right: 18px; }
-.card-del { position: absolute; top: 2px; right: 4px; z-index: 1; border: none; background: transparent;
-  cursor: pointer; color: #c00; opacity: 0.45; padding: 0 2px; font-size: 15px; line-height: 1; }
-.card-del:hover { opacity: 1; }
-/* ゴミ箱(削除済みカードの一覧＋復元)。グリッド外のフッター。空なら非表示 */
+/* 削除した以前の項目(閉じておく) */
 #progress-trash:empty { display: none; }
-#progress-trash { flex: 0 0 auto; max-height: 30vh; overflow-y: auto; border-top: 1px solid #e5e5e5;
-  padding: 8px 16px 12px; background: #fbfbfb; }
-.pq-trash h3 { margin: 0 0 6px; font-size: 14px; color: #666; }
-.pq-trash .trash-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.pq-trash .trash-row { display: flex; align-items: baseline; gap: 8px; font-size: 13px;
-  padding: 4px 6px; border: 1px solid #eee; border-radius: 6px; background: #fafafa; color: #666; }
-.pq-trash .trash-kind { flex: 0 0 auto; font-size: 11px; color: #fff; background: #b0b0b0;
-  border-radius: 4px; padding: 1px 6px; }
-.pq-trash .trash-when { flex: 0 0 auto; color: #999; font-size: 11px; }
-.pq-trash .trash-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pq-trash .card-restore { flex: 0 0 auto; font-size: 12px; padding: 2px 10px; cursor: pointer;
-  border: 1px solid #1558d6; border-radius: 4px; background: #fff; color: #1558d6; }
-.pq-trash .card-restore:hover { background: #e8f0fe; }
+#progress-trash { flex: none; max-height: 30vh; overflow-y: auto; border-top: 1px solid var(--gd-border); padding: 8px 20px; font-size: 13px; color: var(--gd-text2); }
+#progress-trash summary { cursor: pointer; }
+#progress-trash ul { list-style: none; margin: 4px 0 0; padding: 0; }
+#progress-trash li { display: flex; align-items: center; gap: 8px; }
+.pg-trash-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 760px) {
+  #progress-content { display: flex; flex-direction: column; }
+  #progress-left { flex: none; overflow: visible; border-right: 0; border-bottom: 1px solid var(--gd-border); padding: 8px 0; }
+  .pg-left-head { padding: 0 12px 4px 20px; }
+  #progress-goals { display: flex; gap: 8px; overflow-x: auto; padding: 2px 20px; }
+  .pg-goal { flex: 0 0 220px; margin: 0; border: 1px solid var(--gd-border); }
+  #progress-main { flex: 1; }
+  #progress-kinds { flex-wrap: nowrap; }
+  .pg-input, .pg-form select { font-size: 16px; } /* iPhone の自動拡大を防ぐ */
+}
+
 /* 反省一覧の削除(角の赤バツ・強調) */
 .refl-row .refl-del { flex: 0 0 auto; align-self: flex-start; font-size: 15px; line-height: 1;
   opacity: 0.55; padding: 0 2px; }
 .refl-row .refl-del:hover { opacity: 1; }
-/* 推移(右下): 象限いっぱいにグラフ */
-.pq-chart #progress-chart-wrap { flex: 1; min-height: 0; }
-/* インライン編集 */
-.et-name { color: #555; }
-.edit-btn { border: none; background: transparent; cursor: pointer; opacity: 0.55; padding: 0 4px; font-size: 13px; }
-.edit-btn:hover { opacity: 1; }
-.edit-input { font: inherit; padding: 2px 6px; border: 1px solid #1558d6; border-radius: 4px;
-  box-sizing: border-box; width: 100%; min-width: 120px; resize: vertical; overflow: hidden;
-  line-height: 1.4; white-space: pre-wrap; word-break: break-word; vertical-align: top; }
-.edit-save, .edit-cancel { margin-left: 4px; font-size: 12px; padding: 2px 8px; cursor: pointer;
-  border: 1px solid #ccc; border-radius: 4px; background: #fff; }
-.edit-save { background: #1558d6; color: #fff; border-color: #1558d6; }
-/* コメント非表示チェックボックス・AIコントロール(ヘッダー右上) */
-#progress-hide-comments-label { margin-left: auto; display: inline-flex; align-items: center; gap: 4px;
-  font-size: 13px; color: #555; cursor: pointer; }
-#progress-api-key { font-size: 12px; padding: 3px 6px; border: 1px solid #ccc; border-radius: 4px; width: 160px; }
-#progress-api-workspace { font-size: 12px; padding: 3px 6px; border: 1px solid #ccc; border-radius: 4px; width: 150px; }
-#progress-ai-generate { font-size: 13px; padding: 4px 10px; cursor: pointer; border: 1px solid #1558d6;
-  border-radius: 6px; background: #1558d6; color: #fff; }
-#progress-ai-generate:disabled { opacity: 0.6; cursor: default; }
-.progress-ai-status { font-size: 12px; color: #666; }
-/* コメント */
-.goal-card .gc-head-right { display: inline-flex; align-items: center; gap: 4px; }
-.comment-btn { border: none; background: transparent; cursor: pointer; opacity: 0.55; padding: 0 4px; font-size: 13px; }
-.comment-btn:hover { opacity: 1; }
-.comment-block { display: flex; flex-direction: column; gap: 4px; margin-top: 6px;
-  padding-top: 6px; border-top: 1px dashed #e0e0e0; }
-.comment-row { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
-.comment-when { color: #999; font-size: 11px; display: flex; align-items: center; gap: 4px; }
-.comment-text { white-space: pre-wrap; word-break: break-word; }
-.comment-del { border: none; background: transparent; cursor: pointer; color: #c00; opacity: 0.5;
-  padding: 0 4px; font-size: 14px; line-height: 1; margin-left: auto; }
-.comment-del:hover { opacity: 1; }
-.comment-input-row { display: flex; align-items: flex-start; gap: 4px; }
-.comment-input { flex: 1; font: inherit; font-size: 13px; padding: 2px 6px; border: 1px solid #1558d6;
-  border-radius: 4px; box-sizing: border-box; resize: vertical; overflow: hidden;
-  line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
-.comment-save, .comment-cancel { font-size: 12px; padding: 2px 8px; cursor: pointer;
-  border: 1px solid #ccc; border-radius: 4px; background: #fff; flex: 0 0 auto; }
-.comment-save { background: #1558d6; color: #fff; border-color: #1558d6; }
-.comment-name { flex: 0 0 auto; font: inherit; font-size: 12px; padding: 2px 4px; max-width: 9em;
-  border: 1px solid #ccc; border-radius: 4px; background: #fff; }
-.comment-name-missing { border-color: #c00; outline: 1px solid #c00; }
-.comment-author { font-size: 11px; font-weight: 600; color: #555; }
-.comment-ai-badge { flex: 0 0 auto; font-size: 12px; line-height: 1.4; }
-.comment-ai .comment-text { color: #1558d6; }
-.comment-ref-link { font-size: 12px; color: #1558d6; text-decoration: underline; margin-left: 4px; }
-.comment-ref-src { font-size: 12px; color: #888; margin-left: 4px; }
-.comment-refs { font-size: 12px; color: #888; }
-.comment-refs .comment-ref-link { margin-left: 0; }
-@media (max-width: 720px) {
-  #progress-content { grid-template-columns: 1fr; grid-template-rows: none; overflow: auto; }
-  .progress-section { min-height: 220px; }
-}
-
-/* 風速帯ノート表示モーダル */
-.kb-modal { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 60; display: flex; align-items: center; justify-content: center; }
-.kb-modal[hidden] { display: none; }
-.kb-modal-inner { background: #fff; border-radius: 8px; width: min(680px, 92vw); max-height: 82vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.25); }
-.kb-modal-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid #eee; }
-.kb-modal-head strong { flex: 1; }
-.kb-modal-head a, .kb-modal-head button { flex: 0 0 auto; }
-.kb-modal-body { flex: 1; overflow: auto; padding: 14px; margin: 0; white-space: pre-wrap; word-break: break-word; font-family: monospace; font-size: 13px; line-height: 1.6; }
 
 /* 議事録インポートモーダル */
 #import-modal { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 60; display: flex; align-items: center; justify-content: center; }
@@ -1156,7 +1115,7 @@ body.readonly .writes-json { opacity: .4; cursor: not-allowed; }
   border-color: var(--gd-blue) !important; }
 #loginError.error { color: #c00; font-size: 13px; margin: 8px 0 0; }
 
-/* 今日の練習サマリ(モーダル)。構造と見た目は #kb-modal に揃える */
+/* 今日の練習サマリ(モーダル)。画面全体に重ねる */
 .ds-modal { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 60; display: flex; align-items: center; justify-content: center; }
 .ds-modal[hidden] { display: none; }
 .ds-modal-inner { background: #fff; border-radius: 8px; width: min(680px, 92vw); max-height: 82vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.25); }

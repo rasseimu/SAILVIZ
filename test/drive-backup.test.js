@@ -14,7 +14,7 @@ const tick = () => new Promise((r) => setTimeout(r, 10));
 
 // 木構造の偽 Drive。
 function fakeDrive() {
-  const d = { files: new Map(), n: 0, deleted: [], chunks: [], gate: null, failPut: false, sizeOff: 0 };
+  const d = { files: new Map(), n: 0, chunks: [], gate: null, failPut: false, sizeOff: 0 };
   d.add = (parent, name, over = {}) => {
     const f = { id: `f${++d.n}`, parent, name, mimeType: 'video/quicktime', size: 999, createdMs: 0, videoId: null, durationMs: null, ...over };
     d.files.set(f.id, f); return f.id;
@@ -30,8 +30,6 @@ function fakeDrive() {
     return end + 1 < total ? { done: false } : { done: true, fileId: d.add(a.parentId, a.name, { mimeType: a.mimeType, size: a.size, videoId: a.videoId, durationMs: a.durationMs }) };
   };
   d.getSize = async (id) => d.files.get(id).size + d.sizeOff;
-  d.del = async (id) => { d.deleted.push(id); d.files.delete(id); };
-  d.findByVideoId = async (v) => [...d.files.values()].filter((f) => f.videoId === v).map((f) => f.id);
   d.names = (p) => [...d.files.values()].filter((f) => f.parent === p).map((f) => f.name);
   return d;
 }
@@ -73,6 +71,8 @@ test('同じ動画の見分け方: 名前と長さ。大きさ(元の画質か 7
   assert.deepEqual(findInFolder([f({ durationMs: null, createdMs: NOW - HOUR })], v, NOW), { kind: 'unknown' });
   assert.deepEqual(findInFolder([f({ durationMs: null, createdMs: NOW - 25 * HOUR })], v, NOW), { kind: 'missing' });
   assert.deepEqual(findInFolder([f({ videoId: 'v1', size: 100 })], v, NOW), { kind: 'copied', fileId: 'x' });
+  assert.deepEqual(findInFolder([f({ videoId: 'v1', size: 99 })], v, NOW), { kind: 'broken', fileId: 'x' });
+  assert.deepEqual(findInFolder([f({ id: 'a', videoId: 'v1', size: 99 }), f({ videoId: 'v1', size: 100 })], v, NOW), { kind: 'copied', fileId: 'x' });
 });
 
 test('フォルダに無い: 日付フォルダを作って写し、R2 は残す', { skip }, async () => {
@@ -104,16 +104,17 @@ test('部員が入れた同じ動画がある(中のフォルダでも): 写さ�
   assert.deepEqual(await t.run(), { ...NONE, present: ['v1'] });
   assert.equal(t.videos.get('v1').driveFileId, null);
   t.videos.deleteWithPurge('v1', NOW);
-  assert.deepEqual(await runPurge({ videos: t.videos, r2: t.r2, drive: t.drive, now: () => NOW, archiveStaleMs: STALE }), { purged: 1, failed: 0 });
-  assert.ok(t.drive.files.has(theirs)); assert.deepEqual(t.drive.deleted, []);
+  assert.deepEqual(await runPurge({ videos: t.videos, r2: t.r2 }), { purged: 1, failed: 0 });
+  assert.ok(t.drive.files.has(theirs));
 });
 
-test('サーバが写した動画をアプリで消すと、Drive の写しも消える', { skip }, async () => {
+test('サーバが写した動画をアプリで消しても、Drive の写しは残る', { skip }, async () => {
   const t = await mk(); add(t.videos); await t.run();
   const { driveFileId } = t.videos.get('v1');
   t.videos.deleteWithPurge('v1', NOW);
-  await runPurge({ videos: t.videos, r2: t.r2, drive: t.drive, now: () => NOW, archiveStaleMs: STALE });
-  assert.equal(t.drive.files.has(driveFileId), false);
+  await runPurge({ videos: t.videos, r2: t.r2 });
+  assert.ok(t.drive.files.has(driveFileId));
+  assert.deepEqual(t.r2.deleted, ['k/v1']);
   assert.equal(t.videos.getPurge('v1'), null);
 });
 
@@ -126,14 +127,11 @@ test('長さがまだ分からない同名の動画: 保留して、分かって
   assert.deepEqual((await t.run()).present, ['v1']);
 });
 
-test('失敗しても次の動画へ進み、あとでやり直せる。大きさが違う写しは残さない', { skip }, async () => {
+test('失敗しても次の動画へ進み、あとでやり直せる', { skip }, async () => {
   const t = await mk(); add(t.videos);
   t.drive.failPut = true;
   assert.match((await t.run()).failed[0].reason, /drive down/);
-  t.drive.failPut = false; t.drive.sizeOff = -1;
-  assert.match((await t.run()).failed[0].reason, /size/);
-  assert.equal(t.drive.deleted.length, 1);
-  t.drive.sizeOff = 0;
+  t.drive.failPut = false;
   t.r2.sizes['k/v1'] = 50; // R2 の本文が短い
   assert.match((await t.run()).failed[0].reason, /did not complete/);
   t.r2.sizes['k/v1'] = 100;
@@ -158,23 +156,27 @@ test('同時に 2 つ走っても 1 つだけ写す。止まった確保は時�
   t.now = NOW + 3 * HOUR; assert.deepEqual((await t.run()).copied, ['v2']);
 });
 
-test('写している間に利用者が消した: 写しも消す。その場で消せなくても、あとの後始末が消す', { skip }, async () => {
-  for (const delFails of [false, true]) {
-    const t = await mk(); add(t.videos);
-    let open; t.drive.gate = new Promise((r) => { open = r; });
-    const del = t.drive.del;
-    if (delFails) t.drive.del = async () => { throw new Error('x'); };
-    const run = t.run(); await tick();
-    t.videos.deleteWithPurge('v1', NOW);
-    const deps = { videos: t.videos, r2: t.r2, drive: t.drive, archiveStaleMs: STALE };
-    await runPurge({ ...deps, now: () => NOW });
-    assert.ok(t.videos.getPurge('v1'), '写しが後からできうるので、行を残す');
-    open(); assert.deepEqual(await run, { ...NONE, skipped: ['v1'] });
-    t.drive.del = del;
-    await runPurge({ ...deps, now: () => NOW + STALE });
-    assert.deepEqual(await t.drive.findByVideoId('v1'), []);
-    assert.equal(t.videos.getPurge('v1'), null);
-  }
+test('大きさが違う写しができた: 消さず、写し直して増やしもせず、失敗として知らせ続ける', { skip }, async () => {
+  const t = await mk(); add(t.videos);
+  t.drive.sizeOff = -1;
+  assert.match((await t.run()).failed[0].reason, /size 99 != 100/);
+  const copies = () => [...t.drive.files.values()].filter((f) => f.videoId === 'v1');
+  copies()[0].size = 99; t.drive.sizeOff = 0;
+  for (let i = 0; i < 2; i++) assert.match((await t.run()).failed[0].reason, /different size/);
+  assert.equal(copies().length, 1);
+  t.drive.files.delete(copies()[0].id); // 人が Drive で消した
+  assert.deepEqual((await t.run()).copied, ['v1']);
+});
+
+test('写している間に利用者が消した: できた写しは Drive に残り、R2 は片づく', { skip }, async () => {
+  const t = await mk(); add(t.videos);
+  let open; t.drive.gate = new Promise((r) => { open = r; });
+  const run = t.run(); await tick();
+  t.videos.deleteWithPurge('v1', NOW);
+  assert.deepEqual(await runPurge({ videos: t.videos, r2: t.r2 }), { purged: 1, failed: 0 });
+  open(); assert.deepEqual(await run, { ...NONE, skipped: ['v1'] });
+  assert.equal([...t.drive.files.values()].filter((f) => f.videoId === 'v1').length, 1);
+  assert.equal(t.videos.getPurge('v1'), null);
 });
 
 test('runner: 同時に 1 つだけ。走っている間に頼まれたらもう 1 回。残りがあれば間を空けてやり直す', async () => {

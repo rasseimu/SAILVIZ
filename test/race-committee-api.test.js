@@ -53,17 +53,17 @@ test('公開 ID は 8 桁(先頭は 1〜9)で、自分の情報に出て、変�
 test('検索: 名前の部分一致は同じチームだけ。ID かメールの全部一致は誰でも。表記のゆれは吸収する', { skip }, async () => {
   state.now = RS - 3600_000;
   const creator = mkU('作った人');
-  const sato = mkU('佐藤 花子', { kind: 'player' });
+  const player = mkU('癸木 花子', { kind: 'player' });
   const tanaka = mkU('田中 誠', { kind: 'coach' });
   const nakamura = mkU('中村 翔', { email: 'Nakamura@Example.test' });
   const same = mkU('鈴木 一郎', { kind: 'ob' });
-  h.mkOrg(creator, sato, tanaka, same);
+  h.mkOrg(creator, player, tanaka, same);
   const race = await mkRace(creator, { visibility: 'org' });
   const pid = (await me(nakamura)).publicId;
 
   assert.deepEqual(await search(creator, race.id, ''), []);
   assert.deepEqual(await search(creator, race.id, '   '), []);
-  assert.deepEqual((await search(creator, race.id, '佐藤花子')).map((c) => [c.name, c.relation, c.role]), [['佐藤 花子', 'team', 'player']]);
+  assert.deepEqual((await search(creator, race.id, '癸木花子')).map((c) => [c.name, c.relation, c.role]), [['癸木 花子', 'team', 'player']]);
   assert.deepEqual((await search(creator, race.id, ' 田 中')).map((c) => [c.name, c.role]), [['田中 誠', 'coach']]);
   assert.deepEqual((await search(creator, race.id, '中村')), [], 'ほかのチームは名前では出ない');
   assert.deepEqual((await search(creator, race.id, pid)).map((c) => [c.name, c.relation, c.publicId]), [['中村 翔', 'other', pid]]);
@@ -72,7 +72,7 @@ test('検索: 名前の部分一致は同じチームだけ。ID かメールの
   assert.equal((await search(creator, race.id, pid.slice(0, 7))).length, 0, 'ID は全部一致だけ');
   assert.deepEqual((await search(creator, race.id, 'nakamura@example.test')).map((c) => c.name), ['中村 翔']);
   assert.equal((await search(creator, race.id, 'nakamura@example')).length, 0, 'メールは全部一致だけ');
-  const one = await search(creator, race.id, '佐藤');
+  const one = await search(creator, race.id, '癸木');
   assert.deepEqual(Object.keys(one[0]).sort(), ['name', 'publicId', 'relation', 'role']);
   assert.match(one[0].publicId, /^[1-9]\d{7}$/);
 });

@@ -18,6 +18,15 @@ export function createStore(api) {
     readProgress: () => api.apiGetOverlay('progress'),
     progressViewer: () => api.progressViewerId(),
     writeProgress: (obj) => api.apiPutOverlay('progress', obj),
+    // 練習進捗: 部員に見せた目標・反省とコメント(src/progress.js)。
+    progressBoard: {
+      load: () => api.apiProgressBoard(),
+      calendarDays: () => api.apiListCalendarDays(),
+      addNote: (note) => api.apiAddNote(note),
+      reply: (type, id, comment) => api.apiAddReply(type, id, comment),
+      edit: (id, patch) => api.apiEditComment(id, patch),
+      remove: (id) => api.apiDeleteComment(id),
+    },
     readRoadmap: () => api.apiGetOverlay('roadmap'),
     writeRoadmap: (obj) => api.apiPutOverlay('roadmap', obj),
     async refreshAuth() { unlocked = await api.apiAuthStatus(); return unlocked; },

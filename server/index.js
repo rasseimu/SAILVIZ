@@ -5,14 +5,16 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createApi } from './api.js';
 import { serveStatic } from './static.js';
+import { setSecurityHeaders } from './securityHeaders.js';
 import { respondStaticError } from './domain/errorLog.js';
-import { resolveViewGate } from './config.js';
+import { resolveViewGate, resolveLegacyMembers, legacyMembersWarning } from './config.js';
 import { resolveFeatures } from './features.js';
 import { openRepo } from './repos/openRepo.js';
 import { createAccountsRepo } from './repos/accountsRepo.js';
 import { createSessionsRepo } from './repos/sessionsRepo.js';
 import { createAppRepo } from './repos/appRepo.js';
 import { createGoalsRepo } from './repos/goalsRepo.js';
+import { createCalendarRepo } from './repos/calendarRepo.js';
 import { createVideosRepo } from './repos/videosRepo.js';
 import { createVideoCommentsRepo } from './repos/videoCommentsRepo.js';
 import { createCommentsRepo } from './repos/commentsRepo.js';
@@ -42,6 +44,8 @@ const sessions = db ? createSessionsRepo({ db }) : null;
 const app = db ? createAppRepo({ db }) : null;
 // 大会・組織の目標(016)も同じ DB。
 const goals = db ? createGoalsRepo({ db }) : null;
+// ホームのカレンダーと練習日ごとの目標(022)も同じ DB。
+const calendar = db ? createCalendarRepo({ db }) : null;
 // 動画の瞬間コメント(②)も同じ DB。
 const videoComments = db ? createVideoCommentsRepo({ db }) : null;
 // コメント・通報(016)も同じ DB。
@@ -81,17 +85,24 @@ if (STORAGE === 'db') {
   }
 }
 
+// 従来の名簿(共有ログイン・ファイル版のメンバー候補)。未設定・壊れていても起動は止めない。
+const legacy = resolveLegacyMembers(process.env);
+const legacyWarn = legacyMembersWarning({ nodeEnv: process.env.NODE_ENV, storage: STORAGE, ...legacy });
+if (legacyWarn) console.warn(legacyWarn);
+
 // 凍結した Web の入口(名簿・招待の期限と回数・後任の選択など)。既定は隠す。FEATURE_ACCOUNT_EXTRAS=1 で表示(FZ1)。
 const FEATURES = resolveFeatures(process.env);
 
 const api = createApi({
   dataDir: DATA_DIR, repo, token: TOKEN, geminiKey: GEMINI_KEY,
   viewUser: VIEW_USER, viewPassword: VIEW_PASSWORD,
-  accounts, mailer, baseUrl: PUBLIC_BASE_URL, migrationOrgId: MIGRATION_ORG_ID, sessions, app, goals, videoComments, videos, comments, races, shares, blocks,
+  accounts, mailer, baseUrl: PUBLIC_BASE_URL, migrationOrgId: MIGRATION_ORG_ID, sessions, app, goals, calendar, videoComments, videos, comments, races, shares, blocks,
   reportMailTo: process.env.REPORT_MAIL_TO || null, // 通報を運営へメールで知らせる送り先。未設定なら送らない(通報は DB に残る)
+  legacyMembers: legacy.members,
 });
 
 const server = createServer(async (req, res) => {
+  setSecurityHeaders(res); // API・静的配信・エラーのすべての応答に付ける
   try {
     if (await api(req, res)) return;
     await serveStatic(req, res, ROOT, { features: FEATURES });

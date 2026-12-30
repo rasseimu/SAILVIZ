@@ -1,9 +1,11 @@
 // server/accountAuth.js
 // アカウントのトークン発行・照合(設計書 v2 §4.3)。accountsRepo の auth_tokens / email_tokens を使う。
 // 平文トークンは発行時に一度だけ返し、DB にはハッシュだけ保存する。HTTP は扱わない(ルートは S2.3)。
-import { timingSafeEqual } from 'node:crypto';
 import { generateToken, hashToken, AUTH_TOKEN_TTL_MS, EMAIL_TOKEN_TTL_MS } from './domain/tokens.js';
-import { extractCredentials } from './auth.js';
+import { extractCredentials, sameSecret } from './auth.js';
+
+// 定義は auth.js(auth.js からこのファイルを読むと循環するため)。
+export { sameSecret };
 
 export function issueAuthToken(repo, userId, now = Date.now()) {
   const token = generateToken();
@@ -64,13 +66,6 @@ export function consumeEmailToken(repo, token, purpose, now = Date.now()) {
   if (!row) return null;
   if (!repo.markEmailTokenUsed(row.id, now)) return null;
   return { userId: row.user_id, newEmail: row.new_email ?? null };
-}
-
-// 共有トークン(SAILVIZ_WRITE_TOKEN)との時間一定比較。
-export function sameSecret(a, b) {
-  if (!a || !b) return false;
-  const x = Buffer.from(String(a)); const y = Buffer.from(String(b));
-  return x.length === y.length && timingSafeEqual(x, y);
 }
 
 // リクエストの身元。旧共有ログインとアカウントのトークンが共存する(S2.5 で並走)。

@@ -69,37 +69,26 @@ test('resumable upload: session url, chunks 308 then 201, getRange passes Range'
   assert.equal(seen.at(-1).h.range, 'bytes=100-199');
 });
 
-test('del: 204 ok, 404 ok, 500 throws; findByVideoId は動画の印で探す', async () => {
+// 部の決まり: アプリもサーバも Drive のファイルを消さない。どの操作も DELETE・PATCH・ゴミ箱への移動を送らない。
+test('Drive を消す・書き換える操作は無い', async () => {
   const seen = [];
-  let status = 204;
   const fetch = async (url, init = {}) => {
-    if (new URL(url).host === 'oauth2.googleapis.com') return json({ access_token: 'T', expires_in: 3600 });
-    seen.push({ url, method: init.method });
-    if (init.method === 'DELETE') return new Response(null, { status });
-    return json({ files: [{ id: 'A' }, { id: 'B' }] });
+    const u = new URL(url);
+    if (u.host === 'oauth2.googleapis.com') return json({ access_token: 'T', expires_in: 3600 });
+    seen.push(`${init.method ?? 'GET'} ${u.host}${u.pathname}`);
+    assert.doesNotMatch(String(init.body ?? ''), /trashed/);
+    return json({ id: 'F1', files: [], size: '1' }, { headers: { location: 'https://up.example.test/s1' } });
   };
   const d = createDriveClient({ ...cfg, fetch });
-  await d.del('F/1');
-  assert.equal(seen[0].method, 'DELETE'); assert.match(seen[0].url, /files\/F%2F1$/);
-  status = 404; await d.del('F1');
-  status = 500; await assert.rejects(() => d.del('F1'), /failed: 500/);
-  assert.deepEqual(await d.findByVideoId("v'1"), ['A', 'B']);
-  const q = new URL(seen.at(-1).url).searchParams.get('q');
-  assert.equal(q, "appProperties has { key='sailvizVideoId' and value='v\\'1' } and trashed=false");
-});
-
-test('I2: del/findByVideoId/token pass the abort signal to fetch', async () => {
-  const sigs = [];
-  const fetch = async (url, init = {}) => {
-    sigs.push(init.signal);
-    if (new URL(url).host === 'oauth2.googleapis.com') return json({ access_token: 'T', expires_in: 3600 });
-    return init.method === 'DELETE' ? new Response(null, { status: 204 }) : json({ files: [] });
+  const calls = {
+    accessToken: [], ensureFolder: ['n', 'P'], listChildren: ['P'], getFile: ['F1'], getSize: ['F1'], getRange: ['F1', null],
+    startResumable: [{ name: 'a', parentId: 'P', size: 1, videoId: 'v1', durationMs: 1 }],
+    putChunk: ['https://up.example.test/s1', { start: 0, end: 0, total: 1, body: 'x' }],
   };
-  const d = createDriveClient({ ...cfg, fetch });
-  const signal = new AbortController().signal;
-  await d.del('F', { signal });
-  await d.findByVideoId('x', { signal });
-  assert.ok(sigs.length >= 3 && sigs.every((x) => x === signal), 'token, delete and list all carry the signal');
+  assert.deepEqual(Object.keys(d).sort(), Object.keys(calls).sort(), '操作を足したら、消さないことをここで確かめる');
+  for (const [name, args] of Object.entries(calls)) await d[name](...args);
+  const writes = [...new Set(seen.filter((c) => !c.startsWith('GET ')))];
+  assert.deepEqual(writes.sort(), ['POST www.googleapis.com/drive/v3/files', 'POST www.googleapis.com/upload/drive/v3/files', 'PUT up.example.test/s1']);
 });
 
 test('listChildren はページをたどり、長さを印か Drive の値から読む。getFile は 404 で null', async () => {
